@@ -64,6 +64,7 @@ hiddenimports = [
     'ui.bubble_widget',
     'ui.update_dialog',
     'ui.feedback_dialog',
+    'ui.qq_group_dialog',
     'ui.mic_overlay',
     'ui.region_selector',
     'update_checker',

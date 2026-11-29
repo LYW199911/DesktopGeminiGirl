@@ -24,6 +24,9 @@ class DynamicSpeechBubble(QWidget):
         self._full_text = ""
         self._current_index = 0
         self.tail_flipped = False  # False: tail points down to pet below; True: tail points up
+        self._bubble_scale = 1.0
+        self._bubble_font_size = 11
+        self._style_loaded = False
 
         # Outer layout
         main_layout = QVBoxLayout(self)
@@ -165,28 +168,55 @@ class DynamicSpeechBubble(QWidget):
         painter.drawLine(tail_start_x, cr.bottom() - 1, tail_tip_x, tail_tip_y)
         painter.drawLine(tail_tip_x, tail_tip_y, tail_start_x + 14, cr.bottom() - 1)
 
+    def apply_style_settings(self, bubble_scale: Optional[int] = None, bubble_font_size: Optional[int] = None):
+        if bubble_scale is not None and bubble_font_size is not None:
+            self._bubble_scale = max(0.5, min(2.5, float(bubble_scale) / 100.0))
+            self._bubble_font_size = max(7, min(28, int(bubble_font_size)))
+        else:
+            try:
+                from config_manager import ConfigManager
+                cfg = ConfigManager()
+                cfg.load()
+                self._bubble_scale = max(0.5, min(2.5, float(cfg.get("bubble_scale", 100) or 100) / 100.0))
+                self._bubble_font_size = max(7, min(28, int(cfg.get("bubble_font_size", 11) or 11)))
+            except Exception:
+                self._bubble_scale = 1.0
+                self._bubble_font_size = 11
+        self._style_loaded = True
+
+        lbl_font = self.label.font()
+        lbl_font.setPointSize(self._bubble_font_size)
+        self.label.setFont(lbl_font)
+
+        t_font = self.title_label.font()
+        t_font.setPointSize(max(9, self._bubble_font_size - 1))
+        self.title_label.setFont(t_font)
+
     def calculate_size(self, text: str) -> tuple[int, int]:
-        """Compact sizing tailored to text length without giant white borders."""
+        """Compact sizing tailored to text length with user bubble/font scaling."""
+        if not self._style_loaded:
+            self.apply_style_settings()
         length = len(text)
         if length <= 16:
-            target_width = 210
+            base_w = 240
         elif length <= 35:
-            target_width = 260
+            base_w = 300
         elif length <= 55:
-            target_width = 300
+            base_w = 350
         elif length <= 85:
-            target_width = 340
+            base_w = 400
         else:
-            target_width = 380
+            base_w = 450
 
+        target_width = max(180, int(round(base_w * self._bubble_scale)))
         avail_w = target_width - 34
-        measure_w = max(160, avail_w - 6)
+        measure_w = max(140, avail_w - 6)
         fm = self.label.fontMetrics()
         rect = fm.boundingRect(0, 0, measure_w, 2000, Qt.TextFlag.TextWordWrap, text)
-        lbl_h = max(20, rect.height() + 4)
+        lbl_h = max(24, rect.height() + 8)
 
         # Overhead: card padding(13) + top_bar(16) + spacing(3) + outer margins(18) + border(4) = 54
-        target_height = lbl_h + 54
+        target_height = lbl_h + max(56, int(round(56 * min(1.25, self._bubble_scale))))
         return target_width, target_height
 
     def show_text(self, text: str, duration_ms: Optional[int] = None):

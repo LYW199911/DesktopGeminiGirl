@@ -62,6 +62,8 @@ class DynamicDesktopPetWidget(QWidget):
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
+    toggle_lock_move = pyqtSignal()
+    enter_sleep_mode = pyqtSignal()
     quit_app = pyqtSignal()
     voice_input_start = pyqtSignal()
     voice_input_stop = pyqtSignal()
@@ -121,6 +123,7 @@ class DynamicDesktopPetWidget(QWidget):
         self.last_update_time = time.perf_counter()
 
         # 60 FPS Physics State
+        self._move_locked = False
         self.is_dragging = False
         self._drag_pos = QPoint()
         self.last_global_pos = QPoint()
@@ -193,7 +196,9 @@ class DynamicDesktopPetWidget(QWidget):
             return False
 
         use_low_memory = self.config_mgr.get("dynamic_low_memory_mode", True)
-        if use_low_memory:
+        dpr = self.devicePixelRatioF() or 1.0
+        needed_phys_h = act["frame_h"] * getattr(self, "scale_factor", 0.7) * dpr
+        if use_low_memory and needed_phys_h <= (act["frame_h"] * 0.55):
             reader = QImageReader(wp)
             orig_sz = reader.size()
             reader.setScaledSize(QSize(orig_sz.width() // 2, orig_sz.height() // 2))
@@ -366,6 +371,16 @@ class DynamicDesktopPetWidget(QWidget):
 
         self.bubble.set_tail_side("left" if self._bubble_mirrored_right else "right")
         return bx, by
+
+    def set_move_locked(self, locked: bool):
+        self._move_locked = bool(locked)
+        if self._move_locked and getattr(self, "_nav_state", None):
+            self._nav_state = None
+            self._nav_target = None
+            self._nav_focus_rect = None
+            self.current_action_key = "idle"
+            self.current_frame = 0
+            self.update()
 
     def set_sprite_enabled(self, enabled: bool):
         """Enables or disables the pet sprite to save CPU/GPU/RAM while keeping tray & TTS active."""
@@ -696,31 +711,40 @@ class DynamicDesktopPetWidget(QWidget):
         critique_act.triggered.connect(self.request_critique.emit)
         menu.addAction(critique_act)
 
-        act_reopen = QAction("💬 打开刚才的评论框/吐槽互动", self)
+        act_reopen = QAction("打开刚才的评论框/吐槽互动", self)
         act_reopen.triggered.connect(self.reopen_last_bubble)
         menu.addAction(act_reopen)
 
-        switch_act = QAction("🎭 切换动作/神态", self)
+        switch_act = QAction("切换动作/神态", self)
         switch_act.triggered.connect(self.cycle_next_outfit)
         menu.addAction(switch_act)
 
         menu.addSeparator()
 
-        settings_act = QAction("⚙️ 设置中心", self)
+        settings_act = QAction("设置中心", self)
         settings_act.triggered.connect(self.open_settings.emit)
         menu.addAction(settings_act)
 
-        tts_act = QAction("🔊 切换语音开关", self)
+        tts_act = QAction("切换语音开关", self)
         tts_act.triggered.connect(self.toggle_tts.emit)
         menu.addAction(tts_act)
 
-        auto_act = QAction("👁️ 自动感知开关", self)
+        auto_act = QAction("自动感知开关", self)
         auto_act.triggered.connect(self.toggle_auto.emit)
         menu.addAction(auto_act)
 
+        lock_label = "恢复移动" if getattr(self, "_move_locked", False) else "禁止移动"
+        lock_act = QAction(lock_label, self)
+        lock_act.triggered.connect(self.toggle_lock_move.emit)
+        menu.addAction(lock_act)
+
+        sleep_act = QAction("睡眠模式 (关闭立绘与感知)", self)
+        sleep_act.triggered.connect(self.enter_sleep_mode.emit)
+        menu.addAction(sleep_act)
+
         menu.addSeparator()
 
-        quit_act = QAction("❌ 退出程序", self)
+        quit_act = QAction("退出程序", self)
         quit_act.triggered.connect(self.quit_app.emit)
         menu.addAction(quit_act)
 

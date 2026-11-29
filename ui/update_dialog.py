@@ -24,12 +24,13 @@ except ImportError:
     from gemini_desktop_pet.version import VERSION
 
 class UpdateDialog(QDialog):
-    def __init__(self, is_dynamic: bool = False, parent=None):
+    def __init__(self, is_dynamic: bool = False, parent=None, preloaded_data: dict = None, update_mode: str = "notify_only"):
         super().__init__(parent)
         self.is_dynamic = is_dynamic
         self.current_version = f"{VERSION}-dynamic" if is_dynamic else VERSION
         self._is_auto_updating = False
         self._is_newer = False
+        self._update_mode = update_mode or "notify_only"
         self.checker = UpdateChecker(current_version=VERSION, parent=self)
 
         self.setWindowTitle("哈Gemi · 检查更新与公告中心")
@@ -95,7 +96,10 @@ class UpdateDialog(QDialog):
 
         self._init_ui()
         self._connect_signals()
-        self.check_update()
+        if preloaded_data:
+            QTimer.singleShot(0, lambda: self._on_check_finished(preloaded_data, True, ""))
+        else:
+            self.check_update()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -272,6 +276,10 @@ class UpdateDialog(QDialog):
         </div>
         """
         self.text_browser.setHtml(full_html)
+        if self._update_mode in ("download_prompt", "download_and_install") and is_newer and self.target_asset and getattr(sys, 'frozen', False):
+            self._active_auto_mode = self._update_mode
+            self._update_mode = "notify_only"
+            QTimer.singleShot(300, self._start_auto_update)
 
     def _markdown_to_html(self, text: str) -> str:
         """Converts basic markdown (headers, bullets, bold, links) into styled HTML."""
@@ -416,18 +424,49 @@ class UpdateDialog(QDialog):
         action_text = "覆盖升级" if self._is_newer else "重新安装"
         title = "自动更新覆盖就绪" if self._is_newer else "重新安装覆盖就绪"
 
-        reply = QMessageBox.question(
-            self,
-            title,
-            f"安装包已成功下载并解压就绪！✨\n\n"
-            f"点击【确定】后，哈Gemi 将自动退出并执行{action_text}，完成后会自动重新启动！\n"
-            "（您的个人配置 config.json、记忆文件 memory.json 与 Token 统计目录 token_usage 将被完好保留）\n\n"
-            f"是否立即{action_text}并重启？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes
-        )
+        active_mode = getattr(self, "_active_auto_mode", "notify_only")
+        if active_mode == "download_and_install":
+            do_install = True
+        elif active_mode == "download_prompt":
+            msg = QMessageBox(self)
+            msg.setWindowTitle(title)
+            msg.setIcon(QMessageBox.Icon.Question)
+            msg.setText(
+                f"新版本安装包已自动下载并解压就绪！\n\n"
+                f"是否立即{action_text}并重启？\n"
+                "（您的个人配置 config.json、记忆文件 memory.json 与 Token 统计目录 token_usage 将被完好保留）"
+            )
+            btn_now = msg.addButton("立即更新", QMessageBox.ButtonRole.AcceptRole)
+            btn_always = msg.addButton("之后都立即更新", QMessageBox.ButtonRole.YesRole)
+            btn_cancel = msg.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            msg.setDefaultButton(btn_now)
+            msg.exec()
+            clicked = msg.clickedButton()
+            if clicked == btn_always:
+                try:
+                    from config_manager import ConfigManager
+                    ConfigManager().set("auto_update_mode", "download_and_install")
+                except Exception:
+                    pass
+                do_install = True
+            elif clicked == btn_now:
+                do_install = True
+            else:
+                do_install = False
+        else:
+            reply = QMessageBox.question(
+                self,
+                title,
+                f"安装包已成功下载并解压就绪！\n\n"
+                f"点击【确定】后，哈Gemi 将自动退出并执行{action_text}，完成后会自动重新启动！\n"
+                "（您的个人配置 config.json、记忆文件 memory.json 与 Token 统计目录 token_usage 将被完好保留）\n\n"
+                f"是否立即{action_text}并重启？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes
+            )
+            do_install = (reply == QMessageBox.StandardButton.Yes)
 
-        if reply == QMessageBox.StandardButton.Yes:
+        if do_install:
             success = launch_auto_installer(src_dir, dst_dir, exe_name)
             if success:
                 QApplication.quit()

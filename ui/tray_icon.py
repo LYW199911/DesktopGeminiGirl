@@ -11,6 +11,7 @@ class DesktopPetTray(QSystemTrayIcon):
     cycle_outfit = pyqtSignal()
     toggle_pet_visibility = pyqtSignal()
     toggle_tts = pyqtSignal()
+    toggle_sleep_mode = pyqtSignal()
     quit_requested = pyqtSignal()
 
     def __init__(self, icon_path: str, parent=None):
@@ -46,7 +47,7 @@ class DesktopPetTray(QSystemTrayIcon):
             }
         """)
 
-        header_title = QAction("✨ 哈Gemi 赛博桌宠", self)
+        header_title = QAction("哈Gemi 赛博桌宠", self)
         header_title.setEnabled(False)
         menu.addAction(header_title)
 
@@ -62,27 +63,18 @@ class DesktopPetTray(QSystemTrayIcon):
 
         menu.addSeparator()
 
-        act_critique = QAction("呼叫哈Gemi锐评 (Ctrl+F9)", self)
-        act_critique.triggered.connect(self.trigger_critique.emit)
-        menu.addAction(act_critique)
-
-        act_reopen = QAction("打开刚才的评论框/吐槽互动", self)
-        act_reopen.triggered.connect(self.reopen_bubble.emit)
-        menu.addAction(act_reopen)
-
-        act_cycle = QAction("切换下一个立绘 (Ctrl+F11)", self)
-        act_cycle.triggered.connect(self.cycle_outfit.emit)
-        menu.addAction(act_cycle)
-
-        menu.addSeparator()
-
-        self.act_vis = QAction("显示/隐藏桌宠", self)
+        self.act_vis = QAction("打开/关闭立绘", self)
         self.act_vis.triggered.connect(self.toggle_pet_visibility.emit)
         menu.addAction(self.act_vis)
 
         self.act_tts = QAction("开启/关闭语音 (Ctrl+F10)", self)
         self.act_tts.triggered.connect(self.toggle_tts.emit)
         menu.addAction(self.act_tts)
+
+        self.act_sleep = QAction("睡眠模式 (关闭立绘与感知)", self)
+        self.act_sleep.setCheckable(True)
+        self.act_sleep.triggered.connect(self.toggle_sleep_mode.emit)
+        menu.addAction(self.act_sleep)
 
         menu.addSeparator()
 
@@ -92,6 +84,15 @@ class DesktopPetTray(QSystemTrayIcon):
 
         self.setContextMenu(menu)
         self.show()
+
+    def set_sleep_state(self, is_sleeping: bool):
+        self.act_sleep.setChecked(is_sleeping)
+        if is_sleeping:
+            self.act_sleep.setText("唤醒哈Gemi (退出睡眠模式)")
+            self.setToolTip("哈Gemi · 睡眠模式中\n右键托盘图标可随时唤醒")
+        else:
+            self.act_sleep.setText("睡眠模式 (关闭立绘与感知)")
+            self.setToolTip("Gemini 赛博猫娘 · 哈Gemi\n双击打开控制台与设置中心")
 
     def _on_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:

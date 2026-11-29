@@ -94,9 +94,14 @@ class DynamicPetController(QObject, VoiceInputMixin):
         self.pet.user_replied.connect(self.handle_user_reply)
         self.pet.toggle_tts.connect(self.toggle_tts)
         self.pet.toggle_auto.connect(self.toggle_auto)
+        self.pet.toggle_lock_move.connect(self.toggle_move_lock)
+        self.pet.enter_sleep_mode.connect(lambda: self.set_sleep_mode(True))
         self.pet.quit_app.connect(self.quit)
         self.pet.focus_arrived.connect(self._on_focus_arrived)
         self._pending_focus_ctx = None
+        self._is_sleeping = False
+        self._move_locked = False
+        self._saved_move_state = None
 
         self.tray.open_settings.connect(self.show_settings)
         self.tray.open_update_dialog.connect(self.settings_win.open_update_dialog)
@@ -105,9 +110,11 @@ class DynamicPetController(QObject, VoiceInputMixin):
         self.tray.cycle_outfit.connect(self.pet.cycle_next_outfit)
         self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
         self.tray.toggle_tts.connect(self.toggle_tts)
+        self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
         self.tray.quit_requested.connect(self.quit)
 
         self.settings_win.settings_applied.connect(self.reload_settings)
+        self.settings_win.appearance_preview.connect(self._on_appearance_preview)
         self.settings_win.request_manual_critique.connect(self.trigger_manual_critique)
 
         # Global Hotkeys
@@ -131,9 +138,21 @@ class DynamicPetController(QObject, VoiceInputMixin):
         self.logger.info(f"{pet_name} 动态独立版启动就绪！(版本: {DYNAMIC_VERSION})")
         QTimer.singleShot(1000, lambda: self.critique_ready.emit(greet_msg))
 
-        # Auto check update in background (delayed 4s after launch)
-        if self.config_mgr.get("auto_check_update", True):
-            QTimer.singleShot(4000, self._check_update_on_startup)
+        # Startup flow: check update first (priority), otherwise show QQ group popup if enabled
+        if "--auto-close" not in sys.argv:
+            if self.config_mgr.get("auto_check_update", True):
+                QTimer.singleShot(1800, self._check_update_on_startup)
+            elif self.config_mgr.get("show_qq_group_popup", True):
+                QTimer.singleShot(1800, self._show_qq_group_popup)
+
+    def _show_qq_group_popup(self):
+        try:
+            from ui.qq_group_dialog import QQGroupPopupDialog
+            self._qq_popup = QQGroupPopupDialog(config_mgr=self.config_mgr)
+            self._qq_popup.show()
+            self._qq_popup.raise_()
+        except Exception as e:
+            self.logger.warning(f"弹出 QQ 群提示失败: {e}")
 
     def _check_update_on_startup(self):
         try:
@@ -141,9 +160,21 @@ class DynamicPetController(QObject, VoiceInputMixin):
             self._startup_checker = UpdateChecker(current_version=DYNAMIC_VERSION, parent=self)
             def on_finished(data, is_newer, err):
                 if is_newer and not err:
-                    new_tag = data.get("tag_name", "")
-                    body = data.get("body", "")
+                    new_tag = data.get("tag_name") or ""
+                    body = data.get("body") or ""
                     self.logger.info(f"发现新版本 {new_tag}！")
+                    try:
+                        from ui.update_dialog import UpdateDialog
+                        update_mode = self.config_mgr.get("auto_update_mode", "download_prompt")
+                        self._startup_update_dlg = UpdateDialog(
+                            is_dynamic=True,
+                            preloaded_data=data,
+                            update_mode=update_mode,
+                        )
+                        self._startup_update_dlg.show()
+                        self._startup_update_dlg.raise_()
+                    except Exception as e:
+                        self.logger.warning(f"弹出更新窗口失败: {e}")
                     def summarize_and_notify():
                         summary = ""
                         try:
@@ -156,15 +187,32 @@ class DynamicPetController(QObject, VoiceInputMixin):
                             msg = f"[HAPPY] 发现新版本 {new_tag} 啦！快去托盘或设置中心更新吧，有问题欢迎加 QQ 群 1135775083 反馈~"
                         self.critique_ready.emit(msg)
                     threading.Thread(target=summarize_and_notify, daemon=True).start()
+                elif self.config_mgr.get("show_qq_group_popup", True):
+                    self._show_qq_group_popup()
             self._startup_checker.check_finished.connect(on_finished)
             self._startup_checker.check_async()
         except Exception as e:
             self.logger.warning(f"后台检查更新出错: {e}")
+            if self.config_mgr.get("show_qq_group_popup", True):
+                self._show_qq_group_popup()
 
     def show_settings(self):
         self.settings_win.show()
         self.settings_win.raise_()
         self.settings_win.activateWindow()
+
+    def _on_appearance_preview(self, height: int, bubble_scale: int, bubble_font_size: int):
+        if self.config_mgr.get("enable_pet_sprite", True):
+            self.pet.update_size(height)
+            self.pet.show()
+            self.pet.raise_()
+        if hasattr(self.pet, "bubble") and hasattr(self.pet.bubble, "apply_style_settings"):
+            self.pet.bubble.apply_style_settings(bubble_scale=bubble_scale, bubble_font_size=bubble_font_size)
+        if self.config_mgr.get("enable_bubble", True) and self.config_mgr.get("enable_pet_sprite", True):
+            self.pet.show_critique(
+                f"实时预览：立绘 {height}px · 泡泡 {bubble_scale}% · 字体 {bubble_font_size}pt喵~",
+                duration_ms=5000,
+            )
 
     def reload_settings(self):
         self.config_mgr.load()
@@ -188,17 +236,22 @@ class DynamicPetController(QObject, VoiceInputMixin):
         )
         new_height = int(cfg.get("target_height", 250))
         self.pet.update_size(new_height)
+        if hasattr(self.pet, "bubble") and hasattr(self.pet.bubble, "apply_style_settings"):
+            self.pet.bubble.apply_style_settings()
         new_fps = int(cfg.get("dynamic_fps", 15))
         self.pet.set_dynamic_fps(new_fps)
         sprite_on = bool(cfg.get("enable_pet_sprite", True))
         if sprite_on:
             self.pet.reload_textures()
         self.pet.set_sprite_enabled(sprite_on)
+        if bool(cfg.get("walk_enabled", False)) or bool(cfg.get("jetpack_fly_enabled", False)):
+            self._move_locked = False
+            self.pet.set_move_locked(False)
         if hasattr(self, "hotkeys"):
             self.hotkeys.update_voice_hotkey(cfg.get("voice_hotkey", "Ctrl+F1"))
 
     def _check_desktop_state(self):
-        if not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
+        if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
         info = get_foreground_window_info()
         if info.get("is_self", False):
@@ -254,7 +307,7 @@ class DynamicPetController(QObject, VoiceInputMixin):
         self._start_critique_task(scene, title, proc, rect=sub_rect, force=True)
 
     def trigger_manual_critique(self):
-        if self._is_analyzing:
+        if getattr(self, "_is_sleeping", False) or self._is_analyzing:
             return
         info = get_foreground_window_info()
         if info.get("is_self", False):
@@ -357,6 +410,73 @@ class DynamicPetController(QObject, VoiceInputMixin):
         msg = "自动感知已开启喵！" if self.auto_mode else "自动感知已休眠（按 Ctrl+F9 手动唤醒）！"
         self.critique_ready.emit(msg)
 
+    def toggle_move_lock(self):
+        if not self._move_locked:
+            legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
+            walk_on = bool(self.config_mgr.get("walk_enabled", legacy_wander))
+            fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy_wander))
+            self._saved_move_state = (walk_on, fly_on)
+            self.config_mgr.set("walk_enabled", False)
+            self.config_mgr.set("jetpack_fly_enabled", False)
+            self.config_mgr.set("wandering_enabled", False)
+            self._move_locked = True
+            self.pet.set_move_locked(True)
+            if hasattr(self.settings_win, "chk_walk_enabled"):
+                self.settings_win.chk_walk_enabled.setChecked(False)
+                self.settings_win.chk_jetpack_enabled.setChecked(False)
+            msg = "已禁止移动，先乖乖站在这里喵~"
+        else:
+            walk_on, fly_on = self._saved_move_state or (True, False)
+            self.config_mgr.set("walk_enabled", walk_on)
+            self.config_mgr.set("jetpack_fly_enabled", fly_on)
+            self.config_mgr.set("wandering_enabled", bool(walk_on or fly_on))
+            self._move_locked = False
+            self.pet.set_move_locked(False)
+            if hasattr(self.settings_win, "chk_walk_enabled"):
+                self.settings_win.chk_walk_enabled.setChecked(walk_on)
+                self.settings_win.chk_jetpack_enabled.setChecked(fly_on)
+            msg = "已恢复之前的移动设置喵~"
+        self.config_mgr.save()
+        if hasattr(self.pet, "config_mgr"):
+            self.pet.config_mgr.load()
+        self.logger.info(msg)
+        self.critique_ready.emit(msg)
+
+    def toggle_sleep_mode(self):
+        self.set_sleep_mode(not getattr(self, "_is_sleeping", False))
+
+    def set_sleep_mode(self, sleeping: bool):
+        sleeping = bool(sleeping)
+        self._is_sleeping = sleeping
+        if sleeping:
+            if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
+                self.monitor_timer.stop()
+            if getattr(self, "_voice_recording", False):
+                self._finish_voice_recording()
+            self.pet.set_sprite_enabled(False)
+            try:
+                if hasattr(self.speaker, "stop"):
+                    self.speaker.stop()
+            except Exception:
+                pass
+            import gc
+            gc.collect()
+            if sys.platform == "win32":
+                try:
+                    ctypes.windll.psapi.EmptyWorkingSet(ctypes.windll.kernel32.GetCurrentProcess())
+                except Exception:
+                    pass
+            self.tray.set_sleep_state(True)
+            self.logger.info("已进入睡眠模式（立绘与感知已关闭，内存已清理）。")
+        else:
+            self.pet.set_sprite_enabled(bool(self.config_mgr.get("enable_pet_sprite", True)))
+            if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive():
+                self.monitor_timer.start(2500)
+            self.tray.set_sleep_state(False)
+            self.logger.info("已退出睡眠模式，哈Gemi 恢复运行。")
+            if self.config_mgr.get("enable_pet_sprite", True):
+                self.critique_ready.emit("[HAPPY] 呼~ 睡醒啦，我回来陪你喵！")
+
     def toggle_visibility(self):
         if self.pet.isVisible():
             self.pet.hide()
@@ -385,7 +505,7 @@ def main():
             print("[Main] 哈Gemi 动态版已在后台运行中，禁止重复启动。", flush=True)
             sys.exit(0)
 
-    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.Round)
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)

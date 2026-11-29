@@ -32,6 +32,7 @@ class DesktopPetWidget(QWidget):
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
+    enter_sleep_mode = pyqtSignal()
     quit_app = pyqtSignal()
     voice_input_start = pyqtSignal()
     voice_input_stop = pyqtSignal()
@@ -107,20 +108,25 @@ class DesktopPetWidget(QWidget):
         self.current_filename = os.path.basename(path)
         if os.path.exists(path):
             pixmap = QPixmap(path)
+            dpr = self.devicePixelRatioF() or 1.0
+            phys_h = max(1, int(round(self.target_height * dpr)))
+            max_phys_w = max(1, int(round(360 * dpr)))
             scaled = pixmap.scaledToHeight(
-                self.target_height,
+                phys_h,
                 Qt.TransformationMode.SmoothTransformation
             )
-            if scaled.width() > 220:
+            if scaled.width() > max_phys_w:
                 scaled = pixmap.scaledToWidth(
-                    220,
+                    max_phys_w,
                     Qt.TransformationMode.SmoothTransformation
                 )
+            scaled.setDevicePixelRatio(dpr)
 
             self._base_pixmap = scaled
             self._apply_facing_pixmap()
-            self.avatar_label.resize(scaled.size())
-            self.resize(scaled.width() + 12, scaled.height() + 14)
+            logical_sz = scaled.deviceIndependentSize().toSize()
+            self.avatar_label.resize(logical_sz)
+            self.resize(logical_sz.width() + 12, logical_sz.height() + 14)
             self.avatar_label.move(6, 7)
         else:
             pet_name = self.config_mgr.get("pet_name", "哈Gemi")
@@ -233,8 +239,9 @@ class DesktopPetWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        w = self._base_pixmap.width()
-        h = self._base_pixmap.height()
+        logical_sz = self._base_pixmap.deviceIndependentSize().toSize()
+        w = logical_sz.width()
+        h = logical_sz.height()
         ox = 6.0
         oy = 7.0 + self._hover_offset
 
@@ -487,6 +494,10 @@ class DesktopPetWidget(QWidget):
         act_auto = QAction("自动感知开关", self)
         act_auto.triggered.connect(self.toggle_auto.emit)
         menu.addAction(act_auto)
+
+        act_sleep = QAction("睡眠模式 (关闭立绘与感知)", self)
+        act_sleep.triggered.connect(self.enter_sleep_mode.emit)
+        menu.addAction(act_sleep)
 
         menu.addSeparator()
 

@@ -19,6 +19,9 @@ class SpeechBubble(QWidget):
 
         self._full_text = ""
         self._current_index = 0
+        self._bubble_scale = 1.0
+        self._bubble_font_size = 11
+        self._style_loaded = False
 
         # Outer Layout
         main_layout = QVBoxLayout(self)
@@ -139,27 +142,54 @@ class SpeechBubble(QWidget):
         painter.drawLine(tail_start_x, cr.bottom() - 1, tail_tip_x, tail_tip_y)
         painter.drawLine(tail_tip_x, tail_tip_y, tail_start_x + 18, cr.bottom() - 1)
 
+    def apply_style_settings(self, bubble_scale: Optional[int] = None, bubble_font_size: Optional[int] = None):
+        if bubble_scale is not None and bubble_font_size is not None:
+            self._bubble_scale = max(0.5, min(2.5, float(bubble_scale) / 100.0))
+            self._bubble_font_size = max(7, min(28, int(bubble_font_size)))
+        else:
+            try:
+                from config_manager import ConfigManager
+                cfg = ConfigManager()
+                cfg.load()
+                self._bubble_scale = max(0.5, min(2.5, float(cfg.get("bubble_scale", 100) or 100) / 100.0))
+                self._bubble_font_size = max(7, min(28, int(cfg.get("bubble_font_size", 11) or 11)))
+            except Exception:
+                self._bubble_scale = 1.0
+                self._bubble_font_size = 11
+        self._style_loaded = True
+
+        lbl_font = self.label.font()
+        lbl_font.setPointSize(self._bubble_font_size)
+        self.label.setFont(lbl_font)
+
+        t_font = self.title_label.font()
+        t_font.setPointSize(max(9, self._bubble_font_size - 1))
+        self.title_label.setFont(t_font)
+
     def calculate_size(self, text: str) -> tuple[int, int]:
-        """Accurately calculates bubble dimensions with safe DPI margins without size accumulation."""
+        """Accurately calculates bubble dimensions with safe DPI margins and user scaling."""
+        if not self._style_loaded:
+            self.apply_style_settings()
         length = len(text)
         if length <= 18:
-            target_width = 300
+            base_w = 300
         elif length <= 42:
-            target_width = 380
+            base_w = 380
         elif length <= 70:
-            target_width = 440
+            base_w = 440
         else:
-            target_width = 500
+            base_w = 500
 
+        target_width = max(210, int(round(base_w * self._bubble_scale)))
         avail_w = target_width - 56
         # Use measure_w with safety inset so line breaks near boundary are conservatively counted
-        measure_w = max(180, avail_w - 12)
+        measure_w = max(160, avail_w - 12)
         fm = self.label.fontMetrics()
         rect = fm.boundingRect(0, 0, measure_w, 2000, Qt.TextFlag.TextWordWrap, text)
         lbl_h = max(26, rect.height() + 12)
 
         # Overhead: card padding(24) + top_bar(20) + spacing(6) + outer margins(28) + border(6) = 84
-        target_height = lbl_h + 86
+        target_height = lbl_h + max(86, int(round(86 * min(1.25, self._bubble_scale))))
         return target_width, target_height
 
     def show_text(self, text: str, duration_ms: Optional[int] = None):

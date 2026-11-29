@@ -30,6 +30,8 @@
   "tts_api_key": "",
   "tts_model": "",
   "dynamic_fps": 15,
+  "bubble_scale": 100,
+  "bubble_font_size": 11,
   "token_budget_rmb": 50.0,
   "auto_mode": true,
   "target_height": 250,
@@ -37,6 +39,8 @@
   "comment_on_videos": true,
   "comment_on_work": true,
   "enable_persistent_memory": true,
+  "auto_update_mode": "download_prompt",
+  "show_qq_group_popup": true,
   "pet_name": "哈Gemi",
   "catchphrases": [
     "喵~",

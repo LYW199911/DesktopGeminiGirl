@@ -84,6 +84,7 @@ class _NoWheelFilter(QObject):
 
 class SettingsWindow(QMainWindow):
     settings_applied = pyqtSignal()
+    appearance_preview = pyqtSignal(int, int, int)
     request_manual_critique = pyqtSignal()
     _models_fetched = pyqtSignal(list, str, bool)
     _token_price_fetched = pyqtSignal(float, float, str, str, bool)
@@ -247,6 +248,7 @@ class SettingsWindow(QMainWindow):
         if not self.is_dynamic:
             self.tab_avatar = QWidget()
         self.tab_persona = QWidget()
+        self.tab_community = QWidget()
         self.tab_logs = QWidget()
 
         self.tabs.addTab(self.tab_model, "模型与 Token")
@@ -255,6 +257,7 @@ class SettingsWindow(QMainWindow):
         if not self.is_dynamic:
             self.tabs.addTab(self.tab_avatar, "立绘与表情工坊")
         self.tabs.addTab(self.tab_persona, "人设与口癖调教")
+        self.tabs.addTab(self.tab_community, "QQ群与社区")
         self.tabs.addTab(self.tab_logs, "实时日志与记录")
 
         self._build_model_tab()
@@ -263,6 +266,7 @@ class SettingsWindow(QMainWindow):
         if not self.is_dynamic:
             self._build_avatar_tab()
         self._build_persona_tab()
+        self._build_community_tab()
         self._build_logs_tab()
 
         # Bottom Bar
@@ -764,18 +768,52 @@ class SettingsWindow(QMainWindow):
         self.lbl_gemini_hint.setStyleSheet("color: #ff94ba; font-size: 11px;")
         box_voice_l.addWidget(self.lbl_gemini_hint, 11, 0, 1, 3)
 
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(80)
+        self._preview_timer.timeout.connect(self._emit_appearance_preview)
+
         box_voice_l.addWidget(QLabel("桌宠立绘高度:"), 12, 0)
         size_box = QHBoxLayout()
         self.slider_height = QSlider(Qt.Orientation.Horizontal)
-        self.slider_height.setRange(160, 380)
-        self.lbl_height_val = QLabel("250 px")
-        self.slider_height.valueChanged.connect(lambda v: self.lbl_height_val.setText(f"{v} px"))
+        self.slider_height.setRange(80, 600)
+        self.spin_height = QSpinBox()
+        self.spin_height.setRange(80, 600)
+        self.spin_height.setSuffix(" px")
+        self.spin_height.setFixedWidth(92)
+        self._bind_slider_spin(self.slider_height, self.spin_height)
         size_box.addWidget(self.slider_height)
-        size_box.addWidget(self.lbl_height_val)
+        size_box.addWidget(self.spin_height)
         box_voice_l.addLayout(size_box, 12, 1, 1, 2)
 
+        box_voice_l.addWidget(QLabel("对话泡泡大小:"), 13, 0)
+        bscale_box = QHBoxLayout()
+        self.slider_bubble_scale = QSlider(Qt.Orientation.Horizontal)
+        self.slider_bubble_scale.setRange(50, 250)
+        self.spin_bubble_scale = QSpinBox()
+        self.spin_bubble_scale.setRange(50, 250)
+        self.spin_bubble_scale.setSuffix("%")
+        self.spin_bubble_scale.setFixedWidth(92)
+        self._bind_slider_spin(self.slider_bubble_scale, self.spin_bubble_scale)
+        bscale_box.addWidget(self.slider_bubble_scale)
+        bscale_box.addWidget(self.spin_bubble_scale)
+        box_voice_l.addLayout(bscale_box, 13, 1, 1, 2)
+
+        box_voice_l.addWidget(QLabel("对话文字大小:"), 14, 0)
+        bfont_box = QHBoxLayout()
+        self.slider_bubble_font = QSlider(Qt.Orientation.Horizontal)
+        self.slider_bubble_font.setRange(7, 28)
+        self.spin_bubble_font = QSpinBox()
+        self.spin_bubble_font.setRange(7, 28)
+        self.spin_bubble_font.setSuffix(" pt")
+        self.spin_bubble_font.setFixedWidth(92)
+        self._bind_slider_spin(self.slider_bubble_font, self.spin_bubble_font)
+        bfont_box.addWidget(self.slider_bubble_font)
+        bfont_box.addWidget(self.spin_bubble_font)
+        box_voice_l.addLayout(bfont_box, 14, 1, 1, 2)
+
         if self.is_dynamic:
-            box_voice_l.addWidget(QLabel("动态立绘帧率调整:"), 13, 0)
+            box_voice_l.addWidget(QLabel("动态立绘帧率调整:"), 15, 0)
             fps_box = QHBoxLayout()
             self.slider_fps = QSlider(Qt.Orientation.Horizontal)
             self.slider_fps.setRange(8, 24)
@@ -787,12 +825,12 @@ class SettingsWindow(QMainWindow):
             )
             fps_box.addWidget(self.slider_fps)
             fps_box.addWidget(self.lbl_fps_val)
-            box_voice_l.addLayout(fps_box, 13, 1, 1, 2)
+            box_voice_l.addLayout(fps_box, 15, 1, 1, 2)
 
-            box_voice_l.addWidget(QLabel("动态内存优化模式:"), 14, 0)
-            self.chk_low_mem = QCheckBox("启用智能降载 (推荐: 内存仅 ~90MB，按需采样杜绝臃肿)")
+            box_voice_l.addWidget(QLabel("动态内存优化模式:"), 16, 0)
+            self.chk_low_mem = QCheckBox("启用智能降载 (高分屏自动启用高清全图，1080p 内存仅 ~90MB)")
             self.chk_low_mem.setChecked(bool(self.config_mgr.get("dynamic_low_memory_mode", True)))
-            box_voice_l.addWidget(self.chk_low_mem, 14, 1, 1, 2)
+            box_voice_l.addWidget(self.chk_low_mem, 16, 1, 1, 2)
 
         layout.addWidget(box_voice)
         layout.addWidget(self._create_asr_box())
@@ -842,6 +880,13 @@ class SettingsWindow(QMainWindow):
 
         self.chk_auto_update = QCheckBox("启动时自动检查新版本与最新公告 (GitHub Releases)")
         box_sense_l.addWidget(self.chk_auto_update, 6, 0, 1, 2)
+
+        box_sense_l.addWidget(QLabel("发现新版本时策略:"), 7, 0)
+        self.combo_auto_update_mode = QComboBox()
+        self.combo_auto_update_mode.addItem("自动下载并提示是否立即更新 (推荐 · 默认)", "download_prompt")
+        self.combo_auto_update_mode.addItem("仅通知 (弹出更新公告，手动决定是否下载)", "notify_only")
+        self.combo_auto_update_mode.addItem("自动下载并立即安装更新 (静默覆盖重启)", "download_and_install")
+        box_sense_l.addWidget(self.combo_auto_update_mode, 7, 1)
         return box_sense
 
     def _create_asr_box(self) -> QGroupBox:
@@ -1049,7 +1094,82 @@ class SettingsWindow(QMainWindow):
         v.addWidget(scroll)
 
     # ==========================
-    # Tab 4: Live Logs
+    # Tab 5: QQ Group & Community
+    # ==========================
+    def _build_community_tab(self):
+        layout = self._create_scroll_tab(self.tab_community)
+        from app_paths import ASSETS_DIR
+        from ui.qq_group_dialog import QQ_GROUP, DEV_EMAIL
+
+        box_qq = QGroupBox("官方 QQ 交流群与作者直连")
+        box_qq_l = QHBoxLayout(box_qq)
+        box_qq_l.setSpacing(18)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(10)
+
+        lbl_intro = QLabel("欢迎加入官方交流群反馈问题、许愿新功能、分享自定义立绘与语音包。")
+        lbl_intro.setWordWrap(True)
+        lbl_intro.setStyleSheet("color: #c8c0dc;")
+        info_col.addWidget(lbl_intro)
+
+        row_qq = QHBoxLayout()
+        row_qq.addWidget(QLabel("交流反馈 QQ 群:"))
+        lbl_qq_num = QLabel(QQ_GROUP)
+        lbl_qq_num.setStyleSheet("color: #8be9fd; font-size: 16px; font-weight: bold;")
+        lbl_qq_num.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row_qq.addWidget(lbl_qq_num)
+        btn_copy_qq = QPushButton("复制群号")
+        btn_copy_qq.setObjectName("SecondaryBtn")
+        btn_copy_qq.clicked.connect(lambda: QApplication.clipboard().setText(QQ_GROUP))
+        row_qq.addWidget(btn_copy_qq)
+        row_qq.addStretch()
+        info_col.addLayout(row_qq)
+
+        row_mail = QHBoxLayout()
+        row_mail.addWidget(QLabel("作者 Gmail:"))
+        lbl_mail = QLabel(DEV_EMAIL)
+        lbl_mail.setStyleSheet("color: #8be9fd; font-size: 14px; font-weight: bold;")
+        lbl_mail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row_mail.addWidget(lbl_mail)
+        btn_copy_mail = QPushButton("复制邮箱")
+        btn_copy_mail.setObjectName("SecondaryBtn")
+        btn_copy_mail.clicked.connect(lambda: QApplication.clipboard().setText(DEV_EMAIL))
+        row_mail.addWidget(btn_copy_mail)
+        row_mail.addStretch()
+        info_col.addLayout(row_mail)
+
+        btn_open_fb = QPushButton("打开一键意见反馈窗口")
+        btn_open_fb.setFixedWidth(200)
+        btn_open_fb.clicked.connect(self.open_feedback_dialog)
+        info_col.addWidget(btn_open_fb)
+        info_col.addStretch()
+
+        box_qq_l.addLayout(info_col, 1)
+
+        qr_col = QVBoxLayout()
+        qr_col.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        qr_path = os.path.join(ASSETS_DIR, "qq_group_qr.png")
+        if os.path.exists(qr_path):
+            lbl_qr = QLabel()
+            lbl_qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_qr.setPixmap(QPixmap(qr_path).scaled(
+                170, 170,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            ))
+            qr_col.addWidget(lbl_qr)
+            lbl_qr_cap = QLabel("QQ 扫码加入群聊")
+            lbl_qr_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_qr_cap.setStyleSheet("color: #a49cb8; font-size: 11px;")
+            qr_col.addWidget(lbl_qr_cap)
+        box_qq_l.addLayout(qr_col)
+
+        layout.addWidget(box_qq)
+        layout.addStretch()
+
+    # ==========================
+    # Tab 6: Live Logs
     # ==========================
     def _build_logs_tab(self):
         layout = QVBoxLayout(self.tab_logs)
@@ -1186,6 +1306,14 @@ class SettingsWindow(QMainWindow):
             self.slider_bubble.setValue(b_dur)
             self.lbl_bubble_val.setText(f"{b_dur} 秒 (开启语音时自动同步延展)")
 
+            b_scale = int(cfg.get("bubble_scale", 100) or 100)
+            self.slider_bubble_scale.setValue(max(50, min(250, b_scale)))
+            self.spin_bubble_scale.setValue(self.slider_bubble_scale.value())
+
+            b_font = int(cfg.get("bubble_font_size", 11) or 11)
+            self.slider_bubble_font.setValue(max(7, min(28, b_font)))
+            self.spin_bubble_font.setValue(self.slider_bubble_font.value())
+
             self.chk_game.setChecked(cfg.get("comment_on_games", True))
             self.chk_video.setChecked(cfg.get("comment_on_videos", True))
             self.chk_work.setChecked(cfg.get("comment_on_work", True))
@@ -1193,6 +1321,9 @@ class SettingsWindow(QMainWindow):
             self.chk_autostart.setChecked(self.config_mgr.is_autostart_enabled())
             self.chk_memory.setChecked(cfg.get("enable_persistent_memory", True))
             self.chk_auto_update.setChecked(cfg.get("auto_check_update", True))
+            um_idx = self.combo_auto_update_mode.findData(cfg.get("auto_update_mode", "download_prompt"))
+            if um_idx >= 0:
+                self.combo_auto_update_mode.setCurrentIndex(um_idx)
 
             self.input_agy_path.setText(cfg.get("antigravity_cli_path", ""))
 
@@ -1259,8 +1390,8 @@ class SettingsWindow(QMainWindow):
             self.input_tts_model.setText(cfg.get("tts_model", ""))
             self._on_tts_engine_changed()
 
-            self.slider_height.setValue(int(cfg.get("target_height", 250)))
-            self.lbl_height_val.setText(f"{self.slider_height.value()} px")
+            self.slider_height.setValue(max(80, min(600, int(cfg.get("target_height", 250)))))
+            self.spin_height.setValue(self.slider_height.value())
 
             if hasattr(self, 'slider_fps'):
                 fps_val = int(cfg.get("dynamic_fps", 15))
@@ -1345,6 +1476,37 @@ class SettingsWindow(QMainWindow):
         )
         if file_path:
             self.input_agy_path.setText(file_path)
+
+    def _bind_slider_spin(self, slider: QSlider, spin: QSpinBox):
+        def on_slider(v):
+            if spin.value() != v:
+                spin.blockSignals(True)
+                spin.setValue(v)
+                spin.blockSignals(False)
+            self._schedule_appearance_preview()
+
+        def on_spin(v):
+            if slider.value() != v:
+                slider.blockSignals(True)
+                slider.setValue(v)
+                slider.blockSignals(False)
+            self._schedule_appearance_preview()
+
+        slider.valueChanged.connect(on_slider)
+        spin.valueChanged.connect(on_spin)
+
+    def _schedule_appearance_preview(self):
+        if hasattr(self, "_preview_timer"):
+            self._preview_timer.start()
+
+    def _emit_appearance_preview(self):
+        if not self.isVisible():
+            return
+        self.appearance_preview.emit(
+            self.slider_height.value(),
+            self.slider_bubble_scale.value(),
+            self.slider_bubble_font.value(),
+        )
 
     def _on_sprite_toggle_changed(self, checked: bool):
         if not checked:
@@ -2071,6 +2233,7 @@ class SettingsWindow(QMainWindow):
             "comment_on_work": comment_work,
             "enable_persistent_memory": enable_persistent_memory,
             "auto_check_update": auto_check_update,
+            "auto_update_mode": self.combo_auto_update_mode.currentData() or "download_prompt",
             "antigravity_cli_path": antigravity_cli_path,
             "enable_tts": enable_tts,
             "enable_bubble": enable_bubble,
@@ -2086,6 +2249,8 @@ class SettingsWindow(QMainWindow):
             "tts_api_key": tts_api_key,
             "tts_model": tts_model,
             "target_height": target_height,
+            "bubble_scale": self.slider_bubble_scale.value(),
+            "bubble_font_size": self.slider_bubble_font.value(),
             "dynamic_fps": self.slider_fps.value() if hasattr(self, 'slider_fps') else int(self.config_mgr.get("dynamic_fps", 15)),
             "dynamic_low_memory_mode": self.chk_low_mem.isChecked() if hasattr(self, 'chk_low_mem') else bool(self.config_mgr.get("dynamic_low_memory_mode", True)),
             "pet_name": pet_name,

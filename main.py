@@ -85,9 +85,11 @@ class DesktopPetController(QObject):
         self.pet.user_replied.connect(self.handle_user_reply)
         self.pet.toggle_tts.connect(self.toggle_tts)
         self.pet.toggle_auto.connect(self.toggle_auto)
+        self.pet.enter_sleep_mode.connect(lambda: self.set_sleep_mode(True))
         self.pet.quit_app.connect(self.quit)
         self.pet.voice_input_start.connect(self._start_voice_input)
         self.pet.voice_input_stop.connect(self._finish_voice_recording)
+        self._is_sleeping = False
 
         # Tray signals
         self.tray.open_settings.connect(self.show_settings)
@@ -97,10 +99,12 @@ class DesktopPetController(QObject):
         self.tray.cycle_outfit.connect(self.pet.cycle_next_outfit)
         self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
         self.tray.toggle_tts.connect(self.toggle_tts)
+        self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
         self.tray.quit_requested.connect(self.quit)
 
         # Settings window signals
         self.settings_win.settings_applied.connect(self.reload_settings)
+        self.settings_win.appearance_preview.connect(self._on_appearance_preview)
         self.settings_win.request_manual_critique.connect(self.trigger_manual_critique)
 
         # Hotkeys
@@ -132,9 +136,21 @@ class DesktopPetController(QObject):
             self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}) 双击托盘图标或右键桌宠可打开设置中心。")
         QTimer.singleShot(1000, lambda: self.critique_ready.emit(greet_msg))
 
-        # Auto check update in background (delayed 4s after launch)
-        if self.config_mgr.get("auto_check_update", True):
-            QTimer.singleShot(4000, self._check_update_on_startup)
+        # Startup flow: check update first (priority), otherwise show QQ group popup if enabled
+        if "--auto-close" not in sys.argv:
+            if self.config_mgr.get("auto_check_update", True):
+                QTimer.singleShot(1800, self._check_update_on_startup)
+            elif self.config_mgr.get("show_qq_group_popup", True):
+                QTimer.singleShot(1800, self._show_qq_group_popup)
+
+    def _show_qq_group_popup(self):
+        try:
+            from ui.qq_group_dialog import QQGroupPopupDialog
+            self._qq_popup = QQGroupPopupDialog(config_mgr=self.config_mgr)
+            self._qq_popup.show()
+            self._qq_popup.raise_()
+        except Exception as e:
+            self.logger.warning(f"弹出 QQ 群提示失败: {e}")
 
     def _check_update_on_startup(self):
         try:
@@ -142,9 +158,21 @@ class DesktopPetController(QObject):
             self._startup_checker = UpdateChecker(current_version=VERSION, parent=self)
             def on_finished(data, is_newer, err):
                 if is_newer and not err:
-                    new_tag = data.get("tag_name", "")
-                    body = data.get("body", "")
+                    new_tag = data.get("tag_name") or ""
+                    body = data.get("body") or ""
                     self.logger.info(f"发现新版本 {new_tag}！")
+                    try:
+                        from ui.update_dialog import UpdateDialog
+                        update_mode = self.config_mgr.get("auto_update_mode", "download_prompt")
+                        self._startup_update_dlg = UpdateDialog(
+                            is_dynamic=False,
+                            preloaded_data=data,
+                            update_mode=update_mode,
+                        )
+                        self._startup_update_dlg.show()
+                        self._startup_update_dlg.raise_()
+                    except Exception as e:
+                        self.logger.warning(f"弹出更新窗口失败: {e}")
                     def summarize_and_notify():
                         summary = ""
                         try:
@@ -157,15 +185,32 @@ class DesktopPetController(QObject):
                             msg = f"[HAPPY] 发现新版本 {new_tag} 啦！快去托盘或设置中心更新吧，有问题欢迎加 QQ 群 1135775083 反馈~"
                         self.critique_ready.emit(msg)
                     threading.Thread(target=summarize_and_notify, daemon=True).start()
+                elif self.config_mgr.get("show_qq_group_popup", True):
+                    self._show_qq_group_popup()
             self._startup_checker.check_finished.connect(on_finished)
             self._startup_checker.check_async()
         except Exception as e:
             self.logger.warning(f"后台检查更新出错: {e}")
+            if self.config_mgr.get("show_qq_group_popup", True):
+                self._show_qq_group_popup()
 
     def show_settings(self):
         self.settings_win.show()
         self.settings_win.raise_()
         self.settings_win.activateWindow()
+
+    def _on_appearance_preview(self, height: int, bubble_scale: int, bubble_font_size: int):
+        if self.config_mgr.get("enable_pet_sprite", True):
+            self.pet.update_size(height)
+            self.pet.show()
+            self.pet.raise_()
+        if hasattr(self.pet, "bubble") and hasattr(self.pet.bubble, "apply_style_settings"):
+            self.pet.bubble.apply_style_settings(bubble_scale=bubble_scale, bubble_font_size=bubble_font_size)
+        if self.config_mgr.get("enable_bubble", True) and self.config_mgr.get("enable_pet_sprite", True):
+            self.pet.show_critique(
+                f"实时预览：立绘 {height}px · 泡泡 {bubble_scale}% · 字体 {bubble_font_size}pt喵~",
+                duration_ms=5000,
+            )
 
     def reload_settings(self):
         """Called when settings are saved in settings_window."""
@@ -199,6 +244,8 @@ class DesktopPetController(QObject):
         new_height = int(cfg.get("target_height", 250))
         self.pet.update_size(new_height)
         self.pet.set_sprite_enabled(bool(cfg.get("enable_pet_sprite", True)))
+        if hasattr(self.pet, "bubble") and hasattr(self.pet.bubble, "apply_style_settings"):
+            self.pet.bubble.apply_style_settings()
 
         pet_name = cfg.get("pet_name", "哈Gemi")
         self.pet.bubble.title_label.setText(pet_name)
@@ -207,7 +254,7 @@ class DesktopPetController(QObject):
         self.logger.info(f"设置已重新加载，当前桌宠: {pet_name}，冷却: {self.rate_limiter.cooldown_seconds}s")
 
     def _check_desktop_state(self):
-        if not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
+        if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
 
         info = get_foreground_window_info()
@@ -478,6 +525,42 @@ class DesktopPetController(QObject):
         self.critique_ready.emit(msg)
         self.logger.info(msg)
 
+    def toggle_sleep_mode(self):
+        self.set_sleep_mode(not getattr(self, "_is_sleeping", False))
+
+    def set_sleep_mode(self, sleeping: bool):
+        sleeping = bool(sleeping)
+        self._is_sleeping = sleeping
+        if sleeping:
+            if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
+                self.monitor_timer.stop()
+            if getattr(self, "_voice_recording", False):
+                self._finish_voice_recording()
+            self.pet.set_sprite_enabled(False)
+            try:
+                if hasattr(self.speaker, "stop"):
+                    self.speaker.stop()
+            except Exception:
+                pass
+            import gc
+            gc.collect()
+            if sys.platform == "win32":
+                try:
+                    import ctypes
+                    ctypes.windll.psapi.EmptyWorkingSet(ctypes.windll.kernel32.GetCurrentProcess())
+                except Exception:
+                    pass
+            self.tray.set_sleep_state(True)
+            self.logger.info("已进入睡眠模式（立绘与感知已关闭，内存已清理）。")
+        else:
+            self.pet.set_sprite_enabled(bool(self.config_mgr.get("enable_pet_sprite", True)))
+            if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive():
+                self.monitor_timer.start(2500)
+            self.tray.set_sleep_state(False)
+            self.logger.info("已退出睡眠模式，哈Gemi 恢复运行。")
+            if self.config_mgr.get("enable_pet_sprite", True):
+                self.critique_ready.emit("[HAPPY] 呼~ 睡醒啦，我回来陪你喵！")
+
     def toggle_visibility(self):
         if self.pet.isVisible():
             self.pet.hide()
@@ -529,7 +612,7 @@ def main():
             sys.exit(0)
 
     # Fix fractional DPI scaling rasterization issues on layered transparent windows
-    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.Round)
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
