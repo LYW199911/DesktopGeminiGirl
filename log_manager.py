@@ -72,6 +72,9 @@ class LogManager(QObject):
     def memory(self, msg: str):
         self.log("MEMORY", msg)
 
+    def warning(self, msg: str):
+        self.log("WARNING", msg)
+
     def error(self, msg: str):
         self.log("ERROR", msg)
 

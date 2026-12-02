@@ -88,18 +88,19 @@ class SettingsWindow(QMainWindow):
     request_manual_critique = pyqtSignal()
     _models_fetched = pyqtSignal(list, str, bool)
     _token_price_fetched = pyqtSignal(float, float, str, str, bool)
+    _balance_fetched = pyqtSignal(bool, str)
 
-    def __init__(self, parent=None, is_dynamic: bool = False):
+    def __init__(self, parent=None, is_dynamic: bool = None):
         super().__init__(parent)
-        self.is_dynamic = is_dynamic
         self.config_mgr = ConfigManager()
+        if is_dynamic is None:
+            self.is_dynamic = (self.config_mgr.get("pet_mode", "dynamic") == "dynamic")
+        else:
+            self.is_dynamic = bool(is_dynamic)
         self.logger = get_log_manager()
         self.outfit_cards = {}
 
-        if self.is_dynamic:
-            self.setWindowTitle(f"哈Gemi 动态版 · 控制台与设置中心 {VERSION}")
-        else:
-            self.setWindowTitle(f"哈Gemi · 控制台与设置中心 {VERSION}")
+        self.setWindowTitle(f"哈Gemi · 控制台与设置中心 {VERSION}")
         self.setMinimumSize(940, 660)
         self.resize(1020, 720)
 
@@ -110,6 +111,7 @@ class SettingsWindow(QMainWindow):
         self._init_ui()
         self._models_fetched.connect(self._on_models_fetched)
         self._token_price_fetched.connect(self._on_token_price_fetched)
+        self._balance_fetched.connect(self._on_balance_fetched)
         self._no_wheel_filter = _NoWheelFilter(self)
         for w in self.findChildren((QSlider, QComboBox, QSpinBox)):
             w.installEventFilter(self._no_wheel_filter)
@@ -245,8 +247,7 @@ class SettingsWindow(QMainWindow):
         self.tab_model = QWidget()
         self.tab_general = QWidget()
         self.tab_voice = QWidget()
-        if not self.is_dynamic:
-            self.tab_avatar = QWidget()
+        self.tab_avatar = QWidget()
         self.tab_persona = QWidget()
         self.tab_community = QWidget()
         self.tab_logs = QWidget()
@@ -254,8 +255,7 @@ class SettingsWindow(QMainWindow):
         self.tabs.addTab(self.tab_model, "模型与 Token")
         self.tabs.addTab(self.tab_general, "核心与感知")
         self.tabs.addTab(self.tab_voice, "语音与外观")
-        if not self.is_dynamic:
-            self.tabs.addTab(self.tab_avatar, "立绘与表情工坊")
+        self.tabs.addTab(self.tab_avatar, "立绘与表情工坊")
         self.tabs.addTab(self.tab_persona, "人设与口癖调教")
         self.tabs.addTab(self.tab_community, "QQ群与社区")
         self.tabs.addTab(self.tab_logs, "实时日志与记录")
@@ -263,8 +263,7 @@ class SettingsWindow(QMainWindow):
         self._build_model_tab()
         self._build_general_tab()
         self._build_voice_tab()
-        if not self.is_dynamic:
-            self._build_avatar_tab()
+        self._build_avatar_tab()
         self._build_persona_tab()
         self._build_community_tab()
         self._build_logs_tab()
@@ -309,7 +308,7 @@ class SettingsWindow(QMainWindow):
 
     def open_update_dialog(self):
         from .update_dialog import UpdateDialog
-        dlg = UpdateDialog(is_dynamic=self.is_dynamic, parent=self)
+        dlg = UpdateDialog(parent=self)
         dlg.exec()
 
     def open_feedback_dialog(self):
@@ -555,7 +554,7 @@ class SettingsWindow(QMainWindow):
         box_tok_l.addWidget(QLabel("计费方式:"), 2, 0)
         self.combo_price_mode = QComboBox()
         self.combo_price_mode.addItem("联网自动查价 (切换模型时自动搜索参考单价)", "auto")
-        self.combo_price_mode.addItem("手动自定义单价 ($ / 1M tokens)", "custom")
+        self.combo_price_mode.addItem("手动自定义单价 (支持美元 $ / 人民币 ¥)", "custom")
         self.combo_price_mode.currentIndexChanged.connect(self._on_price_mode_changed)
         box_tok_l.addWidget(self.combo_price_mode, 2, 1, 1, 2)
 
@@ -566,15 +565,23 @@ class SettingsWindow(QMainWindow):
         self.btn_fetch_price.clicked.connect(lambda: self._fetch_online_price_async(silent=False))
         box_tok_l.addWidget(self.btn_fetch_price, 2, 3)
 
-        box_tok_l.addWidget(QLabel("输入/输出单价 ($/1M):"), 3, 0)
+        self.lbl_price_unit = QLabel("输入/输出单价 ($/1M):")
+        box_tok_l.addWidget(self.lbl_price_unit, 3, 0)
         price_h = QHBoxLayout()
         price_h.setSpacing(8)
+        self.combo_price_currency = QComboBox()
+        self.combo_price_currency.addItem("美元 ($)", "USD")
+        self.combo_price_currency.addItem("人民币 (¥)", "CNY")
+        self.combo_price_currency.setFixedWidth(112)
+        self._last_price_currency = "USD"
+        self.combo_price_currency.currentIndexChanged.connect(self._on_price_currency_changed)
         self.input_price_in = QLineEdit("0.15")
-        self.input_price_in.setFixedWidth(90)
+        self.input_price_in.setFixedWidth(86)
         self.input_price_out = QLineEdit("0.60")
-        self.input_price_out.setFixedWidth(90)
+        self.input_price_out.setFixedWidth(86)
         self.lbl_price_hint = QLabel("当前参考: 输入 $0.15 / 输出 $0.60 (每百万 tokens)")
         self.lbl_price_hint.setStyleSheet("color: #a49cb8; font-size: 11px;")
+        price_h.addWidget(self.combo_price_currency)
         price_h.addWidget(QLabel("输入:"))
         price_h.addWidget(self.input_price_in)
         price_h.addWidget(QLabel("输出:"))
@@ -582,10 +589,23 @@ class SettingsWindow(QMainWindow):
         price_h.addWidget(self.lbl_price_hint, 1)
         box_tok_l.addLayout(price_h, 3, 1, 1, 3)
 
+        box_tok_l.addWidget(QLabel("接口真实余额:"), 4, 0)
+        self.lbl_api_balance = QLabel("未查询（支持 OpenRouter 及部分兼容中转站）")
+        self.lbl_api_balance.setStyleSheet("color: #8be9fd; font-size: 12px;")
+        self.lbl_api_balance.setWordWrap(True)
+        box_tok_l.addWidget(self.lbl_api_balance, 4, 1, 1, 2)
+
+        self.btn_check_balance = QPushButton("查询余额")
+        self.btn_check_balance.setObjectName("SecondaryBtn")
+        self.btn_check_balance.setFixedWidth(96)
+        self.btn_check_balance.setToolTip("向当前 API 接口查询账户真实剩余额度（OpenRouter / 兼容中转）")
+        self.btn_check_balance.clicked.connect(self._check_balance_async)
+        box_tok_l.addWidget(self.btn_check_balance, 4, 3)
+
         lbl_tok_disclaimer = QLabel("⚠️ 注：以上 Token 统计与费用预估仅作大致参考，不作为官方实际账单依据（实际扣费请以各 API 平台账单为准）。")
         lbl_tok_disclaimer.setWordWrap(True)
         lbl_tok_disclaimer.setStyleSheet("color: #f1fa8c; font-size: 11px;")
-        box_tok_l.addWidget(lbl_tok_disclaimer, 4, 0, 1, 4)
+        box_tok_l.addWidget(lbl_tok_disclaimer, 5, 0, 1, 4)
 
         layout.addWidget(box_tok)
         layout.addStretch()
@@ -628,11 +648,7 @@ class SettingsWindow(QMainWindow):
         move_h.addWidget(self.chk_walk_enabled)
         move_h.addWidget(self.chk_jetpack_enabled)
         move_h.addStretch()
-        if self.is_dynamic:
-            box_dev_l.addLayout(move_h, 2, 0, 1, 4)
-        else:
-            self.chk_walk_enabled.hide()
-            self.chk_jetpack_enabled.hide()
+        box_dev_l.addLayout(move_h, 2, 0, 1, 4)
 
         self.chk_eye_tracking = QCheckBox("开启视线/微视差跟随鼠标 (Eye Tracking · 暂未完善，敬请期待)")
         self.chk_eye_tracking.setEnabled(False)
@@ -648,8 +664,22 @@ class SettingsWindow(QMainWindow):
     def _build_voice_tab(self):
         layout = self._create_scroll_tab(self.tab_voice)
 
+        # 0. Pet Render Mode Box (Dynamic / Classic Static)
+        box_mode = QGroupBox("桌宠立绘模式（动态 / 经典静态自由切换）")
+        box_mode_l = QHBoxLayout(box_mode)
+        box_mode_l.addWidget(QLabel("当前立绘模式:"))
+        self.combo_pet_mode = QComboBox()
+        self.combo_pet_mode.addItem("动态立绘模式 (60 FPS 动作交互 · 漫步 · 躲墙角)", "dynamic")
+        self.combo_pet_mode.addItem("经典静态立绘模式 (轻量化 · 支持自定义立绘工坊)", "static")
+        self.combo_pet_mode.currentIndexChanged.connect(self._on_pet_mode_changed)
+        box_mode_l.addWidget(self.combo_pet_mode, 1)
+        self.lbl_pet_mode_hint = QLabel("保存后立即热切换，无需重启程序")
+        self.lbl_pet_mode_hint.setStyleSheet("color: #9e96b8; font-size: 11px;")
+        box_mode_l.addWidget(self.lbl_pet_mode_hint)
+        layout.addWidget(box_mode)
+
         # 3. Voice & Appearance Box
-        box_voice = QGroupBox("语音播报 (TTS) 与动态立绘设置" if self.is_dynamic else "语音播报 (TTS) 与桌宠外观")
+        box_voice = QGroupBox("语音播报 (TTS) 与桌宠外观")
         box_voice_l = QGridLayout(box_voice)
 
         voice_toggle_row = QVBoxLayout()
@@ -812,29 +842,42 @@ class SettingsWindow(QMainWindow):
         bfont_box.addWidget(self.spin_bubble_font)
         box_voice_l.addLayout(bfont_box, 14, 1, 1, 2)
 
-        if self.is_dynamic:
-            box_voice_l.addWidget(QLabel("动态立绘帧率调整:"), 15, 0)
-            fps_box = QHBoxLayout()
-            self.slider_fps = QSlider(Qt.Orientation.Horizontal)
-            self.slider_fps.setRange(8, 24)
-            current_fps = int(self.config_mgr.get("dynamic_fps", 15))
-            self.slider_fps.setValue(current_fps)
-            self.lbl_fps_val = QLabel(f"{current_fps} FPS ({current_fps/12.0:.2f}x 动作倍速)")
-            self.slider_fps.valueChanged.connect(
-                lambda v: self.lbl_fps_val.setText(f"{v} FPS ({v/12.0:.2f}x 动作倍速)")
-            )
-            fps_box.addWidget(self.slider_fps)
-            fps_box.addWidget(self.lbl_fps_val)
-            box_voice_l.addLayout(fps_box, 15, 1, 1, 2)
+        box_voice_l.addWidget(QLabel("动态立绘帧率调整:"), 15, 0)
+        fps_box = QHBoxLayout()
+        self.slider_fps = QSlider(Qt.Orientation.Horizontal)
+        self.slider_fps.setRange(8, 24)
+        current_fps = int(self.config_mgr.get("dynamic_fps", 15))
+        self.slider_fps.setValue(current_fps)
+        self.lbl_fps_val = QLabel(f"{current_fps} FPS ({current_fps/12.0:.2f}x 动作倍速)")
+        self.slider_fps.valueChanged.connect(
+            lambda v: self.lbl_fps_val.setText(f"{v} FPS ({v/12.0:.2f}x 动作倍速)")
+        )
+        fps_box.addWidget(self.slider_fps)
+        fps_box.addWidget(self.lbl_fps_val)
+        box_voice_l.addLayout(fps_box, 15, 1, 1, 2)
 
-            box_voice_l.addWidget(QLabel("动态内存优化模式:"), 16, 0)
-            self.chk_low_mem = QCheckBox("启用智能降载 (高分屏自动启用高清全图，1080p 内存仅 ~90MB)")
-            self.chk_low_mem.setChecked(bool(self.config_mgr.get("dynamic_low_memory_mode", True)))
-            box_voice_l.addWidget(self.chk_low_mem, 16, 1, 1, 2)
+        box_voice_l.addWidget(QLabel("动态内存优化模式:"), 16, 0)
+        self.chk_low_mem = QCheckBox("启用智能降载 (高分屏自动启用高清全图，1080p 内存仅 ~90MB)")
+        self.chk_low_mem.setChecked(bool(self.config_mgr.get("dynamic_low_memory_mode", True)))
+        box_voice_l.addWidget(self.chk_low_mem, 16, 1, 1, 2)
 
         layout.addWidget(box_voice)
         layout.addWidget(self._create_asr_box())
         layout.addStretch()
+
+    def _on_pet_mode_changed(self):
+        mode = self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else "dynamic"
+        is_dyn = (mode == "dynamic")
+        self.is_dynamic = is_dyn
+        for w_name in ("slider_fps", "chk_low_mem", "chk_walk_enabled", "chk_jetpack_enabled"):
+            w = getattr(self, w_name, None)
+            if w is not None:
+                w.setEnabled(is_dyn)
+        if hasattr(self, "lbl_pet_mode_hint"):
+            if is_dyn:
+                self.lbl_pet_mode_hint.setText("动态模式：支持动作序列、漫步与躲墙角；保存即热切换")
+            else:
+                self.lbl_pet_mode_hint.setText("静态模式：可使用「立绘与表情工坊」自定义立绘；保存即热切换")
 
     def _create_sense_box(self) -> QGroupBox:
         box_sense = QGroupBox("自动感知与场景设置")
@@ -1272,6 +1315,16 @@ class SettingsWindow(QMainWindow):
             pm_idx = self.combo_price_mode.findData(cfg.get("token_price_mode", "auto"))
             if pm_idx >= 0:
                 self.combo_price_mode.setCurrentIndex(pm_idx)
+            cur_code = str(cfg.get("token_price_currency", "USD")).upper()
+            if cur_code not in ("USD", "CNY"):
+                cur_code = "CNY" if cur_code == "RMB" else "USD"
+            self._last_price_currency = cur_code
+            self.combo_price_currency.blockSignals(True)
+            cur_idx = self.combo_price_currency.findData(cur_code)
+            if cur_idx >= 0:
+                self.combo_price_currency.setCurrentIndex(cur_idx)
+            self.combo_price_currency.blockSignals(False)
+            self.lbl_price_unit.setText("输入/输出单价 (¥/1M):" if cur_code == "CNY" else "输入/输出单价 ($/1M):")
             self.input_price_in.setText(str(cfg.get("token_custom_input_price", 0.15)))
             self.input_price_out.setText(str(cfg.get("token_custom_output_price", 0.60)))
             budget_val = float(cfg.get("token_budget_rmb", 50.0) or 50.0)
@@ -1298,6 +1351,14 @@ class SettingsWindow(QMainWindow):
             legacy_wander = bool(cfg.get("wandering_enabled", False))
             self.chk_walk_enabled.setChecked(bool(cfg.get("walk_enabled", legacy_wander)))
             self.chk_jetpack_enabled.setChecked(bool(cfg.get("jetpack_fly_enabled", legacy_wander)))
+            if hasattr(self, "combo_pet_mode"):
+                pet_mode = str(cfg.get("pet_mode", "dynamic")).strip().lower()
+                if pet_mode not in ("dynamic", "static"):
+                    pet_mode = "dynamic"
+                idx_mode = self.combo_pet_mode.findData(pet_mode)
+                if idx_mode >= 0:
+                    self.combo_pet_mode.setCurrentIndex(idx_mode)
+                self._on_pet_mode_changed()
             self.chk_auto.setChecked(cfg.get("auto_mode", True))
             self.slider_cooldown.setValue(int(cfg.get("cooldown_seconds", 45)))
             self.lbl_cooldown_val.setText(f"{self.slider_cooldown.value()} 秒")
@@ -1821,8 +1882,32 @@ class SettingsWindow(QMainWindow):
         if not silent:
             QMessageBox.information(self, "刷新成功", f"已同步 {len(models)} 个最新官方可用模型！")
 
+    def _on_price_currency_changed(self):
+        new_cur = self.combo_price_currency.currentData() or "USD"
+        old_cur = getattr(self, "_last_price_currency", "USD")
+        self.lbl_price_unit.setText("输入/输出单价 (¥/1M):" if new_cur == "CNY" else "输入/输出单价 ($/1M):")
+        if new_cur == old_cur:
+            return
+        self._last_price_currency = new_cur
+        is_custom = (self.combo_price_mode.currentData() == "custom")
+        if is_custom:
+            factor = 7.25 if new_cur == "CNY" else (1.0 / 7.25)
+            for box in (self.input_price_in, self.input_price_out):
+                try:
+                    val = float(box.text().strip())
+                    box.setText(f"{round(val * factor, 4):g}")
+                except Exception:
+                    pass
+            sym = "¥" if new_cur == "CNY" else "$"
+            self.lbl_price_hint.setText(f"已启用自定义单价 ({sym}/1M tokens)")
+        else:
+            self._on_price_mode_changed()
+
     def _on_price_mode_changed(self):
         is_custom = (self.combo_price_mode.currentData() == "custom")
+        cur = self.combo_price_currency.currentData() or "USD"
+        sym = "¥" if cur == "CNY" else "$"
+        self.lbl_price_unit.setText(f"输入/输出单价 ({sym}/1M):")
         self.input_price_in.setEnabled(is_custom)
         self.input_price_out.setEnabled(is_custom)
         if not is_custom:
@@ -1832,13 +1917,16 @@ class SettingsWindow(QMainWindow):
                     self.combo_model.currentText().strip(),
                     self.combo_provider.currentData() or "gemini",
                 )
-                self.input_price_in.setText(str(pin))
-                self.input_price_out.setText(str(pout))
-                self.lbl_price_hint.setText(f"自动参考价: 输入 ${pin} / 输出 ${pout} (每百万 tokens)")
+                if cur == "CNY":
+                    pin = round(pin * 7.25, 4)
+                    pout = round(pout * 7.25, 4)
+                self.input_price_in.setText(f"{pin:g}")
+                self.input_price_out.setText(f"{pout:g}")
+                self.lbl_price_hint.setText(f"自动参考价: 输入 {sym}{pin:g} / 输出 {sym}{pout:g} (每百万 tokens)")
             except Exception:
                 pass
         else:
-            self.lbl_price_hint.setText("已启用自定义单价 ($/1M tokens)")
+            self.lbl_price_hint.setText(f"已启用自定义单价 ({sym}/1M tokens)")
 
     def _get_budget_rmb(self) -> float:
         raw = self.input_budget_rmb.text().strip()
@@ -1917,6 +2005,33 @@ class SettingsWindow(QMainWindow):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _check_balance_async(self):
+        self.btn_check_balance.setEnabled(False)
+        self.btn_check_balance.setText("查询中...")
+        self.lbl_api_balance.setText("正在向接口查询剩余额度...")
+        provider = self.combo_provider.currentData() or "gemini"
+        key = self.input_key.text().strip()
+        if key.startswith("✅ 已自动识别"):
+            key = self.config_mgr.get("api_key", "")
+        custom_url = self.input_api_url.text().strip()
+        import threading
+
+        def worker():
+            try:
+                from brain.token_tracker import fetch_provider_balance
+                res = fetch_provider_balance(provider, key, custom_url)
+                self._balance_fetched.emit(bool(res.get("supported")), str(res.get("message", "")))
+            except Exception as e:
+                self._balance_fetched.emit(False, f"查询失败：{e}")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_balance_fetched(self, supported: bool, message: str):
+        self.btn_check_balance.setEnabled(True)
+        self.btn_check_balance.setText("查询余额")
+        self.lbl_api_balance.setText(message)
+        self.lbl_api_balance.setStyleSheet("color: #50fa7b; font-size: 12px;" if supported else "color: #a49cb8; font-size: 12px;")
+
     def _on_token_price_fetched(self, pin: float, pout: float, matched: str, err: str, silent: bool):
         self.btn_fetch_price.setEnabled(True)
         self.btn_fetch_price.setText("联网查价")
@@ -1926,9 +2041,13 @@ class SettingsWindow(QMainWindow):
             else:
                 self._on_price_mode_changed()
             return
-        self.input_price_in.setText(str(pin))
-        self.input_price_out.setText(str(pout))
-        self.lbl_price_hint.setText(f"联网参考价 ({matched}): ${pin} / ${pout} (每百万 tokens)")
+        cur = self.combo_price_currency.currentData() or "USD"
+        sym = "¥" if cur == "CNY" else "$"
+        d_in = round(pin * 7.25, 4) if cur == "CNY" else pin
+        d_out = round(pout * 7.25, 4) if cur == "CNY" else pout
+        self.input_price_in.setText(f"{d_in:g}")
+        self.input_price_out.setText(f"{d_out:g}")
+        self.lbl_price_hint.setText(f"联网参考价 ({matched}): {sym}{d_in:g} / {sym}{d_out:g} (每百万 tokens)")
 
     def _toggle_key_visibility(self):
         if self.input_key.echoMode() == QLineEdit.EchoMode.Password:
@@ -2205,6 +2324,7 @@ class SettingsWindow(QMainWindow):
         new_cfg = {
             "api_provider": api_provider,
             "token_price_mode": self.combo_price_mode.currentData() or "auto",
+            "token_price_currency": self.combo_price_currency.currentData() or "USD",
             "token_custom_input_price": in_p,
             "token_custom_output_price": out_p,
             "token_budget_rmb": self._get_budget_rmb(),
@@ -2221,10 +2341,11 @@ class SettingsWindow(QMainWindow):
             "voice_hotkey": self.key_voice_hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText) or "Ctrl+F1",
             "capture_mode": self.combo_capture_mode.currentData() or "primary",
             "custom_capture_rect": getattr(self, "_custom_capture_rect", []),
+            "pet_mode": self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else self.config_mgr.get("pet_mode", "dynamic"),
             "eye_tracking_enabled": False,
-            "walk_enabled": self.chk_walk_enabled.isChecked() if self.is_dynamic else False,
-            "jetpack_fly_enabled": self.chk_jetpack_enabled.isChecked() if self.is_dynamic else False,
-            "wandering_enabled": (self.chk_walk_enabled.isChecked() or self.chk_jetpack_enabled.isChecked()) if self.is_dynamic else False,
+            "walk_enabled": self.chk_walk_enabled.isChecked(),
+            "jetpack_fly_enabled": self.chk_jetpack_enabled.isChecked(),
+            "wandering_enabled": bool(self.chk_walk_enabled.isChecked() or self.chk_jetpack_enabled.isChecked()),
             "auto_mode": auto_mode,
             "cooldown_seconds": cooldown,
             "bubble_duration": bubble_duration,

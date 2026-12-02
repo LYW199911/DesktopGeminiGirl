@@ -30,7 +30,10 @@ ACTION_DEFS = {
     "walk_slow": {"file": "漫步慢走", "loop": True, "title": "悠闲慢走"},
     "jetpack_start": {"file": "喷气背包-起飞准备", "loop": False, "title": "喷气起飞"},
     "jetpack_fly": {"file": "喷气背包-飞行循环", "loop": True, "title": "喷气飞行"},
-    "jetpack_end": {"file": "喷气背包-降落收起", "loop": False, "title": "喷气降落"}
+    "jetpack_end": {"file": "喷气背包-降落收起", "loop": False, "title": "喷气降落"},
+    "peek_enter": {"file": "躲墙角进入", "loop": False, "title": "躲墙角进入"},
+    "peek": {"file": "躲墙角偷窥", "loop": True, "title": "躲墙角偷窥"},
+    "peek_exit": {"file": "躲墙角出来", "loop": False, "title": "躲墙角出来"}
 }
 
 class FloatingParticle:
@@ -92,6 +95,13 @@ class DynamicDesktopPetWidget(QWidget):
         self._wander_step_acc = 0.0
         self._bubble_mirrored_right = False
         self._nav_state = None  # None, "jetpack_start", "jetpack_fly", "jetpack_end", "walking"
+        self._action_queue = []
+        self._is_peeking = False
+        self._peek_restore_x = None
+        self._peek_timer = QTimer(self)
+        self._peek_timer.setSingleShot(True)
+        self._peek_timer.setInterval(180000)
+        self._peek_timer.timeout.connect(self._exit_peek_mode)
         self._nav_target = None
         self._nav_focus_rect = None
         self._nav_walk_action = "walk_slow"
@@ -106,6 +116,9 @@ class DynamicDesktopPetWidget(QWidget):
         self._curious_reset_timer = QTimer(self)
         self._curious_reset_timer.setSingleShot(True)
         self._curious_reset_timer.timeout.connect(self._reset_curious_thinking)
+        self._thinking_safety_timer = QTimer(self)
+        self._thinking_safety_timer.setSingleShot(True)
+        self._thinking_safety_timer.timeout.connect(lambda: self.set_thinking(False))
 
         target_h = int(self.config_mgr.get("target_height", 250))
         self.scale_factor = max(0.35, min(0.85, target_h / 380.0))
@@ -281,20 +294,107 @@ class DynamicDesktopPetWidget(QWidget):
             else:
                 self.eviction_timer.stop()
 
+    def enter_peek_mode(self, side: str = "right", duration_ms: int = 180000):
+        """Hides half-body behind left/right screen edge and peeks head out until clicked or timer expires."""
+        if not self.actions.get("peek"):
+            return
+        self._nav_state = None
+        self._nav_target = None
+        self._nav_focus_rect = None
+        self._peek_restore_x = self.x()
+        screen_obj = self.screen() or QApplication.primaryScreen()
+        if screen_obj:
+            geom = screen_obj.availableGeometry()
+            if side == "left":
+                self._facing_left = True
+                target_x = geom.x() - 15
+            else:
+                self._facing_left = False
+                target_x = geom.x() + geom.width() - self.width() + 15
+            self.move(target_x, self.y())
+        self._is_peeking = True
+        self.tilt_angle = 0.0
+        self.target_tilt = 0.0
+        self.scale_x_ease = 1.0
+        self.scale_y_ease = 1.0
+        self.set_action("peek_enter" if self.actions.get("peek_enter") else "peek")
+        self._peek_timer.start(max(10000, int(duration_ms)))
+
+    def _exit_peek_mode(self):
+        if not getattr(self, "_is_peeking", False):
+            return
+        self._peek_timer.stop()
+        if self.actions.get("peek_exit") and self.current_action_key != "peek_exit":
+            self.set_action("peek_exit")
+        else:
+            self._finish_peek_exit()
+
+    def _finish_peek_exit(self):
+        self._is_peeking = False
+        self._peek_timer.stop()
+        # Align idle center (319.5) to peek_exit final pose center (532.0) so she stays in place with zero teleport
+        offset_x = int(round((532.0 - 319.5) * self.scale_factor))
+        aligned_x = self.x() - offset_x if self._facing_left else self.x() + offset_x
+        screen_obj = self.screen() or QApplication.primaryScreen()
+        if screen_obj:
+            geom = screen_obj.availableGeometry()
+            # Idle frame has ~206px transparent side margin, so allow transparent margin outside screen while keeping body inside
+            pad_margin = int(round(215 * self.scale_factor)) + 15
+            aligned_x = max(geom.x() - pad_margin, min(geom.x() + geom.width() - self.width() + pad_margin, aligned_x))
+        self.move(aligned_x, self.y())
+        if not self._flush_action_queue():
+            self.set_action("idle")
+
+    def _is_moving_nav(self) -> bool:
+        return self._nav_state in ("walking", "jetpack_start", "jetpack_fly", "jetpack_end")
+
+    def _enqueue_action(self, kind: str, payload=None):
+        # Keep queue concise: replace duplicate thinking/emotion entries so stale states don't pile up
+        self._action_queue = [item for item in self._action_queue if item[0] != kind]
+        self._action_queue.append((kind, payload))
+
+    def _flush_action_queue(self):
+        if self._is_moving_nav() or getattr(self, "_is_peeking", False) or not self._action_queue:
+            return False
+        kind, payload = self._action_queue.pop(0)
+        if kind == "thinking":
+            if self._api_thinking:
+                self.set_action("thinking")
+                return True
+            return self._flush_action_queue()
+        if kind == "emotion":
+            self.set_emotion(payload)
+            return True
+        if kind == "action":
+            self.set_action(payload)
+            return True
+        return False
+
     def set_thinking(self, is_thinking: bool):
         self._api_thinking = bool(is_thinking)
         if is_thinking:
             self._curious_reset_timer.stop()
-            self.set_action("thinking")
+            self._thinking_safety_timer.start(45000)
+            if self._is_moving_nav() or getattr(self, "_is_peeking", False):
+                self._enqueue_action("thinking", None)
+            else:
+                self.set_action("thinking")
         else:
+            self._thinking_safety_timer.stop()
+            self._action_queue = [item for item in self._action_queue if item[0] != "thinking"]
             if self.current_action_key == "thinking":
-                self.set_action("idle")
+                if not self._flush_action_queue():
+                    self.set_action("idle")
 
     def _reset_curious_thinking(self):
         if not self._api_thinking and self.current_action_key == "thinking":
-            self.set_action("idle")
+            if not self._flush_action_queue():
+                self.set_action("idle")
 
     def set_emotion(self, emotion: str):
+        if self._is_moving_nav() or getattr(self, "_is_peeking", False):
+            self._enqueue_action("emotion", emotion)
+            return
         em = emotion.lower()
         if em == "shocked":
             self._curious_reset_timer.stop()
@@ -481,7 +581,7 @@ class DynamicDesktopPetWidget(QWidget):
                 self.set_action("idle")
                 return
             tx, ty = self._nav_target
-            if self._nav_state == "jetpack_fly":
+            if self._nav_state == "jetpack_fly" and self.current_action_key == "jetpack_fly":
                 dx = tx - self._nav_fx
                 dy = ty - self._nav_fy
                 dist = math.hypot(dx, dy)
@@ -499,7 +599,7 @@ class DynamicDesktopPetWidget(QWidget):
                 if self.bubble.isVisible():
                     bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                     self.bubble.move(bx, by)
-            elif self._nav_state == "walking":
+            elif self._nav_state == "walking" and self.current_action_key in ("walk", "walk_slow"):
                 dx = tx - self._nav_fx
                 if abs(dx) <= 2.5:
                     self.move(tx, self.y())
@@ -507,7 +607,14 @@ class DynamicDesktopPetWidget(QWidget):
                     self._nav_state = None
                     self._nav_target = None
                     self._nav_focus_rect = None
-                    self.set_action("idle")
+                    screen_obj = self.screen() or QApplication.primaryScreen()
+                    body_pad = int(round(200 * self.scale_factor))
+                    near_left = bool(screen_obj and (tx + body_pad) <= screen_obj.availableGeometry().x() + 8)
+                    near_right = bool(screen_obj and (tx + self.width() - body_pad) >= screen_obj.availableGeometry().x() + screen_obj.availableGeometry().width() - 8)
+                    if rect is None and (near_left or near_right) and self.actions.get("peek") and random.random() < 0.65:
+                        self.enter_peek_mode("left" if near_left else "right")
+                    elif not self._flush_action_queue():
+                        self.set_action("idle")
                     self._wander_pause_ticks = random.randint(900, 2100)
                     if rect is not None:
                         self.focus_arrived.emit(rect)
@@ -520,7 +627,7 @@ class DynamicDesktopPetWidget(QWidget):
                         bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                         self.bubble.move(bx, by)
         # Occasional wandering: mostly standing still (idle), occasionally strolling or flying to a focus spot
-        elif (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow"):
+        elif not getattr(self, "_is_peeking", False) and (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow"):
             if self._wander_pause_ticks > 0:
                 self._wander_pause_ticks -= 1
                 if self.current_action_key in ("walk", "walk_slow"):
@@ -573,6 +680,12 @@ class DynamicDesktopPetWidget(QWidget):
                     if act["loop"]:
                         self.current_frame = 0
                     else:
+                        if self.current_action_key == "peek_enter":
+                            self.set_action("peek")
+                            return
+                        elif self.current_action_key == "peek_exit":
+                            self._finish_peek_exit()
+                            return
                         if self.current_action_key == "jetpack_start" and self._nav_state == "jetpack_start":
                             self._nav_state = "jetpack_fly"
                             self.set_action("jetpack_fly")
@@ -582,16 +695,23 @@ class DynamicDesktopPetWidget(QWidget):
                             self._nav_state = None
                             self._nav_target = None
                             self._nav_focus_rect = None
-                            self.set_action("idle")
+                            if not self._flush_action_queue():
+                                self.set_action("idle")
                             self._wander_pause_ticks = random.randint(900, 2100)
                             if rect is not None:
                                 self.focus_arrived.emit(rect)
                             return
-                        self.set_action("idle")
+                        if not self._flush_action_queue():
+                            self.set_action("idle")
                         return
 
-        # 60 FPS Physics (Breathing & Swing)
-        if not self.is_dragging:
+        # 60 FPS Physics (Breathing & Swing) — keep strictly vertical when peeking against screen edge
+        if getattr(self, "_is_peeking", False) or self.current_action_key in ("peek_enter", "peek", "peek_exit"):
+            self.scale_y_ease = 1.0
+            self.scale_x_ease = 1.0
+            self.target_tilt = 0.0
+            self.tilt_angle = 0.0
+        elif not self.is_dragging:
             breath = math.sin(self.time_counter * 3.5) * 0.018
             self.scale_y_ease = 1.0 + breath
             self.scale_x_ease = 1.0 - breath * 0.6
@@ -601,7 +721,8 @@ class DynamicDesktopPetWidget(QWidget):
             self.scale_x_ease = 0.94
             self.target_tilt = max(-22.0, min(22.0, -self.velocity_x * 0.8))
 
-        self.tilt_angle += (self.target_tilt - self.tilt_angle) * 0.22
+        if not (getattr(self, "_is_peeking", False) or self.current_action_key in ("peek_enter", "peek", "peek_exit")):
+            self.tilt_angle += (self.target_tilt - self.tilt_angle) * 0.22
 
         if self.particles:
             self.particles = [p for p in self.particles if p.update()]
@@ -618,6 +739,8 @@ class DynamicDesktopPetWidget(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._press_global_pos = event.globalPosition().toPoint()
+            self._moved_while_pressed = False
             self.is_dragging = True
             self._nav_state = None
             self._nav_target = None
@@ -625,7 +748,8 @@ class DynamicDesktopPetWidget(QWidget):
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             self.last_global_pos = event.globalPosition().toPoint()
             self.velocity_x = 0.0
-            self.set_action("dangling")
+            if not getattr(self, "_is_peeking", False):
+                self.set_action("dangling")
             event.accept()
         elif event.button() == Qt.MouseButton.MiddleButton:
             self.cycle_next_outfit()
@@ -638,6 +762,18 @@ class DynamicDesktopPetWidget(QWidget):
     def mouseMoveEvent(self, event):
         if self.is_dragging:
             curr_pos = event.globalPosition().toPoint()
+            if not getattr(self, "_moved_while_pressed", False):
+                press_pos = getattr(self, "_press_global_pos", curr_pos)
+                if (curr_pos - press_pos).manhattanLength() > 6:
+                    self._moved_while_pressed = True
+                    if getattr(self, "_is_peeking", False):
+                        self._is_peeking = False
+                        self._peek_timer.stop()
+                        # Keep dangling character centered right under mouse / edge instead of jumping inward
+                        drag_offset_x = int(round((570.0 - 319.5) * self.scale_factor))
+                        shift_x = -drag_offset_x if self._facing_left else drag_offset_x
+                        self._drag_pos = QPoint(self._drag_pos.x() - shift_x, self._drag_pos.y())
+                        self.set_action("dangling")
             self.velocity_x = (curr_pos.x() - self.last_global_pos.x())
             self.last_global_pos = curr_pos
             self.move(curr_pos - self._drag_pos)
@@ -656,7 +792,24 @@ class DynamicDesktopPetWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             self.is_dragging = False
             self.velocity_x = 0.0
-            self.set_action("idle")
+            if getattr(self, "_is_peeking", False):
+                if not getattr(self, "_moved_while_pressed", False):
+                    if self.current_action_key != "peek_exit":
+                        self._exit_peek_mode()
+                event.accept()
+                return
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            if screen_obj and self.actions.get("peek"):
+                geom = screen_obj.availableGeometry()
+                body_pad = int(round(200 * self.scale_factor))
+                if (self.x() + body_pad) <= geom.x() + 4:
+                    self.enter_peek_mode("left")
+                elif (self.x() + self.width() - body_pad) >= geom.x() + geom.width() - 4:
+                    self.enter_peek_mode("right")
+                else:
+                    self.set_action("idle")
+            else:
+                self.set_action("idle")
             # Save pet desktop coordinates on drag end
             self.config_mgr.save({
                 "pet_pos_x": self.x(),

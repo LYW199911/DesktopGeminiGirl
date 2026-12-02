@@ -24,10 +24,10 @@ except ImportError:
     from gemini_desktop_pet.version import VERSION
 
 class UpdateDialog(QDialog):
-    def __init__(self, is_dynamic: bool = False, parent=None, preloaded_data: dict = None, update_mode: str = "notify_only"):
+    def __init__(self, is_dynamic: bool = None, parent=None, preloaded_data: dict = None, update_mode: str = "notify_only"):
         super().__init__(parent)
         self.is_dynamic = is_dynamic
-        self.current_version = f"{VERSION}-dynamic" if is_dynamic else VERSION
+        self.current_version = VERSION
         self._is_auto_updating = False
         self._is_newer = False
         self._update_mode = update_mode or "notify_only"
@@ -222,31 +222,30 @@ class UpdateDialog(QDialog):
         body = data.get("body") or "暂无详细说明。"
         self.release_url = data.get("html_url", f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases")
 
-        # Find matching asset for download based on platform and edition
+        # Find matching unified asset for download based on platform
         self.target_asset = None
-        target_edition = "Dynamic" if self.is_dynamic else "Classic"
         target_platform = "windows" if sys.platform == "win32" else "macos"
+        assets = data.get("assets", [])
 
-        # 1. Match both edition and platform
-        for asset in data.get("assets", []):
+        # 1. Prefer unified platform asset (not tagged legacy classic-only/dynamic-only)
+        for asset in assets:
             name_lower = asset.get("name", "").lower()
-            if target_edition.lower() in name_lower and target_platform in name_lower:
+            if target_platform in name_lower and "classic" not in name_lower and "dynamic" not in name_lower:
                 self.target_asset = asset
                 break
 
-        # 2. Match edition only if platform wasn't matched
+        # 2. Otherwise match any asset for this platform
         if not self.target_asset:
-            for asset in data.get("assets", []):
-                name_lower = asset.get("name", "").lower()
-                if target_edition.lower() in name_lower:
+            for asset in assets:
+                if target_platform in asset.get("name", "").lower():
                     self.target_asset = asset
                     break
 
-        if not self.target_asset and data.get("assets"):
-            self.target_asset = data["assets"][0]
+        if not self.target_asset and assets:
+            self.target_asset = assets[0]
 
         self._is_newer = is_newer
-        target_display = "动态版" if self.is_dynamic else "经典版"
+        target_display = "统一版"
         size_str = f" ({self.target_asset['size']/(1024*1024):.1f}MB)" if self.target_asset and 'size' in self.target_asset else ""
 
         if is_newer:
@@ -419,7 +418,7 @@ class UpdateDialog(QDialog):
             exe_name = os.path.basename(sys.executable)
         else:
             dst_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            exe_name = "Ha-Gemi-Dynamic.exe" if self.is_dynamic else "Ha-Gemi.exe"
+            exe_name = "Ha-Gemi.exe"
 
         action_text = "覆盖升级" if self._is_newer else "重新安装"
         title = "自动更新覆盖就绪" if self._is_newer else "重新安装覆盖就绪"

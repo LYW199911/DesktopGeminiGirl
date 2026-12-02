@@ -19,6 +19,7 @@ from config_manager import ConfigManager
 from log_manager import get_log_manager
 from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt
 from .context_memory import ContextMemoryManager
+from .user_profile import UserProfileManager
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -413,6 +414,7 @@ class GeminiCritiqueEngine:
     def __init__(self):
         self.config_mgr = ConfigManager()
         self.context_memory = ContextMemoryManager()
+        self.user_profile = UserProfileManager()
         self.logger = get_log_manager()
         self.vertex_auth = VertexAuthHelper(logger=self.logger)
         self.antigravity_helper = AntigravityEngineHelper(config_mgr=self.config_mgr, logger=self.logger)
@@ -629,6 +631,9 @@ class GeminiCritiqueEngine:
             self.logger.memory(f"提取到 {len(history_context)} 条前情记忆承接上下文: \"{history_context[-1][:20]}...\"")
 
         sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        profile_snippet = self.user_profile.get_prompt_snippet()
+        if profile_snippet:
+            sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
@@ -647,6 +652,7 @@ class GeminiCritiqueEngine:
 
         if text and not text.startswith("[relieved] 喵呜！"):
             self.context_memory.record_critique(scene, window_title, text, pet_name=pet_name)
+            self.user_profile.record_observation(scene, window_title, process_name, text, client=self)
 
         return text
 
@@ -672,6 +678,9 @@ class GeminiCritiqueEngine:
         self.logger.memory(f"主人在气泡吐槽: \"{user_comment}\" (上下文记忆 {len(history_context)} 条)")
 
         sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        profile_snippet = self.user_profile.get_prompt_snippet()
+        if profile_snippet:
+            sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
             user_comment=user_comment,
@@ -691,6 +700,7 @@ class GeminiCritiqueEngine:
 
         if text and not text.startswith("[relieved] 喵呜！"):
             self.context_memory.record_critique(scene, window_title, text, pet_name=pet_name)
+            self.user_profile.record_observation(scene, window_title, process_name, text, client=self)
 
         return text
 
@@ -718,6 +728,17 @@ class GeminiCritiqueEngine:
             print(f"[AntigravityEngine] Request failed: {e}", flush=True)
             self.logger.error(f"Antigravity 订阅通道调用异常: {e}")
             return f"[relieved] 喵呜~Antigravity 本地订阅算力连接超时或受到干扰喵！"
+
+    def _record_timeout_estimate(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], model: str, provider: str):
+        """Conservatively records estimated input tokens when a request times out after sending payload."""
+        try:
+            from brain.token_tracker import TokenTracker
+            text_chars = len(sys_prompt or "") + len(user_prompt or "")
+            est_prompt = max(10, int(text_chars / 1.6)) + (258 if image_b64 else 0)
+            TokenTracker().record(est_prompt, 0, model, provider, self.config_mgr.config)
+            self.logger.info(f"[Token] 请求超时，已保守估算记录输入约 {est_prompt} tokens")
+        except Exception:
+            pass
 
     def _call_gemini_native(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
         model = self.model
@@ -766,7 +787,7 @@ class GeminiCritiqueEngine:
         }
 
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
+            resp = requests.post(url, json=payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
                 result = resp.json()
                 candidates = result.get("candidates", [])
@@ -792,6 +813,7 @@ class GeminiCritiqueEngine:
                 print(f"[GeminiEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 return "[relieved] 喵呜！网络信号刚才抖了一下，算力连接稍有延迟喵~"
         except requests.exceptions.Timeout:
+            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, target_model, "gemini")
             print(f"[GeminiEngine] API Timeout ({self.timeout}s)", flush=True)
             return f"[relieved] 喵呜~API 请求连接超时了({self.timeout}秒)，可在设置中心将超时时间调大试试喵！"
         except Exception as e:
@@ -850,7 +872,7 @@ class GeminiCritiqueEngine:
             headers["x-goog-api-key"] = auth_key
 
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
+            resp = requests.post(url, json=payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
                 result = resp.json()
                 candidates = result.get("candidates", [])
@@ -881,6 +903,7 @@ class GeminiCritiqueEngine:
                     return f"[relieved] 喵呜！模型 {self.model} 在区域 {loc} 未找到 (404)，推荐将区域设为 global 试试喵~"
                 return f"[relieved] 喵呜！Vertex API 返回了错误 ({resp.status_code})，快去日志查看详情喵~"
         except requests.exceptions.Timeout:
+            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, model_name, "vertex")
             print(f"[VertexEngine] Request timeout ({self.timeout}s)", flush=True)
             self.logger.error(f"Vertex AI 网络请求超时 ({self.timeout}秒)")
             return f"[relieved] 喵呜~Vertex 云端连接超时啦({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
@@ -926,7 +949,7 @@ class GeminiCritiqueEngine:
         }
 
         try:
-            resp = requests.post(endpoint, json=payload, headers=headers, timeout=self.timeout)
+            resp = requests.post(endpoint, json=payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
                 result = resp.json()
                 choices = result.get("choices", [])
@@ -947,6 +970,7 @@ class GeminiCritiqueEngine:
                 print(f"[OpenAIEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"
         except requests.exceptions.Timeout:
+            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, model_name, "openai_compatible")
             print(f"[OpenAIEngine] Request timeout ({self.timeout}s)", flush=True)
             return f"[relieved] 喵呜~自定义 API 连接超时了({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
         except Exception as e:

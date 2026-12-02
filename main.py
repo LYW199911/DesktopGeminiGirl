@@ -1,6 +1,17 @@
+"""
+================================================================================
+🐾 哈Gemi · 统一主程序 (Ha-Gemi Unified Edition)
+================================================================================
+整合「动态立绘模式」与「经典静态立绘模式」，支持在设置中心实时热切换。
+================================================================================
+"""
+
 import os
 import sys
 import io
+import gc
+import re
+import threading
 import ctypes
 
 # Force UTF-8 on Windows
@@ -9,44 +20,66 @@ if sys.stdout:
 if sys.stderr:
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
 
-import json
-import re
-import threading
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication
 
+from app_paths import BASE_DIR, ASSETS_DIR, ICON_PATH
 from config_manager import ConfigManager
 from log_manager import get_log_manager
-from perception.window_tracker import get_foreground_window_info
-from perception.screen_capture import capture_screen_jpeg
-from perception.hotkey_listener import GlobalHotkeyManager
 from brain.gemini_client import GeminiCritiqueEngine
 from brain.rate_limiter import CritiqueRateLimiter
 from tts.edge_speaker import EdgeSpeaker
+from perception.window_tracker import get_foreground_window_info
+from perception.screen_capture import capture_screen_jpeg
+from perception.hotkey_listener import GlobalHotkeyManager
+from perception.voice_controller import VoiceInputMixin
+
 from ui.pet_widget import DesktopPetWidget
+from ui.dynamic_pet_widget import DynamicDesktopPetWidget
 from ui.tray_icon import DesktopPetTray
 from ui.settings_window import SettingsWindow
-
-from app_paths import BASE_DIR, ASSETS_DIR, ICON_PATH
 from version import VERSION
 
-class DesktopPetController(QObject):
+
+def _resolve_initial_pet_mode(cfg_mgr: ConfigManager) -> str:
+    """Resolve initial pet_mode from CLI args (--mode) or config.json."""
+    if "--mode" in sys.argv:
+        idx = sys.argv.index("--mode")
+        if idx + 1 < len(sys.argv):
+            arg_mode = str(sys.argv[idx + 1]).strip().lower()
+            if arg_mode in ("dynamic", "static"):
+                cfg_mgr.set("pet_mode", arg_mode)
+                return arg_mode
+    mode = str(cfg_mgr.get("pet_mode", "dynamic")).strip().lower()
+    return mode if mode in ("dynamic", "static") else "dynamic"
+
+
+def create_pet_widget(mode: str, cfg_mgr: ConfigManager):
+    """Instantiate either DynamicDesktopPetWidget or DesktopPetWidget."""
+    if mode == "static":
+        init_height = int(cfg_mgr.get("target_height", 250))
+        return DesktopPetWidget(target_height=init_height)
+    return DynamicDesktopPetWidget()
+
+
+class DesktopPetController(QObject, VoiceInputMixin):
     critique_ready = pyqtSignal(str)
     speech_started = pyqtSignal(int)
     voice_toggle_requested = pyqtSignal()
     voice_result_ready = pyqtSignal(bool, str)
 
-    def __init__(self, pet_widget: DesktopPetWidget, tray_icon: DesktopPetTray, settings_win: SettingsWindow):
+    def __init__(self, pet_widget, tray: DesktopPetTray, settings_win: SettingsWindow, pet_mode: str = "dynamic"):
         super().__init__()
         self.pet = pet_widget
-        self.tray = tray_icon
+        self.tray = tray
         self.settings_win = settings_win
+        self.pet_mode = pet_mode if pet_mode in ("dynamic", "static") else "dynamic"
 
         self.config_mgr = ConfigManager()
         self.logger = get_log_manager()
 
-        # Engines
+        # Brain & TTS Engines
         self.engine = GeminiCritiqueEngine()
         self.rate_limiter = CritiqueRateLimiter(cooldown_seconds=self.config_mgr.get("cooldown_seconds", 45))
         self.speaker = EdgeSpeaker(
@@ -67,36 +100,30 @@ class DesktopPetController(QObject):
 
         self.auto_mode = self.config_mgr.get("auto_mode", True)
         self._is_analyzing = False
-        self._voice_stream = None
-        self._voice_chunks = []
-        self._voice_recording = False
-        self._voice_transcribing = False
-        self._voice_context = None
+        self._analyze_seq = 0
+        self._analyze_watchdog = QTimer(self)
+        self._analyze_watchdog.setSingleShot(True)
+        self._analyze_watchdog.timeout.connect(self._on_analyze_watchdog_timeout)
 
-        # Connect signals
+        self._pending_focus_ctx = None
+        self._is_sleeping = False
+        self._move_locked = False
+        self._saved_move_state = None
+
+        # Connect controller signals
         self.critique_ready.connect(self._on_critique_ready)
         self.speech_started.connect(self._on_speech_started)
-        self.voice_toggle_requested.connect(self._toggle_voice_input)
-        self.voice_result_ready.connect(self._on_voice_result)
+        self._init_voice_input()
 
-        # Pet signals
-        self.pet.open_settings.connect(self.show_settings)
-        self.pet.request_critique.connect(self.trigger_manual_critique)
-        self.pet.user_replied.connect(self.handle_user_reply)
-        self.pet.toggle_tts.connect(self.toggle_tts)
-        self.pet.toggle_auto.connect(self.toggle_auto)
-        self.pet.enter_sleep_mode.connect(lambda: self.set_sleep_mode(True))
-        self.pet.quit_app.connect(self.quit)
-        self.pet.voice_input_start.connect(self._start_voice_input)
-        self.pet.voice_input_stop.connect(self._finish_voice_recording)
-        self._is_sleeping = False
+        # Bind pet signals
+        self._bind_pet_signals(self.pet)
 
-        # Tray signals
+        # Tray signals (delegated through controller methods so pet hot-swap stays valid)
         self.tray.open_settings.connect(self.show_settings)
         self.tray.open_update_dialog.connect(self.settings_win.open_update_dialog)
         self.tray.trigger_critique.connect(self.trigger_manual_critique)
-        self.tray.reopen_bubble.connect(self.pet.reopen_last_bubble)
-        self.tray.cycle_outfit.connect(self.pet.cycle_next_outfit)
+        self.tray.reopen_bubble.connect(self._reopen_last_bubble)
+        self.tray.cycle_outfit.connect(self._cycle_next_outfit)
         self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
         self.tray.toggle_tts.connect(self.toggle_tts)
         self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
@@ -107,20 +134,17 @@ class DesktopPetController(QObject):
         self.settings_win.appearance_preview.connect(self._on_appearance_preview)
         self.settings_win.request_manual_critique.connect(self.trigger_manual_critique)
 
-        # Hotkeys
+        # Global Hotkeys
         self.hotkeys = GlobalHotkeyManager(
             on_trigger_critique=self.trigger_manual_critique,
             on_toggle_mute=self.toggle_tts,
-            on_switch_outfit=self.pet.cycle_next_outfit,
+            on_switch_outfit=self._cycle_next_outfit,
             on_toggle_voice_input=self.voice_toggle_requested.emit,
             voice_hotkey=self.config_mgr.get("voice_hotkey", "Ctrl+F1")
         )
-        self.voice_timeout_timer = QTimer(self)
-        self.voice_timeout_timer.setSingleShot(True)
-        self.voice_timeout_timer.timeout.connect(self._finish_voice_recording)
         self.hotkeys.start()
 
-        # Active Window Monitor Timer (runs every 2.5s)
+        # Desktop perception timer (2.5s)
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._check_desktop_state)
         self.monitor_timer.start(2500)
@@ -128,12 +152,13 @@ class DesktopPetController(QObject):
         # Startup Log & Greet
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
         mem_count = len(self.engine.context_memory.history)
+        mode_label = "动态立绘" if self.pet_mode == "dynamic" else "经典静态立绘"
         if mem_count > 0:
             greet_msg = f"{pet_name}已就位喵~ 已加载 {mem_count} 条前情记忆，随时按 Ctrl+F9 呼叫锐评吧！"
-            self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}, 已加载 {mem_count} 条前情记忆) 双击托盘图标或右键桌宠可打开设置中心。")
+            self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}, 模式: {mode_label}, 已加载 {mem_count} 条前情记忆) 双击托盘图标或右键桌宠可打开设置中心。")
         else:
             greet_msg = f"{pet_name}已就位！随时按 Ctrl+F9 接受本喵的锐评吧！"
-            self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}) 双击托盘图标或右键桌宠可打开设置中心。")
+            self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}, 模式: {mode_label}) 双击托盘图标或右键桌宠可打开设置中心。")
         QTimer.singleShot(1000, lambda: self.critique_ready.emit(greet_msg))
 
         # Startup flow: check update first (priority), otherwise show QQ group popup if enabled
@@ -142,6 +167,95 @@ class DesktopPetController(QObject):
                 QTimer.singleShot(1800, self._check_update_on_startup)
             elif self.config_mgr.get("show_qq_group_popup", True):
                 QTimer.singleShot(1800, self._show_qq_group_popup)
+
+    def _bind_pet_signals(self, pet):
+        pet.open_settings.connect(self.show_settings)
+        pet.request_critique.connect(self.trigger_manual_critique)
+        pet.user_replied.connect(self.handle_user_reply)
+        pet.toggle_tts.connect(self.toggle_tts)
+        pet.toggle_auto.connect(self.toggle_auto)
+        pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
+        pet.quit_app.connect(self.quit)
+        if hasattr(pet, "toggle_lock_move"):
+            pet.toggle_lock_move.connect(self.toggle_move_lock)
+        if hasattr(pet, "focus_arrived"):
+            pet.focus_arrived.connect(self._on_focus_arrived)
+        if hasattr(pet, "voice_input_start"):
+            pet.voice_input_start.connect(self._start_voice_input)
+        if hasattr(pet, "voice_input_stop"):
+            pet.voice_input_stop.connect(self._finish_voice_recording)
+
+    def _enter_sleep_from_pet(self):
+        self.set_sleep_mode(True)
+
+    def _reopen_last_bubble(self):
+        if self.pet and hasattr(self.pet, "reopen_last_bubble"):
+            self.pet.reopen_last_bubble()
+
+    def _cycle_next_outfit(self):
+        if self.pet and hasattr(self.pet, "cycle_next_outfit"):
+            self.pet.cycle_next_outfit()
+
+    def _set_pet_thinking(self, thinking: bool):
+        if self.pet and hasattr(self.pet, "set_thinking"):
+            self.pet.set_thinking(thinking)
+
+    def switch_pet_mode(self, new_mode: str):
+        new_mode = "static" if str(new_mode).strip().lower() == "static" else "dynamic"
+        if new_mode == self.pet_mode:
+            return
+
+        old_pet = self.pet
+        old_pos = old_pet.pos() if old_pet else None
+        was_visible = old_pet.isVisible() if old_pet else False
+
+        # Tear down old pet and free its textures
+        if old_pet is not None:
+            try:
+                old_pet.hide()
+                if hasattr(old_pet, "bubble") and old_pet.bubble:
+                    old_pet.bubble.hide()
+                    old_pet.bubble.close()
+                if hasattr(old_pet, "interaction_dialog") and old_pet.interaction_dialog:
+                    old_pet.interaction_dialog.hide()
+                    old_pet.interaction_dialog.close()
+                old_pet.close()
+                old_pet.deleteLater()
+            except Exception as e:
+                self.logger.warning(f"切换模式清理旧立绘时出错: {e}")
+
+        self.pet = None
+        gc.collect()
+        if sys.platform == "win32":
+            try:
+                ctypes.windll.psapi.EmptyWorkingSet(ctypes.windll.kernel32.GetCurrentProcess())
+            except Exception:
+                pass
+
+        # Create & bind new pet widget
+        self.pet_mode = new_mode
+        new_pet = create_pet_widget(new_mode, self.config_mgr)
+        self.pet = new_pet
+        self._bind_pet_signals(new_pet)
+
+        if old_pos is not None:
+            screen_obj = QGuiApplication.screenAt(old_pos) or QGuiApplication.primaryScreen()
+            if screen_obj:
+                geom = screen_obj.availableGeometry()
+                nx = max(geom.x(), min(old_pos.x(), geom.x() + geom.width() - new_pet.width()))
+                ny = max(geom.y(), min(old_pos.y(), geom.y() + geom.height() - new_pet.height()))
+                new_pet.move(nx, ny)
+            else:
+                new_pet.move(old_pos)
+
+        sprite_on = bool(self.config_mgr.get("enable_pet_sprite", True)) and not self._is_sleeping
+        new_pet.set_sprite_enabled(sprite_on)
+        if sprite_on and (was_visible or True):
+            new_pet.show()
+            new_pet.raise_()
+
+        mode_label = "动态立绘模式" if new_mode == "dynamic" else "经典静态立绘模式"
+        self.logger.info(f"已热切换至{mode_label}！")
 
     def _show_qq_group_popup(self):
         try:
@@ -165,7 +279,6 @@ class DesktopPetController(QObject):
                         from ui.update_dialog import UpdateDialog
                         update_mode = self.config_mgr.get("auto_update_mode", "download_prompt")
                         self._startup_update_dlg = UpdateDialog(
-                            is_dynamic=False,
                             preloaded_data=data,
                             update_mode=update_mode,
                         )
@@ -213,14 +326,11 @@ class DesktopPetController(QObject):
             )
 
     def reload_settings(self):
-        """Called when settings are saved in settings_window."""
         self.config_mgr.load()
         cfg = self.config_mgr.config
-
         self.auto_mode = cfg.get("auto_mode", True)
         self.rate_limiter.cooldown_seconds = float(cfg.get("cooldown_seconds", 45))
 
-        # Update TTS
         self.speaker.update_config(
             voice=cfg.get("tts_voice", "zh-CN-XiaoyiNeural"),
             rate=cfg.get("tts_rate", "+10%"),
@@ -235,251 +345,178 @@ class DesktopPetController(QObject):
             gemini_model=cfg.get("gemini_tts_model", "gemini-3.8-flash-tts"),
             volume=cfg.get("tts_volume", 100)
         )
-        if hasattr(self.engine, "antigravity_helper"):
-            self.engine.antigravity_helper.reload()
+
+        # Hot-switch render mode if changed
+        target_mode = str(cfg.get("pet_mode", "dynamic")).strip().lower()
+        if target_mode not in ("dynamic", "static"):
+            target_mode = "dynamic"
+        if target_mode != self.pet_mode:
+            self.switch_pet_mode(target_mode)
+        else:
+            new_height = int(cfg.get("target_height", 250))
+            self.pet.update_size(new_height)
+            if hasattr(self.pet, "bubble") and hasattr(self.pet.bubble, "apply_style_settings"):
+                self.pet.bubble.apply_style_settings()
+            if hasattr(self.pet, "set_dynamic_fps"):
+                self.pet.set_dynamic_fps(int(cfg.get("dynamic_fps", 15)))
+            sprite_on = bool(cfg.get("enable_pet_sprite", True))
+            if sprite_on:
+                if hasattr(self.pet, "reload_textures"):
+                    self.pet.reload_textures()
+                elif hasattr(self.pet, "reload_outfits"):
+                    self.pet.reload_outfits()
+            self.pet.set_sprite_enabled(sprite_on)
+
+        if hasattr(self.pet, "set_move_locked") and (bool(cfg.get("walk_enabled", False)) or bool(cfg.get("jetpack_fly_enabled", False))):
+            self._move_locked = False
+            self.pet.set_move_locked(False)
         if hasattr(self, "hotkeys"):
             self.hotkeys.update_voice_hotkey(cfg.get("voice_hotkey", "Ctrl+F1"))
-
-        # Update Pet size & appearance
-        new_height = int(cfg.get("target_height", 250))
-        self.pet.update_size(new_height)
-        self.pet.set_sprite_enabled(bool(cfg.get("enable_pet_sprite", True)))
-        if hasattr(self.pet, "bubble") and hasattr(self.pet.bubble, "apply_style_settings"):
-            self.pet.bubble.apply_style_settings()
-
-        pet_name = cfg.get("pet_name", "哈Gemi")
-        self.pet.bubble.title_label.setText(pet_name)
-        self.tray.setToolTip(f"Gemini 赛博猫娘 · {pet_name}\n双击打开控制台与设置中心")
-
-        self.logger.info(f"设置已重新加载，当前桌宠: {pet_name}，冷却: {self.rate_limiter.cooldown_seconds}s")
 
     def _check_desktop_state(self):
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
-
         info = get_foreground_window_info()
-        # Ignore our own pet window, terminal, launcher
         if info.get("is_self", False):
             return
 
         scene = info["scene"]
         title = info["title"]
         proc = info["process"]
-
         if not title:
             return
 
-        # Check user preferences for scenes
-        if scene == "game" and not self.config_mgr.get("comment_on_games", True):
-            return
-        if scene == "video" and not self.config_mgr.get("comment_on_videos", True):
-            return
-        if scene == "work" and not self.config_mgr.get("comment_on_work", True):
-            return
-
         if self.rate_limiter.should_trigger_auto(scene, title):
+            legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
+            walk_on = bool(self.config_mgr.get("walk_enabled", legacy_wander))
+            fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy_wander))
+            if self.pet_mode == "dynamic" and hasattr(self.pet, "move_to_focus") and (walk_on or fly_on) and not getattr(self.pet, "_nav_state", None):
+                import random
+                from perception.focus_navigator import pick_focus_target
+                screen_obj = self.pet.screen() or QGuiApplication.primaryScreen()
+                if screen_obj:
+                    geom = screen_obj.availableGeometry()
+                    prefer_walk = (not fly_on) or (walk_on and random.random() < 0.4)
+                    tx, ty, sub_rect = pick_focus_target(
+                        info.get("rect"), geom.x(), geom.y(), geom.width(), geom.height(),
+                        self.pet.width(), self.pet.height(), current_y=self.pet.y(), prefer_bottom_walk=prefer_walk
+                    )
+                    if not walk_on and abs(ty - self.pet.y()) < 140:
+                        pass
+                    else:
+                        self.rate_limiter.record_critique(scene, title)
+                        self._pending_focus_ctx = (scene, title, proc)
+                        self.logger.scene(f"准备移动至焦点局部区域观察: [{scene}] {title} -> ({tx}, {ty}) 区域={sub_rect}")
+                        self.pet.move_to_focus(tx, ty, focus_rect=sub_rect)
+                        return
             self.logger.scene(f"自动捕获场景: [{scene}] 窗口: {title} ({proc})")
             self._start_critique_task(scene, title, proc, rect=info.get("rect"))
 
-    def handle_user_reply(self, user_comment: str, window_info=None):
-        if self._is_analyzing:
+    def _on_focus_arrived(self, sub_rect):
+        if self._is_analyzing or self._voice_recording or self._voice_transcribing:
+            self._pending_focus_ctx = None
             return
-        info = window_info or get_foreground_window_info()
-        scene = info.get("scene", "general")
-        title = info.get("title", "")
-        proc = info.get("process", "")
-
-        self.logger.info(f"主人在气泡回复互动: \"{user_comment}\"")
-        self._start_user_interaction_task(scene, title, proc, user_comment, rect=info.get("rect"))
-
-    def _show_voice_status(self, message: str):
-        if self.config_mgr.get("enable_pet_sprite", True):
-            self.pet.show()
-        self.pet.show_critique(message)
-
-    def _toggle_voice_input(self):
-        if self._voice_recording:
-            self._finish_voice_recording()
+        ctx = self._pending_focus_ctx
+        self._pending_focus_ctx = None
+        if ctx:
+            scene, title, proc = ctx
         else:
-            self._start_voice_input()
-
-    def _start_voice_input(self):
-        if self._voice_recording:
-            return
-        hk_label = self.config_mgr.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"
-        if self._voice_transcribing:
-            self._show_voice_status("喵呜，正在识别刚才的语音，请稍等一下~")
-            return
-        if self._is_analyzing:
-            self._show_voice_status("我正在回复上一条消息，等一下再语音输入吧~")
-            return
-        asr_provider = self.config_mgr.get("asr_provider", "tencent").strip()
-        if asr_provider == "tencent":
-            if not self.config_mgr.get("tencent_secret_id", "").strip() or not self.config_mgr.get("tencent_secret_key", "").strip():
-                self._show_voice_status(f"请先在设置中心填写腾讯云 SecretId 和 SecretKey（或切换为 Gemini 原生/本地语音识别），再按 {hk_label} 录音喵~")
-                self.show_settings()
-                return
-        elif asr_provider == "gemini_audio":
-            if not self.config_mgr.get("api_key", "").strip():
-                self._show_voice_status("使用 Gemini 原生语音识别需要先配置 Gemini API Key 喵~")
-                self.show_settings()
-                return
-
-        try:
-            import sounddevice as sd
-
-            self._voice_context = get_foreground_window_info()
-            if self._voice_context.get("is_self", False):
-                self._voice_context["scene"] = "general"
-                self._voice_context["rect"] = None
-            self._voice_chunks = []
-            self._voice_recording = True
-            self.pet.set_voice_listening(True)
-
-            def collect_audio(indata, frames, time_info, status):
-                self._voice_chunks.append(indata.copy().tobytes())
-
-            self._voice_stream = sd.InputStream(
-                samplerate=16000,
-                channels=1,
-                dtype="int16",
-                callback=collect_audio
-            )
-            self._voice_stream.start()
-            self.voice_timeout_timer.start(55000)
-            self._show_voice_status(f"🎙 正在倾听… 按 {hk_label} 或松开右键即可结束并识别")
-            self.logger.info("语音输入开始录音。")
-        except Exception as exc:
-            self._voice_recording = False
-            self.pet.set_voice_listening(False)
-            if self._voice_stream is not None:
-                try:
-                    self._voice_stream.close()
-                except Exception:
-                    pass
-                self._voice_stream = None
-            self._show_voice_status(f"无法启动麦克风录音：{exc}")
-            self.logger.error(f"无法启动麦克风录音: {exc}")
-
-    def _finish_voice_recording(self):
-        if not self._voice_recording:
-            return
-        self.voice_timeout_timer.stop()
-        self._voice_recording = False
-        self.pet.set_voice_listening(False)
-
-        stream = self._voice_stream
-        self._voice_stream = None
-        try:
-            if stream is not None:
-                stream.stop()
-                stream.close()
-        except Exception as exc:
-            self.logger.error(f"停止麦克风录音时出错: {exc}")
-
-        pcm_data = b"".join(self._voice_chunks)
-        self._voice_chunks = []
-        if not pcm_data:
-            self._show_voice_status("没有录到语音，请检查麦克风后重试喵~")
-            return
-
-        self._voice_transcribing = True
-        asr_provider = self.config_mgr.get("asr_provider", "tencent").strip()
-        if asr_provider == "gemini_audio":
-            self._show_voice_status("录音结束，正在使用 Gemini 原生听写…")
-        elif asr_provider == "local_asr":
-            self._show_voice_status("录音结束，正在使用本地离线模型识别…")
-        else:
-            self._show_voice_status("录音结束，正在连接腾讯云识别…")
-
-        secret_id = self.config_mgr.get("tencent_secret_id", "").strip()
-        secret_key = self.config_mgr.get("tencent_secret_key", "").strip()
-        api_key = self.config_mgr.get("api_key", "").strip()
-        model = self.config_mgr.get("model", "gemini-2.5-flash").strip()
-
-        def recognize():
-            try:
-                if asr_provider == "gemini_audio":
-                    from perception.local_asr import transcribe_pcm_gemini_audio
-                    text = transcribe_pcm_gemini_audio(pcm_data, api_key, model=model)
-                elif asr_provider == "local_asr":
-                    from perception.local_asr import transcribe_pcm_local
-                    text = transcribe_pcm_local(pcm_data)
-                else:
-                    from perception.tencent_asr import transcribe_pcm
-                    text = transcribe_pcm(pcm_data, secret_id, secret_key)
-                self.voice_result_ready.emit(True, text)
-            except Exception as exc:
-                self.voice_result_ready.emit(False, str(exc))
-
-        threading.Thread(target=recognize, daemon=True).start()
-
-    def _on_voice_result(self, success: bool, text: str):
-        self._voice_transcribing = False
-        if not success:
-            self._voice_context = None
-            self._show_voice_status(f"语音识别失败：{text}")
-            self.logger.error(f"语音识别失败: {text}")
-            return
-
-        self.logger.info(f"腾讯云语音识别结果: {text}")
-        self._show_voice_status(f"听到啦：{text}")
-        context = self._voice_context
-        self._voice_context = None
-        self.handle_user_reply(text, context)
-
-    def _start_user_interaction_task(self, scene: str, title: str, proc: str, user_comment: str, rect=None):
-        self._is_analyzing = True
-        def worker():
-            try:
-                max_w = 1440 if scene == "video" else 1280
-                cap = capture_screen_jpeg(max_width=max_w, quality=80, crop_rect=rect)
-                image_b64 = cap[1] if cap else None
-
-                text = self.engine.generate_interactive_reply(scene, title, proc, user_comment, image_b64)
-                self.critique_ready.emit(text)
-            except Exception as e:
-                self.logger.error(f"互动回复任务出错: {e}")
-            finally:
-                self._is_analyzing = False
-
-        threading.Thread(target=worker, daemon=True).start()
+            info = get_foreground_window_info()
+            scene = info.get("scene", "general")
+            title = info.get("title", "")
+            proc = info.get("process", "")
+        self.logger.scene(f"抵达焦点位置，开始局部锐评: [{scene}] {title} 区域={sub_rect}")
+        self._start_critique_task(scene, title, proc, rect=sub_rect, force=True)
 
     def trigger_manual_critique(self):
-        if self._is_analyzing:
+        if getattr(self, "_is_sleeping", False) or self._is_analyzing:
             return
         info = get_foreground_window_info()
         if info.get("is_self", False):
             info["scene"] = "general"
             info["rect"] = None
-
         self.logger.info(f"手动快捷键召唤锐评: {info['title']}")
         self._start_critique_task(info["scene"], info["title"], info["process"], rect=info.get("rect"), force=True)
 
+    def _on_analyze_watchdog_timeout(self):
+        if self._is_analyzing:
+            self._analyze_seq += 1
+            self._is_analyzing = False
+            self._set_pet_thinking(False)
+            self.logger.warning("分析请求超时未返回，已自动解除锁定并恢复待机。")
+
     def _start_critique_task(self, scene: str, title: str, proc: str, rect=None, force: bool = False):
         self._is_analyzing = True
+        self._analyze_seq += 1
+        seq = self._analyze_seq
+        self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
+        self._set_pet_thinking(True)
         if not force:
             self.rate_limiter.record_critique(scene, title)
 
         def worker():
-            t_start = threading.current_thread().name
             try:
                 max_w = 1440 if scene == "video" else 1280
                 cap = capture_screen_jpeg(max_width=max_w, quality=80, crop_rect=rect)
                 image_b64 = cap[1] if cap else None
 
-                # Generate via Gemini
                 text = self.engine.generate_critique(scene, title, proc, image_b64)
-                self.critique_ready.emit(text)
+                if seq != self._analyze_seq:
+                    return
+                if text and str(text).strip():
+                    self.critique_ready.emit(str(text))
+                else:
+                    self.critique_ready.emit("[relieved] 喵呜，这次没组织好语言，等会儿再看你喵~")
             except Exception as e:
-                self.logger.error(f"分析任务出错: {e}")
+                self.logger.error(f"分析出错: {e}")
+                if seq == self._analyze_seq:
+                    self.critique_ready.emit("[shocked] 喵呜，网络开小差了喵…")
             finally:
-                self._is_analyzing = False
+                if seq == self._analyze_seq:
+                    self._is_analyzing = False
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def handle_user_reply(self, user_comment: str, context: dict = None):
+        if self._is_analyzing:
+            return
+        self._is_analyzing = True
+        self._analyze_seq += 1
+        seq = self._analyze_seq
+        self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
+        self._set_pet_thinking(True)
+        info = context or get_foreground_window_info()
+        if info.get("is_self", False):
+            info["scene"] = "general"
+        self.logger.info(f"主人回复互动: \"{user_comment}\"")
+
+        def worker():
+            try:
+                text = self.engine.generate_interactive_reply(
+                    info.get("scene", "general"),
+                    info.get("title", ""),
+                    info.get("process", ""),
+                    user_comment
+                )
+                if seq != self._analyze_seq:
+                    return
+                if text and str(text).strip():
+                    self.critique_ready.emit(str(text))
+                else:
+                    self.critique_ready.emit("[relieved] 喵呜，刚才没听清，再说一次吧~")
+            except Exception as e:
+                self.logger.error(f"互动出错: {e}")
+                if seq == self._analyze_seq:
+                    self.critique_ready.emit("[shocked] 喵呜，网络开小差了，刚才没回上你喵…")
+            finally:
+                if seq == self._analyze_seq:
+                    self._is_analyzing = False
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_critique_ready(self, raw_text: str):
-        # Parse emotion tag [shocked], [curious], [relieved], [confident]
+        self._analyze_watchdog.stop()
+        self._set_pet_thinking(False)
         emotion = "confident"
         clean_text = raw_text
 
@@ -488,13 +525,9 @@ class DesktopPetController(QObject):
             emotion = m.group(1).lower()
             clean_text = m.group(2).strip()
 
-        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
         self.logger.critique(f"[{emotion.upper()}] {clean_text}")
 
-        # 1. Dynamically switch avatar expression based on emotion
         self.pet.set_emotion(emotion)
-
-        # 2. Show bubble and speak
         if self.config_mgr.get("enable_pet_sprite", True):
             self.pet.show()
             self.pet.raise_()
@@ -517,13 +550,45 @@ class DesktopPetController(QObject):
         status = self.speaker.toggle()
         msg = "语音播报已开启喵~" if status else "语音播报已静音喵！"
         self.critique_ready.emit(msg)
-        self.logger.info(msg)
 
     def toggle_auto(self):
         self.auto_mode = not self.auto_mode
         msg = "自动感知已开启喵！" if self.auto_mode else "自动感知已休眠（按 Ctrl+F9 手动唤醒）！"
         self.critique_ready.emit(msg)
+
+    def toggle_move_lock(self):
+        if not hasattr(self.pet, "set_move_locked"):
+            return
+        if not self._move_locked:
+            legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
+            walk_on = bool(self.config_mgr.get("walk_enabled", legacy_wander))
+            fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy_wander))
+            self._saved_move_state = (walk_on, fly_on)
+            self.config_mgr.set("walk_enabled", False)
+            self.config_mgr.set("jetpack_fly_enabled", False)
+            self.config_mgr.set("wandering_enabled", False)
+            self._move_locked = True
+            self.pet.set_move_locked(True)
+            if hasattr(self.settings_win, "chk_walk_enabled"):
+                self.settings_win.chk_walk_enabled.setChecked(False)
+                self.settings_win.chk_jetpack_enabled.setChecked(False)
+            msg = "已禁止移动，先乖乖站在这里喵~"
+        else:
+            walk_on, fly_on = self._saved_move_state or (True, False)
+            self.config_mgr.set("walk_enabled", walk_on)
+            self.config_mgr.set("jetpack_fly_enabled", fly_on)
+            self.config_mgr.set("wandering_enabled", bool(walk_on or fly_on))
+            self._move_locked = False
+            self.pet.set_move_locked(False)
+            if hasattr(self.settings_win, "chk_walk_enabled"):
+                self.settings_win.chk_walk_enabled.setChecked(walk_on)
+                self.settings_win.chk_jetpack_enabled.setChecked(fly_on)
+            msg = "已恢复之前的移动设置喵~"
+        self.config_mgr.save()
+        if hasattr(self.pet, "config_mgr"):
+            self.pet.config_mgr.load()
         self.logger.info(msg)
+        self.critique_ready.emit(msg)
 
     def toggle_sleep_mode(self):
         self.set_sleep_mode(not getattr(self, "_is_sleeping", False))
@@ -542,11 +607,9 @@ class DesktopPetController(QObject):
                     self.speaker.stop()
             except Exception:
                 pass
-            import gc
             gc.collect()
             if sys.platform == "win32":
                 try:
-                    import ctypes
                     ctypes.windll.psapi.EmptyWorkingSet(ctypes.windll.kernel32.GetCurrentProcess())
                 except Exception:
                     pass
@@ -570,30 +633,25 @@ class DesktopPetController(QObject):
             self.pet.show()
 
     def quit(self):
-        self.logger.info("退出程序")
-        if getattr(self, "voice_timeout_timer", None):
-            self.voice_timeout_timer.stop()
-        if self._voice_stream is not None:
-            try:
-                self._voice_stream.stop()
-                self._voice_stream.close()
-            except Exception:
-                pass
-            self._voice_stream = None
-        self._voice_recording = False
-        if hasattr(self, 'monitor_timer') and self.monitor_timer.isActive():
+        self.logger.info("退出哈Gemi")
+        self._cleanup_voice_input()
+        if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
             self.monitor_timer.stop()
-        self.hotkeys.stop()
-        self.pet.close()
+        try:
+            self.hotkeys.stop()
+        except Exception:
+            pass
+        if self.pet:
+            self.pet.close()
         self.settings_win.close()
-        QApplication.instance().quit()
+        QApplication.quit()
+
 
 def main():
     # Single Instance Guard (Win32 Mutex on Windows / File Lock on macOS & Linux)
     mutex = None
     lock_file = None
     if sys.platform == "win32":
-        import ctypes
         ERROR_ALREADY_EXISTS = 183
         mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "HaGemi_SingleInstance_Mutex_9911")
         last_err = ctypes.windll.kernel32.GetLastError()
@@ -617,28 +675,29 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 
-    # Pet & Tray & Settings
     cfg_mgr = ConfigManager()
-    init_height = int(cfg_mgr.get("target_height", 250))
-    pet = DesktopPetWidget(target_height=init_height)
-    tray = DesktopPetTray(icon_path=ICON_PATH)
-    settings_win = SettingsWindow()
+    pet_mode = _resolve_initial_pet_mode(cfg_mgr)
 
+    pet = create_pet_widget(pet_mode, cfg_mgr)
     if cfg_mgr.get("enable_pet_sprite", True):
         pet.show()
+        pet.raise_()
     else:
         pet.set_sprite_enabled(False)
 
-    controller = DesktopPetController(pet, tray, settings_win)
+    tray = DesktopPetTray(icon_path=ICON_PATH)
+    tray.show()
 
+    settings_win = SettingsWindow(is_dynamic=(pet_mode == "dynamic"))
+    controller = DesktopPetController(pet, tray, settings_win, pet_mode=pet_mode)
+
+    print(f"[SUCCESS] 哈Gemi ({VERSION}, 模式: {pet_mode}) 启动就位！", flush=True)
     if "--auto-close" in sys.argv:
         QTimer.singleShot(2500, app.quit)
 
     exit_code = app.exec()
 
-    # Clean up mutex/lock and guarantee immediate process termination without zombie threads
     if sys.platform == "win32" and mutex:
-        import ctypes
         ctypes.windll.kernel32.CloseHandle(mutex)
     elif lock_file:
         try:
@@ -649,6 +708,7 @@ def main():
             pass
 
     os._exit(exit_code)
+
 
 if __name__ == "__main__":
     main()

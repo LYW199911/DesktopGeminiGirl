@@ -72,6 +72,93 @@ def fetch_online_unit_price(model: str) -> Tuple[float, float, str]:
     return res
 
 
+def fetch_provider_balance(provider: str, api_key: str, custom_api_url: str = "") -> Dict:
+    """
+    Queries live account balance/credits when supported by the provider (OpenRouter or compatible relays).
+    Returns dict with keys: supported (bool), message (str), remaining_usd (optional float).
+    """
+    prov = (provider or "").strip().lower()
+    key = (api_key or "").strip()
+    url_low = (custom_api_url or "").strip().lower()
+
+    if prov in ("gemini", "vertex", "antigravity"):
+        return {
+            "supported": False,
+            "message": "Google 官方 / Vertex / Antigravity 暂不提供 API Key 余额查询接口（请参考月度预算统计）",
+        }
+    if not key:
+        return {"supported": False, "message": "请先填写 API Key 再查询余额"}
+
+    headers = {"Authorization": f"Bearer {key}"}
+    # 1. OpenRouter
+    if "openrouter.ai" in url_low or key.startswith("sk-or-"):
+        try:
+            r = requests.get("https://openrouter.ai/api/v1/credits", headers=headers, timeout=8)
+            if r.status_code == 200:
+                data = r.json().get("data", {})
+                total_credits = float(data.get("total_credits", 0) or 0)
+                total_usage = float(data.get("total_usage", 0) or 0)
+                rem = max(0.0, total_credits - total_usage)
+                return {
+                    "supported": True,
+                    "remaining_usd": rem,
+                    "message": f"OpenRouter 剩余额度: ${rem:.4f} (约 ¥{rem * 7.25:.2f} | 已用 ${total_usage:.4f} / 总额 ${total_credits:.4f})",
+                }
+        except Exception:
+            pass
+        r2 = requests.get("https://openrouter.ai/api/v1/key", headers=headers, timeout=8)
+        if r2.status_code == 200:
+            kd = r2.json().get("data", {})
+            limit = kd.get("limit")
+            usage = float(kd.get("usage", 0) or 0)
+            if limit is not None:
+                rem = max(0.0, float(limit) - usage)
+                return {
+                    "supported": True,
+                    "remaining_usd": rem,
+                    "message": f"OpenRouter Key 剩余: ${rem:.4f} (约 ¥{rem * 7.25:.2f} | 已用 ${usage:.4f})",
+                }
+            return {"supported": True, "message": f"OpenRouter Key 累计已用: ${usage:.4f} (无限额限制)"}
+        raise RuntimeError(f"OpenRouter 返回 HTTP {r2.status_code}")
+
+    # 2. Generic OpenAI-compatible / OneAPI / NewAPI billing subscription endpoint
+    if custom_api_url:
+        base = custom_api_url.split("/v1/")[0].split("/chat/")[0].rstrip("/")
+        for sub_path in ("/v1/dashboard/billing/subscription", "/dashboard/billing/subscription"):
+            try:
+                r = requests.get(base + sub_path, headers=headers, timeout=8)
+                if r.status_code == 200:
+                    d = r.json()
+                    hard = d.get("hard_limit_usd")
+                    if hard is not None:
+                        hard_f = float(hard)
+                        rem = None
+                        try:
+                            import datetime
+                            end_d = datetime.date.today() + datetime.timedelta(days=1)
+                            start_d = end_d - datetime.timedelta(days=99)
+                            ur = requests.get(
+                                f"{base}/v1/dashboard/billing/usage?start_date={start_d}&end_date={end_d}",
+                                headers=headers, timeout=8,
+                            )
+                            if ur.status_code == 200:
+                                used_usd = float(ur.json().get("total_usage", 0) or 0) / 100.0
+                                rem = max(0.0, hard_f - used_usd)
+                        except Exception:
+                            pass
+                        if rem is not None:
+                            return {
+                                "supported": True,
+                                "remaining_usd": rem,
+                                "message": f"中转接口剩余: ${rem:.4f} (约 ¥{rem * 7.25:.2f} | 总额度 ${hard_f:.2f})",
+                            }
+                        return {"supported": True, "message": f"中转接口总额度: ${hard_f:.2f}"}
+            except Exception:
+                continue
+
+    return {"supported": False, "message": "当前中转接口未开放标准余额查询（已以本地预算估算为准）"}
+
+
 class TokenTracker:
     _instance = None
     _lock = threading.Lock()
@@ -129,6 +216,9 @@ class TokenTracker:
         if cfg.get("token_price_mode", "auto") == "custom":
             in_price = float(cfg.get("token_custom_input_price", 0.15))
             out_price = float(cfg.get("token_custom_output_price", 0.60))
+            if str(cfg.get("token_price_currency", "USD")).upper() in ("CNY", "RMB"):
+                in_price /= 7.25
+                out_price /= 7.25
         else:
             in_price, out_price = get_reference_unit_price(model, provider)
 

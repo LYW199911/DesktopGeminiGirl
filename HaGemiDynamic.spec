@@ -48,6 +48,7 @@ hiddenimports = [
     'brain.gemini_client',
     'brain.rate_limiter',
     'brain.token_tracker',
+    'brain.user_profile',
     'perception.window_tracker',
     'perception.screen_capture',
     'perception.hotkey_listener',

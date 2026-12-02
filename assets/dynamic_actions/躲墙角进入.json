@@ -1,0 +1,12 @@
+{
+  "Source": "gemini_generated_video_躲墙角.mp4",
+  "FrameWidth": 640,
+  "FrameHeight": 360,
+  "Columns": 8,
+  "Rows": 6,
+  "FrameCount": 47,
+  "SampleFps": 12,
+  "Alpha": "RGBA",
+  "ImageFormat": "webp",
+  "HasAudio": false
+}

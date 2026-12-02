@@ -24,6 +24,8 @@ if errorlevel 1 (
 
 xcopy /E /I /Y "assets" "dist\Ha-Gemi\assets" >nul
 copy /Y "config.example.json" "dist\Ha-Gemi\config.example.json" >nul
+copy /Y "dist\Ha-Gemi\Ha-Gemi.exe" "dist\Ha-Gemi\Ha-Gemi-Dynamic.exe" >nul
 echo.
-echo [SUCCESS] Build finished! Executable is at dist\Ha-Gemi\Ha-Gemi.exe
+echo [SUCCESS] Build finished! Unified executable is at dist\Ha-Gemi\Ha-Gemi.exe
+echo [INFO] Also generated Ha-Gemi-Dynamic.exe alias for seamless auto-update from legacy Dynamic builds.
 pause

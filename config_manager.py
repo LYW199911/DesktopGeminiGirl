@@ -19,6 +19,7 @@ MAC_LAUNCH_AGENT = os.path.expanduser("~/Library/LaunchAgents/com.lyw.hagemi.pli
 CYBER_WHALE_CONFIG = os.path.expanduser("~/.gemini/cyber-whale/ai_config.json")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
+    "pet_mode": "dynamic",  # "dynamic" or "static"
     "api_provider": "gemini",  # "gemini", "vertex", "antigravity", or "openai_compatible"
     "api_key": "",
     "custom_api_url": "https://openrouter.ai/api/v1",
@@ -39,6 +40,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "jetpack_fly_enabled": False,
     "api_timeout": 35,
     "token_price_mode": "auto",
+    "token_price_currency": "USD",
     "token_custom_input_price": 0.15,
     "token_custom_output_price": 0.60,
     "token_budget_rmb": 50.0,
