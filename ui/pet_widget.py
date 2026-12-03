@@ -328,6 +328,8 @@ class DesktopPetWidget(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        from ui.macos_window import apply_macos_always_on_top
+        apply_macos_always_on_top(self)
         self.raise_()
 
     def set_sprite_enabled(self, enabled: bool):

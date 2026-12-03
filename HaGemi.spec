@@ -60,6 +60,7 @@ hiddenimports = [
     'tts.edge_speaker',
     'ui.dynamic_pet_widget',
     'ui.dynamic_bubble_widget',
+    'ui.macos_window',
     'ui.pet_widget',
     'ui.tray_icon',
     'ui.settings_window',

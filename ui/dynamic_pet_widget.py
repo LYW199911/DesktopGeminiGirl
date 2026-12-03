@@ -958,3 +958,9 @@ class DynamicDesktopPetWidget(QWidget):
 
         if self._is_voice_listening:
             draw_listening_mic(painter, self.width(), self.time_counter)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        from ui.macos_window import apply_macos_always_on_top
+        apply_macos_always_on_top(self)
+        self.raise_()

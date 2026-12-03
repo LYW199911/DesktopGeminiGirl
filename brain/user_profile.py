@@ -28,7 +28,7 @@ class UserProfileManager:
     def _init(self):
         self.config_mgr = ConfigManager()
         self.profile_file = USER_PROFILE_FILE
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._obs_count = 0
         self._refining = False
         self.sections: Dict[str, List[str]] = {
@@ -152,8 +152,7 @@ class UserProfileManager:
 
         def worker():
             try:
-                with self._lock:
-                    curr_md = self.get_prompt_snippet() or "暂无历史画像"
+                curr_md = self.get_prompt_snippet() or "暂无历史画像"
                 prompt = (
                     "请根据最新一次桌面观察与已有画像，提炼并更新用户画像（严格简洁，每类最多4条短句，每条不超过18字）。\n"
                     f"已有画像：{curr_md}\n"

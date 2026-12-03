@@ -45,3 +45,9 @@
 ### 6. 修复动态版「移动期间触发动作变成平移」
 - **背景**：在 `walk` / `walk_slow` / `jetpack_fly` 移动过程中若触发 `set_emotion`（如 `happy`、`shocked`、`thinking`），动画切走但坐标仍在推进，导致出现“播着站立动作在地上平移”的违和感。
 - **计划方案**：引入 **动作与位移队列/互斥机制**——移动途中触发的情绪/反馈动作先进入待播队列，待到达目标点停稳后再顺序播放；或高优先级动作触发时先暂停位移。
+
+### ~~7. 统一 macOS 打包产物并移除后续 Release 包名中的 `Dynamic_Classic`~~ ✅ 已完成
+- **背景**：`v1.5.9` 为兼容旧版 `v1.5.8`（当同 Release 下存在 `Dynamic`/`Classic` macOS 包时，旧版更新器会忽略平台直接按版本关键词匹配），Windows 过渡包临时命名为 `Ha-Gemi_Dynamic_Classic_v1.5.9_Windows_x64.zip`。
+- **已实现方案**：
+  - 已将 `build_mac.sh` 与 `.github/workflows/build_mac.yml` 合并为单一统一 macOS 产物（`Ha-Gemi_vX.Y.Z_macOS_*.zip`）。
+  - 自 `v1.5.10` 起，Windows 发布包恢复干净命名 `Ha-Gemi_vX.Y.Z_Windows_x64.zip`。

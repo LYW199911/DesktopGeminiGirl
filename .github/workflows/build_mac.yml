@@ -51,8 +51,7 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
           cd dist
-          mv Ha-Gemi_Dynamic_macOS.zip "Ha-Gemi_Dynamic_${TAG}_macOS_${{ matrix.display_arch }}.zip"
-          mv Ha-Gemi_Classic_macOS.zip "Ha-Gemi_Classic_${TAG}_macOS_${{ matrix.display_arch }}.zip"
+          mv Ha-Gemi_macOS.zip "Ha-Gemi_${TAG}_macOS_${{ matrix.display_arch }}.zip"
 
       - name: Upload to Release
         uses: softprops/action-gh-release@v2
@@ -60,7 +59,6 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
           files: |
-            dist/Ha-Gemi_Dynamic_*_macOS_${{ matrix.display_arch }}.zip
-            dist/Ha-Gemi_Classic_*_macOS_${{ matrix.display_arch }}.zip
+            dist/Ha-Gemi_*_macOS_${{ matrix.display_arch }}.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

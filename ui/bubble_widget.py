@@ -265,3 +265,9 @@ class SpeechBubble(QWidget):
                 # Clicked directly on the bubble -> emit clicked to open interaction dialog
                 self.clicked.emit()
             event.accept()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        from ui.macos_window import apply_macos_always_on_top
+        apply_macos_always_on_top(self)
+        self.raise_()
