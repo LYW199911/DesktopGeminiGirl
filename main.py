@@ -146,18 +146,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
             on_toggle_voice_input=self.voice_toggle_requested.emit,
             voice_hotkey=self.config_mgr.get("voice_hotkey", "Ctrl+F1")
         )
-        if not bool(self.config_mgr.get("diag_disable_hotkeys", False)):
-            self.hotkeys.start()
-        else:
-            self.logger.info("[MacDiag] 已按排查开关禁用全局快捷键监听 (pynput)。")
+        self.hotkeys.start()
 
         # Desktop perception timer (2.5s)
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._check_desktop_state)
-        if not bool(self.config_mgr.get("diag_disable_window_monitor", False)):
-            self.monitor_timer.start(2500)
-        else:
-            self.logger.info("[MacDiag] 已按排查开关暂停 2.5s 前台窗口巡检。")
+        self.monitor_timer.start(2500)
 
         # Startup Log & Greet
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
@@ -471,24 +465,6 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.pet.set_move_locked(False)
         if hasattr(self, "hotkeys"):
             self.hotkeys.update_voice_hotkey(cfg.get("voice_hotkey", "Ctrl+F1"))
-            if bool(cfg.get("diag_disable_hotkeys", False)):
-                try:
-                    self.hotkeys.stop()
-                    self.logger.info("[MacDiag] 已停止全局快捷键监听 (pynput)。")
-                except Exception:
-                    pass
-            else:
-                try:
-                    self.hotkeys.start()
-                except Exception:
-                    pass
-        if hasattr(self, "monitor_timer"):
-            if bool(cfg.get("diag_disable_window_monitor", False)):
-                if self.monitor_timer.isActive():
-                    self.monitor_timer.stop()
-                    self.logger.info("[MacDiag] 已暂停 2.5s 前台窗口巡检。")
-            elif not getattr(self, "_is_sleeping", False) and not self.monitor_timer.isActive():
-                self.monitor_timer.start(2500)
 
     def _check_desktop_state(self):
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
@@ -744,7 +720,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self.pet.wake_from_sleep_animation()
             else:
                 self.pet.set_sprite_enabled(bool(self.config_mgr.get("enable_pet_sprite", True)))
-            if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive() and not bool(self.config_mgr.get("diag_disable_window_monitor", False)):
+            if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive():
                 self.monitor_timer.start(2500)
             self.tray.set_sleep_state(False)
             self.logger.info("已退出睡眠模式，哈Gemi 恢复运行。")

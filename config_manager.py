@@ -43,9 +43,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
     "window_interaction_enabled": False,
     "window_carry_enabled": False,
-    "diag_disable_hotkeys": False,
-    "diag_disable_window_monitor": False,
-    "diag_disable_bubble_raise": False,
     "api_timeout": 35,
     "token_price_mode": "auto",
     "token_price_currency": "USD",
