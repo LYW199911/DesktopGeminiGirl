@@ -58,6 +58,8 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          prerelease: ${{ contains(github.event.inputs.tag_name || github.ref_name, '-') }}
+          generate_release_notes: true
           files: |
             dist/Ha-Gemi_*_macOS_${{ matrix.display_arch }}.zip
         env:
