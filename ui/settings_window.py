@@ -692,6 +692,17 @@ class SettingsWindow(QMainWindow):
         lbl_dev_note.setStyleSheet("color: #9e96b8; font-size: 11px;")
         box_dev_agent_l.addWidget(lbl_dev_note, 3, 0, 1, 4)
 
+        self.chk_diag_disable_hotkeys = QCheckBox("排查开关1：禁用全局快捷键监听 (排查 pynput 冲突输入法)")
+        self.chk_diag_disable_monitor = QCheckBox("排查开关2：暂停 2.5s 前台窗口巡检")
+        self.chk_diag_disable_bubble_raise = QCheckBox("排查开关3：禁用气泡自动置顶 raise")
+        diag_h = QHBoxLayout()
+        diag_h.setSpacing(16)
+        diag_h.addWidget(self.chk_diag_disable_hotkeys)
+        diag_h.addWidget(self.chk_diag_disable_monitor)
+        diag_h.addWidget(self.chk_diag_disable_bubble_raise)
+        diag_h.addStretch()
+        box_dev_agent_l.addLayout(diag_h, 4, 0, 1, 4)
+
         layout.addWidget(box_dev_agent)
         layout.addStretch()
 
@@ -1432,6 +1443,9 @@ class SettingsWindow(QMainWindow):
                 self.combo_dev_permission.setCurrentIndex(perm_idx)
             self.chk_window_interaction.setChecked(bool(cfg.get("window_interaction_enabled", False)))
             self.chk_window_carry.setChecked(bool(cfg.get("window_carry_enabled", False)))
+            self.chk_diag_disable_hotkeys.setChecked(bool(cfg.get("diag_disable_hotkeys", False)))
+            self.chk_diag_disable_monitor.setChecked(bool(cfg.get("diag_disable_window_monitor", False)))
+            self.chk_diag_disable_bubble_raise.setChecked(bool(cfg.get("diag_disable_bubble_raise", False)))
             self._sync_dev_agent_controls()
             if hasattr(self, "combo_pet_mode"):
                 pet_mode = str(cfg.get("pet_mode", "dynamic")).strip().lower()
@@ -2432,6 +2446,9 @@ class SettingsWindow(QMainWindow):
             "dev_agent_permission_level": self.combo_dev_permission.currentData() or "observe_only",
             "window_interaction_enabled": self.chk_window_interaction.isChecked(),
             "window_carry_enabled": self.chk_window_carry.isChecked(),
+            "diag_disable_hotkeys": self.chk_diag_disable_hotkeys.isChecked(),
+            "diag_disable_window_monitor": self.chk_diag_disable_monitor.isChecked(),
+            "diag_disable_bubble_raise": self.chk_diag_disable_bubble_raise.isChecked(),
             "wandering_enabled": bool(self.chk_walk_enabled.isChecked() or self.chk_jetpack_enabled.isChecked()),
             "auto_mode": auto_mode,
             "cooldown_seconds": cooldown,

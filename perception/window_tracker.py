@@ -121,70 +121,65 @@ def _get_win_window_info() -> Dict[str, Any]:
     }
 
 def _get_mac_window_info() -> Dict[str, Any]:
-    """macOS implementation via AppleScript / System Events (zero external dependencies)."""
+    """macOS implementation via native AppKit/Quartz (zero osascript subprocesses, IME-safe)."""
     try:
-        script = '''
-tell application "System Events"
-    set frontApp to first application process whose frontmost is true
-    set appName to name of frontApp
-    set appPid to unix id of frontApp
-    set winTitle to ""
-    set winBounds to ""
-    try
-        set frontWin to front window of frontApp
-        set winTitle to name of frontWin
-        set winPos to position of frontWin
-        set winSize to size of frontWin
-        set winBounds to (item 1 of winPos as text) & "," & (item 2 of winPos as text) & "," & (item 1 of winSize as text) & "," & (item 2 of winSize as text)
-    end try
-    return appName & "|||" & winTitle & "|||" & appPid & "|||" & winBounds
-end tell
-'''
-        res = subprocess.run(
-            ["osascript", "-e", script],
-            capture_output=True,
-            text=True,
-            timeout=1.2,
-            creationflags=0x08000000 if IS_WIN else 0
-        )
-        if res.returncode == 0 and res.stdout.strip():
-            parts = res.stdout.strip().split("|||")
-            proc_name = parts[0].strip() if len(parts) > 0 else ""
-            title = parts[1].strip() if len(parts) > 1 else ""
-            pid_str = parts[2].strip() if len(parts) > 2 else "0"
-            bounds_str = parts[3].strip() if len(parts) > 3 else ""
+        from AppKit import NSWorkspace
+        import Quartz
 
-            pid = int(pid_str) if pid_str.isdigit() else 0
-            rect = None
-            if bounds_str:
-                try:
-                    b = [int(float(x.strip())) for x in bounds_str.split(",") if x.strip()]
-                    if len(b) == 4:
-                        rect = {"left": b[0], "top": b[1], "width": b[2], "height": b[3]}
-                except Exception:
-                    pass
+        front_app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if not front_app:
+            return {"hwnd": 0, "title": "", "process": "", "scene": "desktop", "rect": None, "is_self": False}
 
-            is_self = False
-            if pid == CURRENT_PID:
-                is_self = True
-            elif proc_name.lower() in [s.lower() for s in SELF_PROCESS_NAMES]:
-                is_self = True
-            elif any(kw in title.lower() for kw in SELF_TITLE_KEYWORDS):
-                is_self = True
+        proc_name = str(front_app.localizedName() or "").strip()
+        pid = int(front_app.processIdentifier() or 0)
+        title = ""
+        rect = None
 
-            scene = classify_scene(proc_name, title)
-            return {
-                "hwnd": pid,
-                "title": title,
-                "process": proc_name,
-                "scene": scene,
-                "rect": rect,
-                "is_self": is_self
-            }
-    except Exception as e:
-        pass
+        try:
+            win_list = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+                Quartz.kCGNullWindowID,
+            )
+            for w in win_list or []:
+                if int(w.get("kCGWindowOwnerPID", -1)) == pid and int(w.get("kCGWindowLayer", 0)) == 0:
+                    w_name = str(w.get("kCGWindowName", "") or "").strip()
+                    bounds = w.get("kCGWindowBounds") or {}
+                    bw = int(bounds.get("Width", 0))
+                    bh = int(bounds.get("Height", 0))
+                    if bw >= 100 and bh >= 60:
+                        title = w_name or proc_name
+                        rect = {
+                            "left": int(bounds.get("X", 0)),
+                            "top": int(bounds.get("Y", 0)),
+                            "width": bw,
+                            "height": bh,
+                        }
+                        break
+        except Exception:
+            pass
 
-    return {"hwnd": 0, "title": "", "process": "", "scene": "desktop", "rect": None, "is_self": False}
+        if not title:
+            title = proc_name
+
+        is_self = False
+        if pid == CURRENT_PID:
+            is_self = True
+        elif proc_name.lower() in [s.lower() for s in SELF_PROCESS_NAMES]:
+            is_self = True
+        elif any(kw in title.lower() for kw in SELF_TITLE_KEYWORDS):
+            is_self = True
+
+        scene = classify_scene(proc_name, title)
+        return {
+            "hwnd": pid,
+            "title": title,
+            "process": proc_name,
+            "scene": scene,
+            "rect": rect,
+            "is_self": is_self,
+        }
+    except Exception:
+        return {"hwnd": 0, "title": "", "process": "", "scene": "desktop", "rect": None, "is_self": False}
 
 def _get_linux_window_info() -> Dict[str, Any]:
     """Linux fallback implementation."""

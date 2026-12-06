@@ -536,7 +536,8 @@ class DynamicDesktopPetWidget(QWidget):
 
         self.bubble.move(bx, by)
         self.bubble.show_text(text, duration_ms=duration_ms)
-        self.bubble.raise_()
+        if not bool(self.config_mgr.get("diag_disable_bubble_raise", False)):
+            self.bubble.raise_()
 
     def reopen_last_bubble(self):
         last_text = getattr(self, "last_critique_text", "") or self.bubble._full_text
