@@ -2256,7 +2256,9 @@ class SettingsWindow(QMainWindow):
         log_f = getattr(self.logger, "log_file", "")
         if log_f and os.path.exists(log_f):
             try:
-                os.startfile(log_f)
+                from PyQt6.QtGui import QDesktopServices
+                from PyQt6.QtCore import QUrl
+                QDesktopServices.openUrl(QUrl.fromLocalFile(log_f))
             except Exception as e:
                 QMessageBox.warning(self, "错误", f"无法打开日志文件: {e}")
         else:
@@ -2296,7 +2298,9 @@ class SettingsWindow(QMainWindow):
         from app_paths import MEMORY_FILE
         if os.path.exists(MEMORY_FILE):
             try:
-                os.startfile(MEMORY_FILE)
+                from PyQt6.QtGui import QDesktopServices
+                from PyQt6.QtCore import QUrl
+                QDesktopServices.openUrl(QUrl.fromLocalFile(MEMORY_FILE))
             except Exception as e:
                 QMessageBox.warning(self, "错误", f"无法打开记忆文件: {e}")
         else:
