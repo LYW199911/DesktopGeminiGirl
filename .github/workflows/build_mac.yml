@@ -22,7 +22,7 @@ jobs:
           - os: macos-latest
             arch: arm64
             display_arch: AppleSilicon
-          - os: macos-13
+          - os: macos-15-intel
             arch: x86_64
             display_arch: Intel
     runs-on: ${{ matrix.os }}
