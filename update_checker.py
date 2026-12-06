@@ -109,6 +109,7 @@ done
 sleep 1
 
 rsync -av --exclude="config.json" --exclude="memory.json" --exclude="token_usage.json" --exclude="user_profile_skill.md" --exclude="token_usage/" "$SRC/" "$DST/"
+chmod +x "$DST/$EXE" 2>/dev/null || true
 open "$DST/$EXE" 2>/dev/null || "$DST/$EXE" &
 rm -rf "$SRC"
 rm -- "$0"
