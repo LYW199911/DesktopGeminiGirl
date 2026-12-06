@@ -656,6 +656,43 @@ class SettingsWindow(QMainWindow):
         box_dev_l.addWidget(self.chk_eye_tracking, 3, 0, 1, 4)
 
         layout.addWidget(box_dev)
+
+        # Dedicated Dev Experimental Box (Default OFF, Disclaimer Required)
+        box_dev_agent = QGroupBox("🧪 Dev 实验性功能：桌面互动与 Agent 控制（默认关闭 · 需免责确认）")
+        box_dev_agent_l = QGridLayout(box_dev_agent)
+
+        self._dev_disclaimer_accepted = bool(self.config_mgr.get("dev_agent_disclaimer_accepted", False))
+        self.chk_dev_agent_enabled = QCheckBox("启用 Dev 桌面互动与 Agent 实验功能 (窗口物理互动 / 屏幕指点 / 受控点击)")
+        self.chk_dev_agent_enabled.toggled.connect(self._on_dev_agent_toggled)
+        box_dev_agent_l.addWidget(self.chk_dev_agent_enabled, 0, 0, 1, 4)
+
+        box_dev_agent_l.addWidget(QLabel("点击控制权限级别:"), 1, 0)
+        self.combo_dev_permission = QComboBox()
+        self.combo_dev_permission.addItem("仅观察与指点 (最安全 · 禁止任何真实点击)", "observe_only")
+        self.combo_dev_permission.addItem("每次点击前弹窗二次确认 (推荐 · 核对坐标后执行)", "confirm_each")
+        self.combo_dev_permission.addItem("低风险自动点击 (先高亮提示 · 高危仍拦截 · 随时急停)", "trusted_auto")
+        box_dev_agent_l.addWidget(self.combo_dev_permission, 1, 1, 1, 2)
+
+        self.btn_dev_disclaimer = QPushButton("查看免责声明")
+        self.btn_dev_disclaimer.setObjectName("SecondaryBtn")
+        self.btn_dev_disclaimer.clicked.connect(self._show_dev_disclaimer_readonly)
+        box_dev_agent_l.addWidget(self.btn_dev_disclaimer, 1, 3)
+
+        self.chk_window_interaction = QCheckBox("开启窗口边缘物理交互 (多窗口顶部站立跟随、贴窗边偷窥)")
+        self.chk_window_carry = QCheckBox("开启趣味互动：扛着窗口跑 / 推走活跃窗口 (支持一键归位)")
+        win_h = QHBoxLayout()
+        win_h.setSpacing(24)
+        win_h.addWidget(self.chk_window_interaction)
+        win_h.addWidget(self.chk_window_carry)
+        win_h.addStretch()
+        box_dev_agent_l.addLayout(win_h, 2, 0, 1, 4)
+
+        lbl_dev_note = QLabel("💡 关闭总开关时完全不影响现有稳定功能；开启后可在桌宠右键「🧪 Dev 互动测试」中体验并随时一键急停或恢复窗口原位。")
+        lbl_dev_note.setWordWrap(True)
+        lbl_dev_note.setStyleSheet("color: #9e96b8; font-size: 11px;")
+        box_dev_agent_l.addWidget(lbl_dev_note, 3, 0, 1, 4)
+
+        layout.addWidget(box_dev_agent)
         layout.addStretch()
 
     # ==========================
@@ -865,6 +902,40 @@ class SettingsWindow(QMainWindow):
         layout.addWidget(self._create_asr_box())
         layout.addStretch()
 
+    def _show_dev_disclaimer_readonly(self):
+        from perception.desktop_actor import DEV_DISCLAIMER_TEXT
+        QMessageBox.information(self, "Dev 实验性功能 · 安全与免责声明", DEV_DISCLAIMER_TEXT)
+
+    def _on_dev_agent_toggled(self, checked: bool):
+        if checked and not getattr(self, "_dev_disclaimer_accepted", False):
+            from perception.desktop_actor import DEV_DISCLAIMER_TEXT
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Dev 实验性功能 · 安全与免责声明")
+            msg.setIcon(QMessageBox.Icon.Warning)
+            msg.setText(DEV_DISCLAIMER_TEXT)
+            btn_ok = msg.addButton("我已知晓并同意", QMessageBox.ButtonRole.AcceptRole)
+            btn_cancel = msg.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            msg.setDefaultButton(btn_cancel)
+            msg.exec()
+            if msg.clickedButton() == btn_ok:
+                self._dev_disclaimer_accepted = True
+            else:
+                self.chk_dev_agent_enabled.blockSignals(True)
+                self.chk_dev_agent_enabled.setChecked(False)
+                self.chk_dev_agent_enabled.blockSignals(False)
+                checked = False
+        self._sync_dev_agent_controls()
+
+    def _sync_dev_agent_controls(self):
+        dev_on = bool(hasattr(self, "chk_dev_agent_enabled") and self.chk_dev_agent_enabled.isChecked())
+        is_dyn = (self.combo_pet_mode.currentData() == "dynamic") if hasattr(self, "combo_pet_mode") else self.is_dynamic
+        if hasattr(self, "combo_dev_permission"):
+            self.combo_dev_permission.setEnabled(dev_on)
+        for w_name in ("chk_window_interaction", "chk_window_carry"):
+            w = getattr(self, w_name, None)
+            if w is not None:
+                w.setEnabled(dev_on and is_dyn)
+
     def _on_pet_mode_changed(self):
         mode = self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else "dynamic"
         is_dyn = (mode == "dynamic")
@@ -873,6 +944,7 @@ class SettingsWindow(QMainWindow):
             w = getattr(self, w_name, None)
             if w is not None:
                 w.setEnabled(is_dyn)
+        self._sync_dev_agent_controls()
         if hasattr(self, "lbl_pet_mode_hint"):
             if is_dyn:
                 self.lbl_pet_mode_hint.setText("动态模式：支持动作序列、漫步与躲墙角；保存即热切换")
@@ -1351,6 +1423,16 @@ class SettingsWindow(QMainWindow):
             legacy_wander = bool(cfg.get("wandering_enabled", False))
             self.chk_walk_enabled.setChecked(bool(cfg.get("walk_enabled", legacy_wander)))
             self.chk_jetpack_enabled.setChecked(bool(cfg.get("jetpack_fly_enabled", legacy_wander)))
+            self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
+            self.chk_dev_agent_enabled.blockSignals(True)
+            self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
+            self.chk_dev_agent_enabled.blockSignals(False)
+            perm_idx = self.combo_dev_permission.findData(cfg.get("dev_agent_permission_level", "observe_only"))
+            if perm_idx >= 0:
+                self.combo_dev_permission.setCurrentIndex(perm_idx)
+            self.chk_window_interaction.setChecked(bool(cfg.get("window_interaction_enabled", False)))
+            self.chk_window_carry.setChecked(bool(cfg.get("window_carry_enabled", False)))
+            self._sync_dev_agent_controls()
             if hasattr(self, "combo_pet_mode"):
                 pet_mode = str(cfg.get("pet_mode", "dynamic")).strip().lower()
                 if pet_mode not in ("dynamic", "static"):
@@ -2345,6 +2427,11 @@ class SettingsWindow(QMainWindow):
             "eye_tracking_enabled": False,
             "walk_enabled": self.chk_walk_enabled.isChecked(),
             "jetpack_fly_enabled": self.chk_jetpack_enabled.isChecked(),
+            "dev_desktop_agent_enabled": self.chk_dev_agent_enabled.isChecked() and bool(getattr(self, "_dev_disclaimer_accepted", False)),
+            "dev_agent_disclaimer_accepted": bool(getattr(self, "_dev_disclaimer_accepted", False)),
+            "dev_agent_permission_level": self.combo_dev_permission.currentData() or "observe_only",
+            "window_interaction_enabled": self.chk_window_interaction.isChecked(),
+            "window_carry_enabled": self.chk_window_carry.isChecked(),
             "wandering_enabled": bool(self.chk_walk_enabled.isChecked() or self.chk_jetpack_enabled.isChecked()),
             "auto_mode": auto_mode,
             "cooldown_seconds": cooldown,

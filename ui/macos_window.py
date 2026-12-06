@@ -17,6 +17,11 @@ def apply_macos_always_on_top(widget) -> None:
         if ns_win is None:
             return
 
+        # Prevent NSPanel from activating the app or interrupting macOS IME composition
+        if hasattr(ns_win, "styleMask") and hasattr(ns_win, "setStyleMask_"):
+            non_activating = getattr(AppKit, "NSWindowStyleMaskNonactivatingPanel", 1 << 7)
+            ns_win.setStyleMask_(ns_win.styleMask() | non_activating)
+
         # NSStatusWindowLevel (25) stays above standard/floating app windows
         ns_win.setLevel_(AppKit.NSStatusWindowLevel)
         # Qt.WindowType.Tool maps to NSPanel, which hides on deactivate by default

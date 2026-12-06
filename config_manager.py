@@ -38,6 +38,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "wandering_enabled": False,
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
+    "dev_desktop_agent_enabled": False,
+    "dev_agent_disclaimer_accepted": False,
+    "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
+    "window_interaction_enabled": False,
+    "window_carry_enabled": False,
     "api_timeout": 35,
     "token_price_mode": "auto",
     "token_price_currency": "USD",

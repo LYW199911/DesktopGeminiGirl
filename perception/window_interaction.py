@@ -1,0 +1,239 @@
+import os
+import sys
+from typing import Any, Dict, List, Optional, Tuple
+
+from perception.window_tracker import (
+    CURRENT_PID,
+    SELF_PROCESS_NAMES,
+    SELF_TITLE_KEYWORDS,
+    get_foreground_window_info,
+)
+
+IS_WIN = sys.platform == "win32"
+
+_WINDOW_ORIGINS: Dict[int, Tuple[int, int]] = {}
+
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes
+
+    _user32 = ctypes.windll.user32
+    _kernel32 = ctypes.windll.kernel32
+    _SWP_NOSIZE = 0x0001
+    _SWP_NOZORDER = 0x0004
+    _SWP_NOACTIVATE = 0x0010
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+else:
+    _user32 = None
+    _kernel32 = None
+
+
+def remember_window_origin(hwnd: int, left: int, top: int) -> None:
+    """Record a window's original (left, top) before moving it so it can be restored."""
+    if hwnd and hwnd not in _WINDOW_ORIGINS:
+        _WINDOW_ORIGINS[int(hwnd)] = (int(left), int(top))
+
+
+def restore_moved_windows() -> int:
+    """Restore all windows previously moved by Ha-Gemi back to their original positions."""
+    restored = 0
+    for hwnd, (ox, oy) in list(_WINDOW_ORIGINS.items()):
+        if move_window_pos(hwnd, ox, oy):
+            restored += 1
+        _WINDOW_ORIGINS.pop(hwnd, None)
+    return restored
+
+
+def list_interactable_windows(screen_geom=None, limit: int = 8) -> List[Dict[str, Any]]:
+    """Enumerate visible, non-minimized, non-maximized, non-self windows (Windows)."""
+    if not IS_WIN or not _user32:
+        w = get_interactable_window(screen_geom)
+        return [w] if w else []
+
+    results: List[Dict[str, Any]] = []
+    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd, _lparam):
+        if len(results) >= limit:
+            return False
+        if not is_window_movable_win32(hwnd):
+            return True
+        length = _user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        _user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if not title or title.lower() == "program manager":
+            return True
+        if any(kw in title.lower() for kw in SELF_TITLE_KEYWORDS):
+            return True
+
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == CURRENT_PID:
+            return True
+
+        proc_name = ""
+        h_proc = _kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if h_proc:
+            pbuf = ctypes.create_unicode_buffer(1024)
+            psize = wintypes.DWORD(1024)
+            if _kernel32.QueryFullProcessImageNameW(h_proc, 0, pbuf, ctypes.byref(psize)):
+                proc_name = os.path.basename(pbuf.value).lower()
+            _kernel32.CloseHandle(h_proc)
+        if proc_name in SELF_PROCESS_NAMES:
+            return True
+
+        rect = get_window_rect(hwnd)
+        if not rect or rect["width"] < 220 or rect["height"] < 140:
+            return True
+
+        results.append({
+            "hwnd": int(hwnd),
+            "title": title,
+            "process": proc_name,
+            "rect": rect,
+        })
+        return True
+
+    try:
+        _user32.EnumWindows(EnumWindowsProc(_cb), 0)
+    except Exception:
+        pass
+    return results
+
+
+def is_window_movable_win32(hwnd: int) -> bool:
+    """Return True if hwnd is a visible, non-minimized, non-maximized Win32 window."""
+    if not IS_WIN or not hwnd or not _user32:
+        return False
+    try:
+        if not _user32.IsWindow(hwnd) or not _user32.IsWindowVisible(hwnd):
+            return False
+        if _user32.IsIconic(hwnd) or _user32.IsZoomed(hwnd):
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def get_window_rect(hwnd: int) -> Optional[Dict[str, int]]:
+    """Query current rect of a specific window handle; returns None if closed/minimized/maximized."""
+    if not IS_WIN or not hwnd or not _user32:
+        return None
+    if not is_window_movable_win32(hwnd):
+        return None
+    try:
+        rect = wintypes.RECT()
+        if not _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return None
+        w = max(0, rect.right - rect.left)
+        h = max(0, rect.bottom - rect.top)
+        if w < 180 or h < 120:
+            return None
+        return {"left": int(rect.left), "top": int(rect.top), "width": int(w), "height": int(h)}
+    except Exception:
+        return None
+
+
+def move_window_pos(hwnd: int, x: int, y: int) -> bool:
+    """Move a non-maximized window without activating or resizing it."""
+    if not is_window_movable_win32(hwnd):
+        return False
+    try:
+        flags = _SWP_NOSIZE | _SWP_NOZORDER | _SWP_NOACTIVATE
+        return bool(_user32.SetWindowPos(hwnd, 0, int(x), int(y), 0, 0, flags))
+    except Exception:
+        return False
+
+
+def get_interactable_window(screen_geom=None) -> Optional[Dict[str, Any]]:
+    """Return foreground window info if it is a normal, non-self, non-maximized window."""
+    info = get_foreground_window_info()
+    if not info or info.get("is_self", False):
+        return None
+    title = (info.get("title") or "").strip()
+    proc = (info.get("process") or "").lower()
+    if not title or proc in ("explorer.exe",) and title.lower() in ("program manager", ""):
+        return None
+    rect = info.get("rect")
+    if not rect:
+        return None
+    w = int(rect.get("width", 0))
+    h = int(rect.get("height", 0))
+    if w < 220 or h < 140:
+        return None
+
+    hwnd = int(info.get("hwnd") or 0)
+    if IS_WIN and hwnd:
+        if not is_window_movable_win32(hwnd):
+            return None
+    elif screen_geom is not None:
+        # Cross-platform maximized heuristic
+        if w >= screen_geom.width() - 20 and h >= screen_geom.height() - 40:
+            return None
+
+    return {
+        "hwnd": hwnd,
+        "title": title,
+        "process": proc,
+        "rect": {
+            "left": int(rect["left"]),
+            "top": int(rect["top"]),
+            "width": w,
+            "height": h,
+        },
+    }
+
+
+def find_window_snap_target(
+    pet_x: int,
+    pet_y: int,
+    pet_w: int,
+    pet_h: int,
+    screen_left: int,
+    screen_top: int,
+    screen_w: int,
+    screen_h: int,
+    win_info: Optional[Dict[str, Any]],
+    scale_factor: float = 0.65,
+) -> Optional[Tuple[str, int, int, Dict[str, Any]]]:
+    """
+    Detect if (pet_x, pet_y) is near an interactable window's top edge (perch)
+    or left/right side edge (window peek).
+    Returns (kind, snap_x, snap_y, win_info) where kind is
+    'top_perch', 'peek_win_left', or 'peek_win_right'.
+    """
+    if not win_info or not win_info.get("rect"):
+        return None
+
+    r = win_info["rect"]
+    wl, wt, ww, wh = r["left"], r["top"], r["width"], r["height"]
+    wr = wl + ww
+    wb = wt + wh
+
+    pet_cx = pet_x + pet_w // 2
+    pet_cy = pet_y + pet_h // 2
+    foot_overlap = int(round(12 * scale_factor))
+    pet_foot_y = pet_y + pet_h - foot_overlap
+
+    # 1. Top titlebar perch: pet feet near win_top and horizontally over the window
+    min_perch_y = screen_top - int(round(10 * scale_factor))
+    if abs(pet_foot_y - wt) <= 36 and (wl - 20) <= pet_cx <= (wr + 20):
+        snap_y = wt - pet_h + foot_overlap
+        if snap_y >= min_perch_y:
+            snap_x = max(screen_left, min(screen_left + screen_w - pet_w, pet_x))
+            return ("top_perch", snap_x, snap_y, win_info)
+
+    # 2. Left/right window edge peek: vertically overlapping window and body near side edge
+    body_pad = int(round(200 * scale_factor))
+    if (wt - 20) <= pet_cy <= (wb + 10):
+        # Left edge of window -> peek leftward out from wl
+        if abs((pet_x + pet_w - body_pad) - wl) <= 32 and (wl - int(pet_w * 0.45)) >= screen_left:
+            return ("peek_win_left", wl, pet_y, win_info)
+        # Right edge of window -> peek rightward out from wr
+        if abs((pet_x + body_pad) - wr) <= 32 and (wr + int(pet_w * 0.45)) <= (screen_left + screen_w):
+            return ("peek_win_right", wr, pet_y, win_info)
+
+    return None

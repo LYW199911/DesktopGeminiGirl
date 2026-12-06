@@ -139,6 +139,46 @@ class UpdateChecker(QObject):
         self.latest_data = {}
         self.is_downloading = False
 
+    def _fetch_latest_release_via_web(self) -> dict:
+        """Fallback when api.github.com returns 403/429 (shared proxy IP rate limit)."""
+        web_latest = f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
+        headers = {"User-Agent": "Mozilla/5.0 (HaGemi-Update-Checker)"}
+        resp = requests.get(web_latest, headers=headers, timeout=8, allow_redirects=True)
+        resp.raise_for_status()
+
+        final_url = resp.url or ""
+        m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+        if not m:
+            raise ValueError("无法从 GitHub 网页解析最新版本号")
+        tag_name = m.group(1)
+
+        assets = []
+        try:
+            exp_url = f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/expanded_assets/{tag_name}"
+            exp_resp = requests.get(exp_url, headers=headers, timeout=8)
+            if exp_resp.status_code == 200:
+                pattern = rf'href="(/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/download/[^"]+)"'
+                seen = set()
+                for rel_href in re.findall(pattern, exp_resp.text):
+                    if rel_href in seen:
+                        continue
+                    seen.add(rel_href)
+                    fname = rel_href.rsplit("/", 1)[-1]
+                    assets.append({
+                        "name": fname,
+                        "browser_download_url": f"https://github.com{rel_href}",
+                    })
+        except Exception:
+            pass
+
+        return {
+            "tag_name": tag_name,
+            "name": f"Ha-Gemi {tag_name}",
+            "html_url": final_url,
+            "body": "（当前 IP 触发 GitHub API 限流，已自动切换至网页通道获取最新版本信息，点击下方按钮即可直接更新或查看完整发布日志。）",
+            "assets": assets,
+        }
+
     def check_async(self):
         """Asynchronously queries GitHub Releases in a daemon thread."""
         def worker():
@@ -154,6 +194,15 @@ class UpdateChecker(QObject):
                     remote_tag = data.get("tag_name", "")
                     newer = is_newer_version(self.current_version, remote_tag)
                     self.check_finished.emit(data, newer, "")
+                elif resp.status_code in (403, 429):
+                    try:
+                        data = self._fetch_latest_release_via_web()
+                        self.latest_data = data
+                        remote_tag = data.get("tag_name", "")
+                        newer = is_newer_version(self.current_version, remote_tag)
+                        self.check_finished.emit(data, newer, "")
+                    except Exception as fb_err:
+                        self.check_finished.emit({}, False, f"GitHub 返回状态码: {resp.status_code}（网页降级也失败: {fb_err}）")
                 else:
                     self.check_finished.emit({}, False, f"GitHub 返回状态码: {resp.status_code}")
             except Exception as e:

@@ -71,6 +71,7 @@ class DynamicDesktopPetWidget(QWidget):
     voice_input_start = pyqtSignal()
     voice_input_stop = pyqtSignal()
     focus_arrived = pyqtSignal(object)
+    dev_action_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -107,6 +108,10 @@ class DynamicDesktopPetWidget(QWidget):
         self._nav_walk_action = "walk_slow"
         self._nav_fx = 0.0
         self._nav_fy = 0.0
+        self._perched_hwnd = 0
+        self._perched_win_offset = (0, 0)
+        self._perched_check_tick = 0
+        self._carry_state = None
         self._is_voice_listening = False
         self._right_long_pressed = False
         self._right_press_timer = QTimer(self)
@@ -294,24 +299,35 @@ class DynamicDesktopPetWidget(QWidget):
             else:
                 self.eviction_timer.stop()
 
-    def enter_peek_mode(self, side: str = "right", duration_ms: int = 180000):
-        """Hides half-body behind left/right screen edge and peeks head out until clicked or timer expires."""
+    def enter_peek_mode(self, side: str = "right", duration_ms: int = 180000, edge_x: Optional[int] = None):
+        """Hides half-body behind a screen or window edge and peeks head out until clicked or timer expires."""
         if not self.actions.get("peek"):
             return
         self._nav_state = None
         self._nav_target = None
         self._nav_focus_rect = None
+        self._carry_state = None
         self._peek_restore_x = self.x()
-        screen_obj = self.screen() or QApplication.primaryScreen()
-        if screen_obj:
-            geom = screen_obj.availableGeometry()
+        if edge_x is not None:
+            # Window-edge peek: window is on the opposite side of edge_x
             if side == "left":
-                self._facing_left = True
-                target_x = geom.x() - 15
-            else:
                 self._facing_left = False
-                target_x = geom.x() + geom.width() - self.width() + 15
+                target_x = int(edge_x) - self.width() + 15
+            else:
+                self._facing_left = True
+                target_x = int(edge_x) - 15
             self.move(target_x, self.y())
+        else:
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            if screen_obj:
+                geom = screen_obj.availableGeometry()
+                if side == "left":
+                    self._facing_left = True
+                    target_x = geom.x() - 15
+                else:
+                    self._facing_left = False
+                    target_x = geom.x() + geom.width() - self.width() + 15
+                self.move(target_x, self.y())
         self._is_peeking = True
         self.tilt_angle = 0.0
         self.target_tilt = 0.0
@@ -513,7 +529,8 @@ class DynamicDesktopPetWidget(QWidget):
             return
         if not self._sprite_enabled:
             return
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
         bw, bh = self.bubble.calculate_size(text)
         bx, by = self._calc_bubble_pos(bw, bh)
 
@@ -528,6 +545,122 @@ class DynamicDesktopPetWidget(QWidget):
             return
         self.bubble.hide()
         self.interaction_dialog.open_for_critique(last_text, self.pos())
+
+    def abort_dev_actions(self):
+        """Immediately stop any active window carry/push or perch state."""
+        self._carry_state = None
+        self._perched_hwnd = 0
+        if self.current_action_key in ("walk", "walk_slow", "jetpack_fly"):
+            self.set_action("idle")
+
+    def trigger_window_carry(self) -> bool:
+        """Dev fun interaction: lift/carry an interactable window and run across the screen (uses jetpack/walk placeholder)."""
+        if getattr(self, "_move_locked", False) or self.is_dragging:
+            return False
+        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+            return False
+        try:
+            from perception.window_interaction import list_interactable_windows, remember_window_origin
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            geom = screen_obj.availableGeometry() if screen_obj else None
+            if not geom:
+                return False
+            wins = list_interactable_windows(geom, limit=5)
+            if not wins:
+                return False
+            win = wins[0]
+            r = win["rect"]
+            wl, wt, ww, wh = r["left"], r["top"], r["width"], r["height"]
+            space_right = (geom.x() + geom.width()) - (wl + ww)
+            space_left = wl - geom.x()
+            if max(space_right, space_left) < 80:
+                return False
+
+            remember_window_origin(win["hwnd"], wl, wt)
+            carry_dir = 1 if space_right >= space_left else -1
+            self._facing_left = (carry_dir < 0)
+            # Position pet right underneath the window's bottom-center as if carrying it overhead
+            pet_x = max(geom.x(), min(geom.x() + geom.width() - self.width(), wl + ww // 2 - self.width() // 2))
+            pet_y = max(geom.y(), min(geom.y() + geom.height() - self.height(), wt + wh - int(self.height() * 0.35)))
+
+            self._nav_state = None
+            self._nav_target = None
+            self._nav_focus_rect = None
+            self._perched_hwnd = 0
+            self._is_peeking = False
+            self.move(pet_x, pet_y)
+            self._carry_state = {
+                "mode": "carry",
+                "hwnd": win["hwnd"],
+                "dir": carry_dir,
+                "ticks_left": 110,
+                "win_fx": float(wl),
+                "win_fy": float(wt),
+                "win_y": int(wt),
+                "win_w": int(ww),
+                "win_h": int(wh),
+                "pet_fx": float(pet_x),
+                "pet_fy": float(pet_y),
+                "phase": 0.0,
+            }
+            # Placeholder animation until dedicated carry sprite is provided
+            self.set_action("jetpack_fly" if self.actions.get("jetpack_fly") else "walk")
+            return True
+        except Exception:
+            return False
+
+    def trigger_window_push(self) -> bool:
+        """Fun interaction: push the active unmaximized window horizontally across the screen."""
+        if getattr(self, "_move_locked", False) or self.is_dragging:
+            return False
+        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+            return False
+        try:
+            from perception.window_interaction import get_interactable_window, remember_window_origin
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            geom = screen_obj.availableGeometry() if screen_obj else None
+            win = get_interactable_window(geom)
+            if not win or not win.get("hwnd") or not geom:
+                return False
+            r = win["rect"]
+            wl, wt, ww, wh = r["left"], r["top"], r["width"], r["height"]
+            space_right = (geom.x() + geom.width()) - (wl + ww)
+            space_left = wl - geom.x()
+            if max(space_right, space_left) < 80:
+                return False
+
+            remember_window_origin(win["hwnd"], wl, wt)
+            push_dir = 1 if space_right >= space_left else -1
+            body_pad = int(round(190 * self.scale_factor))
+            # Stand on the opposite side to push in `push_dir`
+            if push_dir > 0:
+                pet_x = max(geom.x(), wl - self.width() + body_pad)
+                self._facing_left = False
+            else:
+                pet_x = min(geom.x() + geom.width() - self.width(), wl + ww - body_pad)
+                self._facing_left = True
+            pet_y = max(geom.y(), min(geom.y() + geom.height() - self.height(), wt + wh // 2 - self.height() // 2))
+
+            self._nav_state = None
+            self._nav_target = None
+            self._nav_focus_rect = None
+            self._perched_hwnd = 0
+            self._is_peeking = False
+            self.move(pet_x, pet_y)
+            self._carry_state = {
+                "mode": "push",
+                "hwnd": win["hwnd"],
+                "dir": push_dir,
+                "ticks_left": 85,
+                "win_fx": float(wl),
+                "win_y": int(wt),
+                "win_w": int(ww),
+                "pet_fx": float(pet_x),
+            }
+            self.set_action("walk" if self.actions.get("walk") else "walk_slow")
+            return True
+        except Exception:
+            return False
 
     def move_to_focus(self, target_x: int, target_y: int, focus_rect=None):
         """Navigates purposefully to (target_x, target_y) via jetpack flight (if Y changes) or walking, then emits focus_arrived."""
@@ -570,6 +703,76 @@ class DynamicDesktopPetWidget(QWidget):
         legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
         walk_on = bool(self.config_mgr.get("walk_enabled", legacy_wander))
         fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy_wander))
+        dev_on = bool(self.config_mgr.get("dev_desktop_agent_enabled", False))
+        win_interact_on = dev_on and bool(self.config_mgr.get("window_interaction_enabled", False))
+        win_carry_on = dev_on and bool(self.config_mgr.get("window_carry_enabled", False))
+
+        # Fun interaction: push/carry active window
+        if self._carry_state and not self.is_dragging:
+            cs = self._carry_state
+            if cs["ticks_left"] <= 0 or not dev_on:
+                self._carry_state = None
+                self.set_action("idle")
+            else:
+                from perception.window_interaction import move_window_pos
+                screen_obj = self.screen() or QApplication.primaryScreen()
+                geom = screen_obj.availableGeometry() if screen_obj else None
+                is_carry = (cs.get("mode") == "carry")
+                step = (2.4 if is_carry else 1.8) * cs["dir"]
+                new_wx = cs["win_fx"] + step
+                if geom:
+                    min_wx = geom.x()
+                    max_wx = geom.x() + geom.width() - cs["win_w"]
+                    if new_wx < min_wx or new_wx > max_wx:
+                        cs["ticks_left"] = 0
+                    else:
+                        new_wy = cs["win_y"]
+                        if is_carry:
+                            cs["phase"] = cs.get("phase", 0.0) + 0.22
+                            bob = int(round(math.sin(cs["phase"]) * 8.0))
+                            new_wy = max(geom.y(), min(geom.y() + geom.height() - cs.get("win_h", 200), cs["win_y"] + bob))
+                        if move_window_pos(cs["hwnd"], int(round(new_wx)), new_wy):
+                            cs["win_fx"] = new_wx
+                            cs["pet_fx"] += step
+                            py = int(round(cs.get("pet_fy", self.y()) + (math.sin(cs.get("phase", 0.0)) * 8.0 if is_carry else 0.0)))
+                            self.move(int(round(cs["pet_fx"])), py)
+                            cs["ticks_left"] -= 1
+                        else:
+                            cs["ticks_left"] = 0
+                else:
+                    cs["ticks_left"] = 0
+                if cs["ticks_left"] <= 0:
+                    self._carry_state = None
+                    self._wander_pause_ticks = random.randint(900, 2100)
+                    self.trigger_happy_reaction()
+        elif self._perched_hwnd and not self.is_dragging and not self._nav_state and not getattr(self, "_is_peeking", False):
+            if not win_interact_on:
+                self._perched_hwnd = 0
+            else:
+                self._perched_check_tick += 1
+                if self._perched_check_tick >= 12:
+                    self._perched_check_tick = 0
+                    from perception.window_interaction import get_window_rect
+                    wrect = get_window_rect(self._perched_hwnd)
+                    if not wrect:
+                        self._perched_hwnd = 0
+                        screen_obj = self.screen() or QApplication.primaryScreen()
+                        if screen_obj:
+                            geom = screen_obj.availableGeometry()
+                            bottom_y = geom.y() + geom.height() - self.height() - 5
+                            if fly_on:
+                                self.move_to_focus(self.x(), bottom_y, focus_rect=None)
+                            else:
+                                self.move(self.x(), bottom_y)
+                    else:
+                        off_x, off_y = self._perched_win_offset
+                        nx = wrect["left"] + off_x
+                        ny = wrect["top"] + off_y
+                        if abs(nx - self.x()) > 1 or abs(ny - self.y()) > 1:
+                            self.move(nx, ny)
+                            if self.bubble.isVisible():
+                                bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
+                                self.bubble.move(bx, by)
 
         if self._nav_state and not self.is_dragging and self._nav_target:
             if (self._nav_state in ("jetpack_start", "jetpack_fly", "jetpack_end") and not fly_on) or (
@@ -627,7 +830,7 @@ class DynamicDesktopPetWidget(QWidget):
                         bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                         self.bubble.move(bx, by)
         # Occasional wandering: mostly standing still (idle), occasionally strolling or flying to a focus spot
-        elif not getattr(self, "_is_peeking", False) and (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow"):
+        elif not self._carry_state and not getattr(self, "_is_peeking", False) and (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow"):
             if self._wander_pause_ticks > 0:
                 self._wander_pause_ticks -= 1
                 if self.current_action_key in ("walk", "walk_slow"):
@@ -637,8 +840,11 @@ class DynamicDesktopPetWidget(QWidget):
                     if screen_obj:
                         geom = screen_obj.availableGeometry()
                         bottom_y = geom.y() + geom.height() - self.height() - 5
+                        # Occasionally push/nudge active window if opt-in window_carry_enabled is on
+                        if win_interact_on and win_carry_on and random.random() < 0.18 and self.trigger_window_push():
+                            pass
                         # If perched high up and flying is enabled, fly back down to bottom rest area
-                        if fly_on and self.y() < bottom_y - 140 and random.random() < 0.65:
+                        elif fly_on and self.y() < bottom_y - 140 and random.random() < 0.65:
                             tx = max(geom.x() + 12, min(geom.x() + geom.width() - self.width() - 12, self.x() + random.randint(-120, 120)))
                             self.move_to_focus(tx, bottom_y, focus_rect=None)
                         else:
@@ -745,6 +951,8 @@ class DynamicDesktopPetWidget(QWidget):
             self._nav_state = None
             self._nav_target = None
             self._nav_focus_rect = None
+            self._perched_hwnd = 0
+            self._carry_state = None
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             self.last_global_pos = event.globalPosition().toPoint()
             self.velocity_x = 0.0
@@ -799,7 +1007,31 @@ class DynamicDesktopPetWidget(QWidget):
                 event.accept()
                 return
             screen_obj = self.screen() or QApplication.primaryScreen()
-            if screen_obj and self.actions.get("peek"):
+            snapped_to_window = False
+            if screen_obj and bool(self.config_mgr.get("dev_desktop_agent_enabled", False)) and bool(self.config_mgr.get("window_interaction_enabled", False)):
+                try:
+                    from perception.window_interaction import get_interactable_window, find_window_snap_target
+                    geom = screen_obj.availableGeometry()
+                    win_info = get_interactable_window(geom)
+                    snap = find_window_snap_target(
+                        self.x(), self.y(), self.width(), self.height(),
+                        geom.x(), geom.y(), geom.width(), geom.height(),
+                        win_info, scale_factor=self.scale_factor,
+                    )
+                    if snap:
+                        kind, sx, sy, winfo = snap
+                        if kind == "top_perch":
+                            self.move(sx, sy)
+                            self._perched_hwnd = int(winfo.get("hwnd") or 0)
+                            self._perched_win_offset = (sx - winfo["rect"]["left"], sy - winfo["rect"]["top"])
+                            self.set_action("idle")
+                            snapped_to_window = True
+                        elif kind in ("peek_win_left", "peek_win_right") and self.actions.get("peek"):
+                            self.enter_peek_mode("left" if kind == "peek_win_left" else "right", edge_x=sx)
+                            snapped_to_window = True
+                except Exception:
+                    pass
+            if not snapped_to_window and screen_obj and self.actions.get("peek"):
                 geom = screen_obj.availableGeometry()
                 body_pad = int(round(200 * self.scale_factor))
                 if (self.x() + body_pad) <= geom.x() + 4:
@@ -808,7 +1040,7 @@ class DynamicDesktopPetWidget(QWidget):
                     self.enter_peek_mode("right")
                 else:
                     self.set_action("idle")
-            else:
+            elif not snapped_to_window:
                 self.set_action("idle")
             # Save pet desktop coordinates on drag end
             self.config_mgr.save({
@@ -871,6 +1103,29 @@ class DynamicDesktopPetWidget(QWidget):
         switch_act = QAction("切换动作/神态", self)
         switch_act.triggered.connect(self.cycle_next_outfit)
         menu.addAction(switch_act)
+
+        if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+            dev_menu = menu.addMenu("🧪 Dev 互动测试")
+            act_point = QAction("指出屏幕示例位置 (高亮演示)", self)
+            act_point.triggered.connect(lambda: self.dev_action_requested.emit("demo_point"))
+            dev_menu.addAction(act_point)
+
+            act_carry = QAction("扛着窗口跑一段", self)
+            act_carry.triggered.connect(self.trigger_window_carry)
+            dev_menu.addAction(act_carry)
+
+            act_push = QAction("推一下当前窗口", self)
+            act_push.triggered.connect(self.trigger_window_push)
+            dev_menu.addAction(act_push)
+
+            act_restore = QAction("恢复被移动的窗口原位", self)
+            act_restore.triggered.connect(lambda: self.dev_action_requested.emit("restore_windows"))
+            dev_menu.addAction(act_restore)
+
+            dev_menu.addSeparator()
+            act_abort = QAction("⛔ 紧急停止所有 Dev 动作", self)
+            act_abort.triggered.connect(lambda: self.dev_action_requested.emit("abort_all"))
+            dev_menu.addAction(act_abort)
 
         menu.addSeparator()
 

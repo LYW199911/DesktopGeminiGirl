@@ -37,8 +37,10 @@ from perception.voice_controller import VoiceInputMixin
 
 from ui.pet_widget import DesktopPetWidget
 from ui.dynamic_pet_widget import DynamicDesktopPetWidget
+from ui.screen_pointer_overlay import ScreenPointerOverlay
 from ui.tray_icon import DesktopPetTray
 from ui.settings_window import SettingsWindow
+from perception.desktop_actor import DesktopActor
 from version import VERSION
 
 
@@ -109,6 +111,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._is_sleeping = False
         self._move_locked = False
         self._saved_move_state = None
+        self.pointer_overlay = ScreenPointerOverlay()
+        self.desktop_actor = DesktopActor(logger=self.logger)
 
         # Connect controller signals
         self.critique_ready.connect(self._on_critique_ready)
@@ -184,6 +188,93 @@ class DesktopPetController(QObject, VoiceInputMixin):
             pet.voice_input_start.connect(self._start_voice_input)
         if hasattr(pet, "voice_input_stop"):
             pet.voice_input_stop.connect(self._finish_voice_recording)
+        if hasattr(pet, "dev_action_requested"):
+            pet.dev_action_requested.connect(self._handle_dev_action)
+
+    def _handle_dev_action(self, action: str):
+        if action == "demo_point":
+            screen = QGuiApplication.primaryScreen()
+            if screen:
+                g = screen.availableGeometry()
+                tx = g.x() + g.width() // 2
+                ty = g.y() + g.height() // 2
+                self.pointer_overlay.point_at(tx, ty, label="哈Gemi 指给你看这里喵！", duration_ms=4000)
+                if hasattr(self.pet, "move_to_focus") and self.pet_mode == "dynamic":
+                    self.pet.move_to_focus(max(g.x() + 12, tx - self.pet.width()), max(g.y() + 12, ty - self.pet.height() // 2))
+        elif action == "restore_windows":
+            from perception.window_interaction import restore_moved_windows
+            cnt = restore_moved_windows()
+            msg = f"已帮你把 {cnt} 个被移动的窗口放回原位喵~" if cnt > 0 else "目前没有需要恢复原位的窗口喵~"
+            self.logger.info(f"[DevAgent] {msg}")
+            self.critique_ready.emit(f"[relieved] {msg}")
+        elif action == "abort_all":
+            self.desktop_actor.abort_all()
+            self.pointer_overlay.clear()
+            if hasattr(self.pet, "abort_dev_actions"):
+                self.pet.abort_dev_actions()
+            self.critique_ready.emit("[relieved] 已紧急停止所有 Dev 互动动作喵！")
+
+    def _confirm_dev_click(self, desc: str, x: int, y: int) -> bool:
+        from PyQt6.QtWidgets import QMessageBox
+        self.pointer_overlay.point_at(x, y, label=f"待确认点击: {desc}", duration_ms=8000)
+        reply = QMessageBox.question(
+            None,
+            "Dev Agent 点击确认",
+            f"哈Gemi 请求执行鼠标点击：\n\n说明：{desc}\n坐标：({x}, {y})\n\n是否允许执行？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    def _dispatch_dev_tags(self, text: str) -> str:
+        """Parse optional [POINT:x,y,label], [CLICK:x,y,reason], [CARRY_WINDOW] tags when Dev mode is enabled."""
+        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+            return text
+        if not bool(self.config_mgr.get("dev_agent_disclaimer_accepted", False)):
+            return text
+
+        screen = QGuiApplication.primaryScreen()
+        geom = screen.availableGeometry() if screen else None
+
+        def _to_px(vx: int, vy: int):
+            if geom and 0 <= vx <= 1000 and 0 <= vy <= 1000:
+                return (
+                    geom.x() + int(round(geom.width() * (vx / 1000.0))),
+                    geom.y() + int(round(geom.height() * (vy / 1000.0))),
+                )
+            return vx, vy
+
+        # [POINT:x,y,label]
+        m_pt = re.search(r'\[POINT:\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([^\]]+))?\]', text)
+        if m_pt:
+            px, py = _to_px(int(m_pt.group(1)), int(m_pt.group(2)))
+            lbl = (m_pt.group(3) or "这里喵！").strip()
+            self.pointer_overlay.point_at(px, py, label=lbl, duration_ms=5000)
+            text = text[:m_pt.start()] + text[m_pt.end():]
+
+        # [CLICK:x,y,reason]
+        m_ck = re.search(r'\[CLICK:\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([^\]]+))?\]', text)
+        if m_ck:
+            cx, cy = _to_px(int(m_ck.group(1)), int(m_ck.group(2)))
+            reason = (m_ck.group(3) or "AI 请求点击").strip()
+            self.desktop_actor.reset_abort()
+            self.desktop_actor.click_at(
+                cx, cy,
+                reason=reason,
+                permission_level=self.config_mgr.get("dev_agent_permission_level", "observe_only"),
+                dev_enabled=True,
+                disclaimer_accepted=True,
+                confirm_fn=self._confirm_dev_click,
+            )
+            text = text[:m_ck.start()] + text[m_ck.end():]
+
+        # [CARRY_WINDOW]
+        if "[CARRY_WINDOW]" in text:
+            if bool(self.config_mgr.get("window_carry_enabled", False)) and hasattr(self.pet, "trigger_window_carry"):
+                self.pet.trigger_window_carry()
+            text = text.replace("[CARRY_WINDOW]", "")
+
+        return text.strip()
 
     def _enter_sleep_from_pet(self):
         self.set_sleep_mode(True)
@@ -525,12 +616,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
             emotion = m.group(1).lower()
             clean_text = m.group(2).strip()
 
+        clean_text = self._dispatch_dev_tags(clean_text)
+
         self.logger.critique(f"[{emotion.upper()}] {clean_text}")
 
         self.pet.set_emotion(emotion)
         if self.config_mgr.get("enable_pet_sprite", True):
-            self.pet.show()
-            self.pet.raise_()
+            if not self.pet.isVisible():
+                self.pet.show()
+            if sys.platform != "darwin":
+                self.pet.raise_()
 
         base_sec = float(self.config_mgr.get("bubble_duration", 8))
         base_ms = max(4000, int(base_sec * 1000))
