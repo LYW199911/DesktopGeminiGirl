@@ -1,4 +1,5 @@
 import math
+import sys
 import time
 from typing import Optional, Tuple
 
@@ -23,6 +24,7 @@ class ScreenPointerOverlay(QWidget):
             | Qt.WindowType.Tool
             | Qt.WindowType.WindowTransparentForInput
             | Qt.WindowType.WindowDoesNotAcceptFocus
+            | Qt.WindowType.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -54,8 +56,11 @@ class ScreenPointerOverlay(QWidget):
         self._target_point = (int(x), int(y))
         self._label = (label or "").strip()
         self._start_time = time.perf_counter()
+        if sys.platform == "darwin":
+            apply_macos_always_on_top(self)
         self.show()
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
         if not self._anim_timer.isActive():
             self._anim_timer.start()
         self._hide_timer.start(max(1000, int(duration_ms)))
@@ -67,8 +72,11 @@ class ScreenPointerOverlay(QWidget):
         self._target_rect = (int(left), int(top), max(12, int(width)), max(12, int(height)))
         self._label = (label or "").strip()
         self._start_time = time.perf_counter()
+        if sys.platform == "darwin":
+            apply_macos_always_on_top(self)
         self.show()
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
         if not self._anim_timer.isActive():
             self._anim_timer.start()
         self._hide_timer.start(max(1000, int(duration_ms)))
@@ -83,7 +91,8 @@ class ScreenPointerOverlay(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         apply_macos_always_on_top(self)
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
 
     def paintEvent(self, event):
         if not self._mode:

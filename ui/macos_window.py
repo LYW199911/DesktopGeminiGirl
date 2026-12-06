@@ -22,6 +22,11 @@ def apply_macos_always_on_top(widget) -> None:
             non_activating = getattr(AppKit, "NSWindowStyleMaskNonactivatingPanel", 1 << 7)
             ns_win.setStyleMask_(ns_win.styleMask() | non_activating)
 
+        # Disable native WindowServer drop shadow on transparent floating windows
+        # (prevents dark silhouette halo / lagging ghost outline behind animated sprites)
+        if hasattr(ns_win, "setHasShadow_"):
+            ns_win.setHasShadow_(False)
+
         # NSStatusWindowLevel (25) stays above standard/floating app windows
         ns_win.setLevel_(AppKit.NSStatusWindowLevel)
         # Qt.WindowType.Tool maps to NSPanel, which hides on deactivate by default

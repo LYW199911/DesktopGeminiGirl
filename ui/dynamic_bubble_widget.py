@@ -1,3 +1,4 @@
+import sys
 from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint
@@ -13,11 +14,13 @@ class DynamicSpeechBubble(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        bubble_type = Qt.WindowType.Tool if sys.platform == "darwin" else Qt.WindowType.ToolTip
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowStaysOnTopHint |
-            Qt.WindowType.ToolTip |
-            Qt.WindowType.WindowDoesNotAcceptFocus
+            bubble_type |
+            Qt.WindowType.WindowDoesNotAcceptFocus |
+            Qt.WindowType.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -234,8 +237,12 @@ class DynamicSpeechBubble(QWidget):
         self.setFixedSize(target_width, target_height)
         self.label.setText("")
 
+        if sys.platform == "darwin":
+            from ui.macos_window import apply_macos_always_on_top
+            apply_macos_always_on_top(self)
         self.show()
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
 
         if duration_ms is None:
             duration_ms = max(7000, 6000 + len(text) * 70)
@@ -292,4 +299,5 @@ class DynamicSpeechBubble(QWidget):
         super().showEvent(event)
         from ui.macos_window import apply_macos_always_on_top
         apply_macos_always_on_top(self)
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()

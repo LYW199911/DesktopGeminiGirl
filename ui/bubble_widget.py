@@ -1,3 +1,4 @@
+import sys
 from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint
@@ -9,11 +10,13 @@ class SpeechBubble(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        bubble_type = Qt.WindowType.Tool if sys.platform == "darwin" else Qt.WindowType.ToolTip
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowStaysOnTopHint |
-            Qt.WindowType.ToolTip |
-            Qt.WindowType.WindowDoesNotAcceptFocus
+            bubble_type |
+            Qt.WindowType.WindowDoesNotAcceptFocus |
+            Qt.WindowType.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -210,8 +213,12 @@ class SpeechBubble(QWidget):
         # Clear text immediately so old text is NEVER shown on screen!
         self.label.setText("")
 
+        if sys.platform == "darwin":
+            from ui.macos_window import apply_macos_always_on_top
+            apply_macos_always_on_top(self)
         self.show()
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
 
         # Dynamic reading duration
         if duration_ms is None:
@@ -271,4 +278,5 @@ class SpeechBubble(QWidget):
         super().showEvent(event)
         from ui.macos_window import apply_macos_always_on_top
         apply_macos_always_on_top(self)
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()

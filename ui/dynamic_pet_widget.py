@@ -81,7 +81,8 @@ class DynamicDesktopPetWidget(QWidget):
             Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowStaysOnTopHint |
             Qt.WindowType.Tool |
-            Qt.WindowType.WindowDoesNotAcceptFocus
+            Qt.WindowType.WindowDoesNotAcceptFocus |
+            Qt.WindowType.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -520,8 +521,12 @@ class DynamicDesktopPetWidget(QWidget):
             self.current_frame = 0
             if not self.physics_timer.isActive():
                 self.physics_timer.start(16)
+            if sys.platform == "darwin":
+                from ui.macos_window import apply_macos_always_on_top
+                apply_macos_always_on_top(self)
             self.show()
-            self.raise_()
+            if sys.platform != "darwin":
+                self.raise_()
 
     def show_critique(self, text: str, duration_ms: Optional[int] = None):
         self.last_critique_text = text
@@ -536,7 +541,7 @@ class DynamicDesktopPetWidget(QWidget):
 
         self.bubble.move(bx, by)
         self.bubble.show_text(text, duration_ms=duration_ms)
-        if not bool(self.config_mgr.get("diag_disable_bubble_raise", False)):
+        if sys.platform != "darwin" and not bool(self.config_mgr.get("diag_disable_bubble_raise", False)):
             self.bubble.raise_()
 
     def reopen_last_bubble(self):
@@ -1219,4 +1224,5 @@ class DynamicDesktopPetWidget(QWidget):
         super().showEvent(event)
         from ui.macos_window import apply_macos_always_on_top
         apply_macos_always_on_top(self)
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()

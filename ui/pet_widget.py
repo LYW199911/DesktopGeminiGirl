@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import math
 import time
@@ -45,7 +46,8 @@ class DesktopPetWidget(QWidget):
             Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowStaysOnTopHint |
             Qt.WindowType.Tool |
-            Qt.WindowType.WindowDoesNotAcceptFocus
+            Qt.WindowType.WindowDoesNotAcceptFocus |
+            Qt.WindowType.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -330,7 +332,8 @@ class DesktopPetWidget(QWidget):
         super().showEvent(event)
         from ui.macos_window import apply_macos_always_on_top
         apply_macos_always_on_top(self)
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
 
     def set_sprite_enabled(self, enabled: bool):
         """Enables or disables the pet sprite to save resources while keeping tray & TTS active."""
@@ -341,14 +344,19 @@ class DesktopPetWidget(QWidget):
             self.interaction_dialog.hide()
             self.hide()
         else:
+            if sys.platform == "darwin":
+                from ui.macos_window import apply_macos_always_on_top
+                apply_macos_always_on_top(self)
             self.show()
-            self.raise_()
+            if sys.platform != "darwin":
+                self.raise_()
 
     def show_critique(self, text: str, duration_ms: Optional[int] = None):
         self.bubble._full_text = text
         if not getattr(self, "_sprite_enabled", True) or not self.config_mgr.get("enable_bubble", True):
             return
-        self.raise_()
+        if sys.platform != "darwin":
+            self.raise_()
         bw, bh = self.bubble.calculate_size(text)
 
         # Position bubble nicely above-left of pet based on pre-measured size
@@ -366,7 +374,8 @@ class DesktopPetWidget(QWidget):
 
         self.bubble.move(bx, by)
         self.bubble.show_text(text, duration_ms=duration_ms)
-        self.bubble.raise_()
+        if sys.platform != "darwin" and not bool(self.config_mgr.get("diag_disable_bubble_raise", False)):
+            self.bubble.raise_()
 
     def reopen_last_bubble(self):
         """Reopens the last critique in the interaction dialog for chatting."""
@@ -404,7 +413,8 @@ class DesktopPetWidget(QWidget):
                 bw = self.bubble.width()
                 bh = self.bubble.height()
                 self.bubble.move(new_pos.x() - bw + 45, new_pos.y() - bh - 6)
-                self.bubble.raise_()
+                if sys.platform != "darwin":
+                    self.bubble.raise_()
             if self.interaction_dialog.isVisible():
                 dw = self.interaction_dialog.width()
                 dh = self.interaction_dialog.height()
