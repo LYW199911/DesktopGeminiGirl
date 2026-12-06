@@ -1,13 +1,12 @@
 {
-  "Source": "Seamless looping walk cycle animation of this cute.mp4",
+  "Source": "gemini_generated_video_walk.mp4",
   "FrameWidth": 640,
   "FrameHeight": 360,
   "Columns": 8,
-  "Rows": 15,
-  "FrameCount": 120,
-  "SampleFps": 16,
+  "Rows": 8,
+  "FrameCount": 60,
+  "SampleFps": 10,
   "Alpha": "RGBA",
   "ImageFormat": "webp",
-  "EncodingQuality": 78,
-  "AlphaQuality": 85
+  "HasAudio": false
 }

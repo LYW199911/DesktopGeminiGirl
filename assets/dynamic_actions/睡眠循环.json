@@ -1,0 +1,12 @@
+{
+  "Source": "gemini_generated_video_sleep.mp4",
+  "FrameWidth": 640,
+  "FrameHeight": 360,
+  "Columns": 8,
+  "Rows": 4,
+  "FrameCount": 29,
+  "SampleFps": 10,
+  "Alpha": "RGBA",
+  "ImageFormat": "webp",
+  "HasAudio": false
+}

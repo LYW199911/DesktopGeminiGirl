@@ -905,7 +905,7 @@ class SettingsWindow(QMainWindow):
         box_voice_l.addLayout(fps_box, 15, 1, 1, 2)
 
         box_voice_l.addWidget(QLabel("动态内存优化模式:"), 16, 0)
-        self.chk_low_mem = QCheckBox("启用智能降载 (高分屏自动启用高清全图，1080p 内存仅 ~90MB)")
+        self.chk_low_mem = QCheckBox("启用低内存优化 (勾选=12 FPS 轻量图集；取消勾选=24 FPS 丝滑高帧率全图)")
         self.chk_low_mem.setChecked(bool(self.config_mgr.get("dynamic_low_memory_mode", True)))
         box_voice_l.addWidget(self.chk_low_mem, 16, 1, 1, 2)
 

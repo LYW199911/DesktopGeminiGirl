@@ -19,13 +19,45 @@ if IS_WIN:
 
     _user32 = ctypes.windll.user32
     _kernel32 = ctypes.windll.kernel32
+    try:
+        _dwmapi = ctypes.windll.dwmapi
+    except Exception:
+        _dwmapi = None
     _SWP_NOSIZE = 0x0001
     _SWP_NOZORDER = 0x0004
     _SWP_NOACTIVATE = 0x0010
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _DWMWA_CLOAKED = 14
+    _GWL_EXSTYLE = -20
+    _WS_EX_TOOLWINDOW = 0x00000080
+    try:
+        _user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.UINT,
+        ]
+        _user32.SetWindowPos.restype = wintypes.BOOL
+    except Exception:
+        pass
 else:
     _user32 = None
     _kernel32 = None
+    _dwmapi = None
+
+
+def get_virtual_screen_bounds_px() -> Tuple[int, int, int, int]:
+    """Return (left, top, width, height) of the Win32 virtual screen in physical pixels."""
+    if IS_WIN and _user32:
+        try:
+            vx = int(_user32.GetSystemMetrics(76))
+            vy = int(_user32.GetSystemMetrics(77))
+            vw = int(_user32.GetSystemMetrics(78))
+            vh = int(_user32.GetSystemMetrics(79))
+            if vw > 0 and vh > 0:
+                return vx, vy, vw, vh
+        except Exception:
+            pass
+    return 0, 0, 1920, 1080
 
 
 def remember_window_origin(hwnd: int, left: int, top: int) -> None:
@@ -51,13 +83,28 @@ def list_interactable_windows(screen_geom=None, limit: int = 8) -> List[Dict[str
         return [w] if w else []
 
     results: List[Dict[str, Any]] = []
-    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def _cb(hwnd, _lparam):
         if len(results) >= limit:
             return False
         if not is_window_movable_win32(hwnd):
             return True
+        # Skip tool windows and DWM-cloaked invisible Windows 11 UWP windows
+        try:
+            ex_style = _user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
+            if ex_style & _WS_EX_TOOLWINDOW:
+                return True
+        except Exception:
+            pass
+        if _dwmapi is not None:
+            try:
+                cloaked = wintypes.DWORD(0)
+                if _dwmapi.DwmGetWindowAttribute(hwnd, _DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                    if cloaked.value != 0:
+                        return True
+            except Exception:
+                pass
         length = _user32.GetWindowTextLengthW(hwnd)
         if length <= 0:
             return True

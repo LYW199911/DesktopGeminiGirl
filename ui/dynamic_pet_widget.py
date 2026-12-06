@@ -33,7 +33,13 @@ ACTION_DEFS = {
     "jetpack_end": {"file": "喷气背包-降落收起", "loop": False, "title": "喷气降落"},
     "peek_enter": {"file": "躲墙角进入", "loop": False, "title": "躲墙角进入"},
     "peek": {"file": "躲墙角偷窥", "loop": True, "title": "躲墙角偷窥"},
-    "peek_exit": {"file": "躲墙角出来", "loop": False, "title": "躲墙角出来"}
+    "peek_exit": {"file": "躲墙角出来", "loop": False, "title": "躲墙角出来"},
+    "sleep_enter": {"file": "睡眠进入", "loop": False, "title": "准备睡觉"},
+    "sleep_loop": {"file": "睡眠循环", "loop": True, "title": "安稳睡觉"},
+    "sleep_wake": {"file": "睡眠醒来", "loop": False, "title": "睡醒起身"},
+    "push_start": {"file": "推窗口开始", "loop": False, "title": "准备推窗口"},
+    "push_loop": {"file": "推窗口循环", "loop": True, "title": "用力推窗口"},
+    "push_end": {"file": "推窗口结束", "loop": False, "title": "推完收手"}
 }
 
 class FloatingParticle:
@@ -67,6 +73,7 @@ class DynamicDesktopPetWidget(QWidget):
     toggle_auto = pyqtSignal()
     toggle_lock_move = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
+    wake_from_sleep = pyqtSignal()
     quit_app = pyqtSignal()
     voice_input_start = pyqtSignal()
     voice_input_stop = pyqtSignal()
@@ -99,6 +106,7 @@ class DynamicDesktopPetWidget(QWidget):
         self._nav_state = None  # None, "jetpack_start", "jetpack_fly", "jetpack_end", "walking"
         self._action_queue = []
         self._is_peeking = False
+        self._is_sleeping_anim = False
         self._peek_restore_x = None
         self._peek_timer = QTimer(self)
         self._peek_timer.setSingleShot(True)
@@ -179,9 +187,18 @@ class DynamicDesktopPetWidget(QWidget):
         self.eviction_timer.start()
 
     def _load_actions(self):
+        use_low_memory = bool(self.config_mgr.get("dynamic_low_memory_mode", True))
+        self.actions.clear()
+        high_fps_count = 0
         for k, info in ACTION_DEFS.items():
             jp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}.json")
             wp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}.webp")
+            if not use_low_memory:
+                jp_24 = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}_24fps.json")
+                wp_24 = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}_24fps.webp")
+                if os.path.exists(jp_24) and os.path.exists(wp_24):
+                    jp, wp = jp_24, wp_24
+                    high_fps_count += 1
             if os.path.exists(jp) and os.path.exists(wp):
                 with open(jp, "r", encoding="utf-8") as f:
                     meta = json.load(f)
@@ -201,7 +218,8 @@ class DynamicDesktopPetWidget(QWidget):
                 }
         # Only load the primary 'idle' action at startup (saves ~550 MB RAM immediately)
         self._ensure_action_loaded("idle")
-        print(f"[DynamicPet] Lazy-indexed {len(self.actions)} dynamic animation action packs (Idle loaded, on-demand RAM mode active).")
+        mode_tag = "low-RAM 12fps" if use_low_memory else f"high-RAM ({high_fps_count} packs @ 24fps)"
+        print(f"[DynamicPet] Lazy-indexed {len(self.actions)} dynamic animation action packs ({mode_tag}).")
 
     def _ensure_action_loaded(self, key: str) -> bool:
         act = self.actions.get(key)
@@ -248,9 +266,12 @@ class DynamicDesktopPetWidget(QWidget):
                     pass
 
     def reload_textures(self):
-        """Reloads active textures when low memory mode or height setting is modified."""
+        """Reloads action index (12fps low-RAM vs 24fps high-RAM) and active textures."""
+        self.config_mgr.load()
         for act in self.actions.values():
             act["pixmap"] = None
+        self._load_actions()
+        self.current_frame = 0
         self._ensure_action_loaded(self.current_action_key)
         self.update()
 
@@ -300,6 +321,36 @@ class DynamicDesktopPetWidget(QWidget):
             else:
                 self.eviction_timer.stop()
 
+    def enter_sleep_animation(self):
+        """Play 3-stage sleep sequence: sleep_enter -> sleep_loop."""
+        self._nav_state = None
+        self._nav_target = None
+        self._nav_focus_rect = None
+        self._carry_state = None
+        self._perched_hwnd = 0
+        self._is_peeking = False
+        self._peek_timer.stop()
+        self.bubble.hide()
+        self._is_sleeping_anim = True
+        self.tilt_angle = 0.0
+        self.target_tilt = 0.0
+        self.scale_x_ease = 1.0
+        self.scale_y_ease = 1.0
+        if self.actions.get("sleep_enter"):
+            self.set_action("sleep_enter")
+        elif self.actions.get("sleep_loop"):
+            self.set_action("sleep_loop")
+
+    def wake_from_sleep_animation(self):
+        """Play sleep_wake and return to idle."""
+        if not getattr(self, "_is_sleeping_anim", False):
+            return
+        if self.actions.get("sleep_wake"):
+            self.set_action("sleep_wake")
+        else:
+            self._is_sleeping_anim = False
+            self.set_action("idle")
+
     def enter_peek_mode(self, side: str = "right", duration_ms: int = 180000, edge_x: Optional[int] = None):
         """Hides half-body behind a screen or window edge and peeks head out until clicked or timer expires."""
         if not self.actions.get("peek"):
@@ -348,6 +399,7 @@ class DynamicDesktopPetWidget(QWidget):
 
     def _finish_peek_exit(self):
         self._is_peeking = False
+        self._is_sleeping_anim = False
         self._peek_timer.stop()
         # Align idle center (319.5) to peek_exit final pose center (532.0) so she stays in place with zero teleport
         offset_x = int(round((532.0 - 319.5) * self.scale_factor))
@@ -566,42 +618,56 @@ class DynamicDesktopPetWidget(QWidget):
         if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             return False
         try:
-            from perception.window_interaction import list_interactable_windows, remember_window_origin
+            from perception.window_interaction import (
+                list_interactable_windows,
+                remember_window_origin,
+                get_virtual_screen_bounds_px,
+            )
             screen_obj = self.screen() or QApplication.primaryScreen()
             geom = screen_obj.availableGeometry() if screen_obj else None
             if not geom:
                 return False
+            dpr = max(1.0, float(screen_obj.devicePixelRatio()))
+            vx, vy, vw, vh = get_virtual_screen_bounds_px()
             wins = list_interactable_windows(geom, limit=5)
             if not wins:
+                self.show_critique("没找到可扛动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
                 return False
             win = wins[0]
             r = win["rect"]
             wl, wt, ww, wh = r["left"], r["top"], r["width"], r["height"]
-            space_right = (geom.x() + geom.width()) - (wl + ww)
-            space_left = wl - geom.x()
-            if max(space_right, space_left) < 80:
+            space_right = (vx + vw) - (wl + ww)
+            space_left = wl - vx
+            if max(space_right, space_left) < 60:
+                self.show_critique("这个窗口太宽啦，屏幕旁边没空间扛着跑喵~", duration_ms=4000)
                 return False
 
             remember_window_origin(win["hwnd"], wl, wt)
             carry_dir = 1 if space_right >= space_left else -1
             self._facing_left = (carry_dir < 0)
-            # Position pet right underneath the window's bottom-center as if carrying it overhead
-            pet_x = max(geom.x(), min(geom.x() + geom.width() - self.width(), wl + ww // 2 - self.width() // 2))
-            pet_y = max(geom.y(), min(geom.y() + geom.height() - self.height(), wt + wh - int(self.height() * 0.35)))
+            # Convert physical Win32 coords to Qt logical coords for pet placement
+            lw_l, lw_t, lw_w, lw_h = wl / dpr, wt / dpr, ww / dpr, wh / dpr
+            pet_x = int(round(max(geom.x(), min(geom.x() + geom.width() - self.width(), lw_l + lw_w / 2 - self.width() / 2))))
+            pet_y = int(round(max(geom.y(), min(geom.y() + geom.height() - self.height(), lw_t + lw_h - self.height() * 0.35))))
 
             self._nav_state = None
             self._nav_target = None
             self._nav_focus_rect = None
             self._perched_hwnd = 0
             self._is_peeking = False
+            self._is_sleeping_anim = False
             self.move(pet_x, pet_y)
             self._carry_state = {
                 "mode": "carry",
                 "hwnd": win["hwnd"],
                 "dir": carry_dir,
                 "ticks_left": 110,
+                "dpr": dpr,
+                "vx": vx,
+                "vy": vy,
+                "vw": vw,
+                "vh": vh,
                 "win_fx": float(wl),
-                "win_fy": float(wt),
                 "win_y": int(wt),
                 "win_w": int(ww),
                 "win_h": int(wh),
@@ -622,48 +688,73 @@ class DynamicDesktopPetWidget(QWidget):
         if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             return False
         try:
-            from perception.window_interaction import get_interactable_window, remember_window_origin
+            from perception.window_interaction import (
+                list_interactable_windows,
+                remember_window_origin,
+                get_virtual_screen_bounds_px,
+            )
             screen_obj = self.screen() or QApplication.primaryScreen()
             geom = screen_obj.availableGeometry() if screen_obj else None
-            win = get_interactable_window(geom)
-            if not win or not win.get("hwnd") or not geom:
+            if not geom:
                 return False
+            dpr = max(1.0, float(screen_obj.devicePixelRatio()))
+            vx, vy, vw, vh = get_virtual_screen_bounds_px()
+            wins = list_interactable_windows(geom, limit=5)
+            if not wins:
+                self.show_critique("没找到可推动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
+                return False
+            win = wins[0]
             r = win["rect"]
             wl, wt, ww, wh = r["left"], r["top"], r["width"], r["height"]
-            space_right = (geom.x() + geom.width()) - (wl + ww)
-            space_left = wl - geom.x()
-            if max(space_right, space_left) < 80:
+            space_right = (vx + vw) - (wl + ww)
+            space_left = wl - vx
+            if max(space_right, space_left) < 60:
+                self.show_critique("这个窗口太宽啦，旁边没空间推动喵~", duration_ms=4000)
                 return False
 
             remember_window_origin(win["hwnd"], wl, wt)
             push_dir = 1 if space_right >= space_left else -1
             body_pad = int(round(190 * self.scale_factor))
-            # Stand on the opposite side to push in `push_dir`
+            lw_l, lw_t, lw_w, lw_h = wl / dpr, wt / dpr, ww / dpr, wh / dpr
             if push_dir > 0:
-                pet_x = max(geom.x(), wl - self.width() + body_pad)
+                pet_x = int(round(max(geom.x(), lw_l - self.width() + body_pad)))
                 self._facing_left = False
             else:
-                pet_x = min(geom.x() + geom.width() - self.width(), wl + ww - body_pad)
+                pet_x = int(round(min(geom.x() + geom.width() - self.width(), lw_l + lw_w - body_pad)))
                 self._facing_left = True
-            pet_y = max(geom.y(), min(geom.y() + geom.height() - self.height(), wt + wh // 2 - self.height() // 2))
+            pet_y = int(round(max(geom.y(), min(geom.y() + geom.height() - self.height(), lw_t + lw_h / 2 - self.height() / 2))))
 
             self._nav_state = None
             self._nav_target = None
             self._nav_focus_rect = None
             self._perched_hwnd = 0
             self._is_peeking = False
+            self._is_sleeping_anim = False
             self.move(pet_x, pet_y)
             self._carry_state = {
                 "mode": "push",
+                "stage": "start" if self.actions.get("push_start") else "loop",
                 "hwnd": win["hwnd"],
                 "dir": push_dir,
                 "ticks_left": 85,
+                "dpr": dpr,
+                "vx": vx,
+                "vy": vy,
+                "vw": vw,
+                "vh": vh,
                 "win_fx": float(wl),
                 "win_y": int(wt),
                 "win_w": int(ww),
+                "win_h": int(wh),
                 "pet_fx": float(pet_x),
+                "pet_fy": float(pet_y),
             }
-            self.set_action("walk" if self.actions.get("walk") else "walk_slow")
+            if self.actions.get("push_start"):
+                self.set_action("push_start")
+            elif self.actions.get("push_loop"):
+                self.set_action("push_loop")
+            else:
+                self.set_action("walk" if self.actions.get("walk") else "walk_slow")
             return True
         except Exception:
             return False
@@ -719,38 +810,41 @@ class DynamicDesktopPetWidget(QWidget):
             if cs["ticks_left"] <= 0 or not dev_on:
                 self._carry_state = None
                 self.set_action("idle")
+            elif cs.get("mode") == "push" and cs.get("stage") == "start":
+                # Wait for push_start animation to finish before pushing window
+                pass
             else:
                 from perception.window_interaction import move_window_pos
-                screen_obj = self.screen() or QApplication.primaryScreen()
-                geom = screen_obj.availableGeometry() if screen_obj else None
                 is_carry = (cs.get("mode") == "carry")
-                step = (2.4 if is_carry else 1.8) * cs["dir"]
-                new_wx = cs["win_fx"] + step
-                if geom:
-                    min_wx = geom.x()
-                    max_wx = geom.x() + geom.width() - cs["win_w"]
-                    if new_wx < min_wx or new_wx > max_wx:
-                        cs["ticks_left"] = 0
-                    else:
-                        new_wy = cs["win_y"]
-                        if is_carry:
-                            cs["phase"] = cs.get("phase", 0.0) + 0.22
-                            bob = int(round(math.sin(cs["phase"]) * 8.0))
-                            new_wy = max(geom.y(), min(geom.y() + geom.height() - cs.get("win_h", 200), cs["win_y"] + bob))
-                        if move_window_pos(cs["hwnd"], int(round(new_wx)), new_wy):
-                            cs["win_fx"] = new_wx
-                            cs["pet_fx"] += step
-                            py = int(round(cs.get("pet_fy", self.y()) + (math.sin(cs.get("phase", 0.0)) * 8.0 if is_carry else 0.0)))
-                            self.move(int(round(cs["pet_fx"])), py)
-                            cs["ticks_left"] -= 1
-                        else:
-                            cs["ticks_left"] = 0
-                else:
+                dpr = max(1.0, float(cs.get("dpr", 1.0)))
+                step_px = (3.2 if is_carry else 2.4) * cs["dir"] * dpr
+                new_wx = cs["win_fx"] + step_px
+                min_wx = cs.get("vx", 0)
+                max_wx = cs.get("vx", 0) + cs.get("vw", 1920) - cs["win_w"]
+                if new_wx < min_wx or new_wx > max_wx:
                     cs["ticks_left"] = 0
+                else:
+                    new_wy = cs["win_y"]
+                    if is_carry:
+                        cs["phase"] = cs.get("phase", 0.0) + 0.22
+                        bob_px = int(round(math.sin(cs["phase"]) * 10.0 * dpr))
+                        new_wy = max(cs.get("vy", 0), min(cs.get("vy", 0) + cs.get("vh", 1080) - cs.get("win_h", 200), cs["win_y"] + bob_px))
+                    if move_window_pos(cs["hwnd"], int(round(new_wx)), new_wy):
+                        cs["win_fx"] = new_wx
+                        cs["pet_fx"] += step_px / dpr
+                        py = int(round(cs.get("pet_fy", self.y()) + (math.sin(cs.get("phase", 0.0)) * 10.0 if is_carry else 0.0)))
+                        self.move(int(round(cs["pet_fx"])), py)
+                        cs["ticks_left"] -= 1
+                    else:
+                        cs["ticks_left"] = 0
                 if cs["ticks_left"] <= 0:
+                    was_push = (cs.get("mode") == "push")
                     self._carry_state = None
                     self._wander_pause_ticks = random.randint(900, 2100)
-                    self.trigger_happy_reaction()
+                    if was_push and self.actions.get("push_end"):
+                        self.set_action("push_end")
+                    else:
+                        self.trigger_happy_reaction()
         elif self._perched_hwnd and not self.is_dragging and not self._nav_state and not getattr(self, "_is_peeking", False):
             if not win_interact_on:
                 self._perched_hwnd = 0
@@ -836,7 +930,7 @@ class DynamicDesktopPetWidget(QWidget):
                         bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                         self.bubble.move(bx, by)
         # Occasional wandering: mostly standing still (idle), occasionally strolling or flying to a focus spot
-        elif not self._carry_state and not getattr(self, "_is_peeking", False) and (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow"):
+        elif not self._carry_state and not getattr(self, "_is_sleeping_anim", False) and not getattr(self, "_is_peeking", False) and (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow"):
             if self._wander_pause_ticks > 0:
                 self._wander_pause_ticks -= 1
                 if self.current_action_key in ("walk", "walk_slow"):
@@ -892,6 +986,25 @@ class DynamicDesktopPetWidget(QWidget):
                     if act["loop"]:
                         self.current_frame = 0
                     else:
+                        if self.current_action_key == "push_start":
+                            if self._carry_state and self._carry_state.get("mode") == "push":
+                                self._carry_state["stage"] = "loop"
+                                self.set_action("push_loop" if self.actions.get("push_loop") else "walk")
+                            else:
+                                self.set_action("idle")
+                            return
+                        elif self.current_action_key == "push_end":
+                            if not self._flush_action_queue():
+                                self.set_action("idle")
+                            return
+                        if self.current_action_key == "sleep_enter":
+                            self.set_action("sleep_loop")
+                            return
+                        elif self.current_action_key == "sleep_wake":
+                            self._is_sleeping_anim = False
+                            if not self._flush_action_queue():
+                                self.set_action("idle")
+                            return
                         if self.current_action_key == "peek_enter":
                             self.set_action("peek")
                             return
@@ -917,8 +1030,8 @@ class DynamicDesktopPetWidget(QWidget):
                             self.set_action("idle")
                         return
 
-        # 60 FPS Physics (Breathing & Swing) — keep strictly vertical when peeking against screen edge
-        if getattr(self, "_is_peeking", False) or self.current_action_key in ("peek_enter", "peek", "peek_exit"):
+        # 60 FPS Physics (Breathing & Swing) — keep strictly steady when peeking or sleeping
+        if getattr(self, "_is_peeking", False) or getattr(self, "_is_sleeping_anim", False) or self.current_action_key in ("peek_enter", "peek", "peek_exit", "sleep_enter", "sleep_loop", "sleep_wake"):
             self.scale_y_ease = 1.0
             self.scale_x_ease = 1.0
             self.target_tilt = 0.0
@@ -980,6 +1093,10 @@ class DynamicDesktopPetWidget(QWidget):
                 press_pos = getattr(self, "_press_global_pos", curr_pos)
                 if (curr_pos - press_pos).manhattanLength() > 6:
                     self._moved_while_pressed = True
+                    if getattr(self, "_is_sleeping_anim", False):
+                        self._is_sleeping_anim = False
+                        self.wake_from_sleep.emit()
+                        self.set_action("dangling")
                     if getattr(self, "_is_peeking", False):
                         self._is_peeking = False
                         self._peek_timer.stop()
@@ -1006,6 +1123,12 @@ class DynamicDesktopPetWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             self.is_dragging = False
             self.velocity_x = 0.0
+            if getattr(self, "_is_sleeping_anim", False):
+                if not getattr(self, "_moved_while_pressed", False):
+                    self.wake_from_sleep_animation()
+                    self.wake_from_sleep.emit()
+                event.accept()
+                return
             if getattr(self, "_is_peeking", False):
                 if not getattr(self, "_moved_while_pressed", False):
                     if self.current_action_key != "peek_exit":

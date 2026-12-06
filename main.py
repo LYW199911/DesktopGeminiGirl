@@ -196,6 +196,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             pet.voice_input_stop.connect(self._finish_voice_recording)
         if hasattr(pet, "dev_action_requested"):
             pet.dev_action_requested.connect(self._handle_dev_action)
+        if hasattr(pet, "wake_from_sleep"):
+            pet.wake_from_sleep.connect(lambda: self.set_sleep_mode(False) if self._is_sleeping else None)
 
     def _handle_dev_action(self, action: str):
         if action == "demo_point":
@@ -720,12 +722,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self.monitor_timer.stop()
             if getattr(self, "_voice_recording", False):
                 self._finish_voice_recording()
-            self.pet.set_sprite_enabled(False)
             try:
                 if hasattr(self.speaker, "stop"):
                     self.speaker.stop()
             except Exception:
                 pass
+            if self.pet_mode == "dynamic" and hasattr(self.pet, "enter_sleep_animation") and bool(self.config_mgr.get("enable_pet_sprite", True)):
+                self.pet.enter_sleep_animation()
+            else:
+                self.pet.set_sprite_enabled(False)
             gc.collect()
             if sys.platform == "win32":
                 try:
@@ -733,10 +738,13 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 except Exception:
                     pass
             self.tray.set_sleep_state(True)
-            self.logger.info("已进入睡眠模式（立绘与感知已关闭，内存已清理）。")
+            self.logger.info("已进入睡眠模式（已切换至睡眠动画并暂停感知）。")
         else:
-            self.pet.set_sprite_enabled(bool(self.config_mgr.get("enable_pet_sprite", True)))
-            if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive():
+            if self.pet_mode == "dynamic" and hasattr(self.pet, "wake_from_sleep_animation") and bool(self.config_mgr.get("enable_pet_sprite", True)):
+                self.pet.wake_from_sleep_animation()
+            else:
+                self.pet.set_sprite_enabled(bool(self.config_mgr.get("enable_pet_sprite", True)))
+            if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive() and not bool(self.config_mgr.get("diag_disable_window_monitor", False)):
                 self.monitor_timer.start(2500)
             self.tray.set_sleep_state(False)
             self.logger.info("已退出睡眠模式，哈Gemi 恢复运行。")

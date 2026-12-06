@@ -1,0 +1,12 @@
+{
+  "Source": "gemini_generated_video_push.mp4",
+  "FrameWidth": 640,
+  "FrameHeight": 360,
+  "Columns": 8,
+  "Rows": 12,
+  "FrameCount": 96,
+  "SampleFps": 24,
+  "Alpha": "RGBA",
+  "ImageFormat": "webp",
+  "HasAudio": false
+}

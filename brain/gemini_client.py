@@ -610,6 +610,21 @@ class GeminiCritiqueEngine:
             except Exception as e:
                 return False, f"网络连接超时或错误: {e}"
 
+    def _append_dev_agent_prompt(self, sys_prompt: str) -> str:
+        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+            return sys_prompt
+        if not bool(self.config_mgr.get("dev_agent_disclaimer_accepted", False)):
+            return sys_prompt
+        lines = [
+            "【Dev 桌面互动指令（可选，仅在确实需要时附在回复末尾，不要解释标签本身）】",
+            "- 若你想指出屏幕上的具体位置/按钮/报错，可在回复末尾附带 `[POINT:x,y,简短标签]`（x 和 y 为 0~1000 的屏幕归一化坐标）。",
+        ]
+        if bool(self.config_mgr.get("window_carry_enabled", False)):
+            lines.append("- 若你想调皮地扛起/挪动当前非最大化窗口，可在回复末尾附带 `[CARRY_WINDOW]`（仅在互动有趣时偶尔使用）。")
+        if self.config_mgr.get("dev_agent_permission_level", "observe_only") != "observe_only":
+            lines.append("- 仅当主人明确要求你帮忙点击某处时，才可在回复末尾附带 `[CLICK:x,y,点击原因]`（x 和 y 为 0~1000 归一化坐标）。")
+        return sys_prompt + "\n\n" + "\n".join(lines)
+
     def generate_critique(
         self,
         scene: str,
@@ -634,6 +649,7 @@ class GeminiCritiqueEngine:
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
+        sys_prompt = self._append_dev_agent_prompt(sys_prompt)
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
@@ -681,6 +697,7 @@ class GeminiCritiqueEngine:
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
+        sys_prompt = self._append_dev_agent_prompt(sys_prompt)
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
             user_comment=user_comment,

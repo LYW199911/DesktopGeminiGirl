@@ -1,5 +1,5 @@
 {
-  "Source": "gemini_generated_video_9acfaf10.mp4",
+  "Source": "gemini_generated_video_walk.mp4",
   "FrameWidth": 640,
   "FrameHeight": 360,
   "Columns": 8,
@@ -7,5 +7,6 @@
   "FrameCount": 60,
   "SampleFps": 12,
   "Alpha": "RGBA",
-  "ImageFormat": "webp"
+  "ImageFormat": "webp",
+  "HasAudio": false
 }
