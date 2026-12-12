@@ -642,6 +642,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         base_ms = max(4000, int(base_sec * 1000))
         target_ms = max(base_ms, duration_ms + 1800)
         self.pet.bubble.extend_duration(target_ms)
+        if hasattr(self.pet, "set_speaking"):
+            self.pet.set_speaking(duration_ms)  # lip flaps for the real-time Live2D idle
 
     def toggle_tts(self):
         status = self.speaker.toggle()

@@ -8,7 +8,7 @@ import json
 import gc
 import ctypes
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
-from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, pyqtSignal, QSize
+from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, QPointF, pyqtSignal, QSize
 from PyQt6.QtGui import QPainter, QPixmap, QColor, QFont, QCursor, QTransform, QAction, QImageReader
 
 from app_paths import ASSETS_DIR
@@ -43,14 +43,23 @@ ACTION_DEFS = {
 }
 
 # 待机动画风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
+# live2d_rt 实时绘制分件模型（ui/live2d_rig.py），预渲染的 live2d 包只用来定尺寸并在加载失败时兜底。
 IDLE_STYLE_FILES = {
     "classic": "待机呼吸休闲",
     "live2d": "待机呼吸休闲_live2d",
+    "live2d_rt": "待机呼吸休闲_live2d",
 }
 IDLE_STYLE_TITLES = {
     "classic": "原版动态立绘",
-    "live2d": "Live2D 待机",
+    "live2d": "Live2D 待机（预渲染）",
+    "live2d_rt": "Live2D 实时（实验性）",
 }
+
+# Real-time rig placement: rig canvas px -> logical frame px, matching the pre-rendered packs
+# (see tools/live2d_idle/build_sheets.py: centre x 320, feet y 323, character height 301).
+RIG_CENTER_X, RIG_TOP_Y, RIG_FEET_Y = 432.0, 34.0, 1120.0
+RIG_TO_LOGICAL = 301.0 / (RIG_FEET_Y - RIG_TOP_Y)
+RIG_HEAD_BOTTOM_Y = 560.0  # clicks above this canvas y count as a head pat
 
 
 def resolve_idle_style(raw) -> str:
@@ -142,6 +151,10 @@ class DynamicDesktopPetWidget(QWidget):
         self._right_press_timer.setSingleShot(True)
         self._right_press_timer.timeout.connect(self._on_right_long_press)
         self._api_thinking = False
+        self._rig = None            # HagemiRig when the real-time idle style is active
+        self._rig_last_pos = None
+        self._speak_until = 0.0
+        self._syllable_t = 0.0
         self._curious_reset_timer = QTimer(self)
         self._curious_reset_timer.setSingleShot(True)
         self._curious_reset_timer.timeout.connect(self._reset_curious_thinking)
@@ -252,6 +265,7 @@ class DynamicDesktopPetWidget(QWidget):
                 "title": info["title"]
             }
         self._load_gaze_pack()
+        self._load_rig()
         # Only load the primary 'idle' action at startup (saves ~550 MB RAM immediately)
         self._ensure_action_loaded("idle")
         mode_tag = "low-RAM 12fps" if use_low_memory else f"high-RAM ({high_fps_count} packs @ 24fps)"
@@ -261,6 +275,8 @@ class DynamicDesktopPetWidget(QWidget):
         act = self.actions.get(key)
         if not act:
             return False
+        if key == "idle" and self._rig is not None:
+            return True  # drawn live by the rig; the idle sheet is never decoded
         if act.get("pixmap") is not None and not act["pixmap"].isNull():
             return True
 
@@ -381,6 +397,82 @@ class DynamicDesktopPetWidget(QWidget):
         dst = QRectF(15 + meta["LogicalX"] * sf, 15 + meta["LogicalY"] * sf, meta["LogicalW"] * sf, meta["LogicalH"] * sf)
         painter.drawPixmap(dst, pm, src)
 
+    # ---- Live2D real-time idle (layered parts drawn with QPainter, see ui/live2d_rig.py) ----
+    def _load_rig(self):
+        self._rig = None
+        if self.idle_style != "live2d_rt" or "idle" not in self.actions:
+            return
+        try:
+            from ui.live2d_rig import HagemiRig
+            self._rig = HagemiRig()
+        except Exception as e:  # missing / broken parts: fall back to the pre-rendered idle
+            print(f"[DynamicPet] real-time rig unavailable, using pre-rendered idle: {e}")
+            self._rig = None
+
+    def _rig_active(self) -> bool:
+        return self._rig is not None and self.current_action_key == "idle"
+
+    def _rig_transform(self) -> QTransform:
+        """Rig canvas px -> widget logical px (before the shared tilt / flip transform)."""
+        sf = self.scale_factor
+        k = RIG_TO_LOGICAL * sf
+        t = QTransform()
+        t.translate(15 + 320.0 * sf, 15 + 323.0 * sf)
+        t.scale(k, k)
+        t.translate(-RIG_CENTER_X, -RIG_FEET_Y)
+        return t
+
+    def set_speaking(self, duration_ms: int):
+        """TTS playback started: move the mouth for roughly the clip length."""
+        self._speak_until = time.perf_counter() + max(0, int(duration_ms)) / 1000.0
+
+    def _step_rig(self, dt: float):
+        rig = self._rig
+        if rig is None or self.current_action_key != "idle":
+            self._rig_last_pos = None
+            return
+        rig.facing_left = self._facing_left
+        # Gaze: same soft saturation as the pre-rendered overlay, but continuous
+        if bool(self.config_mgr.get("live2d_gaze_follow", True)) and not self.is_dragging:
+            c = self._rig_transform().map(QPointF(
+                (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0,
+                (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
+            lx = self.width() - c.x() if self._facing_left else c.x()
+            eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
+            cur = QCursor.pos()
+            dx, dy = cur.x() - eye.x(), eye.y() - cur.y()
+            gx = max(-1.0, min(1.0, dx / (abs(dx) + 260.0) * 1.15))
+            gy = max(-1.0, min(1.0, dy / (abs(dy) + 200.0) * 1.15))
+            rig.gaze_target = (gx, gy)
+        else:
+            rig.gaze_target = (0.0, 0.0)
+        # Mouth: syllable-like flaps while TTS is playing
+        if time.perf_counter() < self._speak_until:
+            self._syllable_t -= dt
+            if self._syllable_t <= 0:
+                self._syllable_t = random.uniform(0.08, 0.19)
+                rig.talk_level = random.choice((0.0, 0.3, 0.55, 0.8, 1.0))
+        else:
+            rig.talk_level = 0.0
+        # Window motion (perched on a moving window, etc.) swings hair and tail
+        pos = self.pos()
+        if self._rig_last_pos is not None and dt > 0:
+            vx = (pos.x() - self._rig_last_pos.x()) / dt
+            vy = (pos.y() - self._rig_last_pos.y()) / dt
+            if vx or vy:
+                rig.bump(-vx if self._facing_left else vx, vy)
+        self._rig_last_pos = pos
+        rig.step(dt)
+
+    def _rig_hit_head(self, widget_pos) -> bool:
+        if self._rig is None:
+            return False
+        x = widget_pos.x()
+        if self._facing_left:
+            x = self.width() - x
+        inv, ok = self._rig_transform().inverted()
+        return ok and inv.map(QPointF(x, widget_pos.y())).y() < RIG_HEAD_BOTTOM_Y
+
     def _evict_unused_actions(self):
         """Unload non-idle action pixmaps to free hundreds of megabytes of RAM."""
         if self.current_action_key != "idle":
@@ -411,8 +503,11 @@ class DynamicDesktopPetWidget(QWidget):
     @staticmethod
     def _idle_style_available(style: str) -> bool:
         base = IDLE_STYLE_FILES.get(style)
-        return bool(base) and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")) \
+        ok = bool(base) and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")) \
             and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json"))
+        if ok and style == "live2d_rt":
+            ok = os.path.exists(os.path.join(ASSETS_DIR, "live2d_rig", "hagemi", "rig.json"))
+        return ok
 
     def set_idle_style(self, style: str):
         """Switch idle animation between the classic pack and the Live2D render; persisted to config."""
@@ -1205,6 +1300,7 @@ class DynamicDesktopPetWidget(QWidget):
             self.particles = [p for p in self.particles if p.update()]
 
         self._update_gaze()
+        self._step_rig(dt)
         self.update()
 
     def set_voice_listening(self, active: bool):
@@ -1228,7 +1324,9 @@ class DynamicDesktopPetWidget(QWidget):
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             self.last_global_pos = event.globalPosition().toPoint()
             self.velocity_x = 0.0
-            if not getattr(self, "_is_peeking", False):
+            self._press_rig_idle = self._rig_active()
+            # Real-time idle: only start dangling once the mouse actually drags, so a click can be a head pat
+            if not getattr(self, "_is_peeking", False) and not self._press_rig_idle:
                 self.set_action("dangling")
             event.accept()
         elif event.button() == Qt.MouseButton.MiddleButton:
@@ -1246,6 +1344,8 @@ class DynamicDesktopPetWidget(QWidget):
                 press_pos = getattr(self, "_press_global_pos", curr_pos)
                 if (curr_pos - press_pos).manhattanLength() > 6:
                     self._moved_while_pressed = True
+                    if getattr(self, "_press_rig_idle", False) and not getattr(self, "_is_peeking", False):
+                        self.set_action("dangling")
                     if getattr(self, "_is_sleeping_anim", False):
                         self._is_sleeping_anim = False
                         self.wake_from_sleep.emit()
@@ -1288,6 +1388,13 @@ class DynamicDesktopPetWidget(QWidget):
                         self._exit_peek_mode()
                 event.accept()
                 return
+            if getattr(self, "_press_rig_idle", False) and not getattr(self, "_moved_while_pressed", False):
+                self._press_rig_idle = False
+                if self._rig is not None and self._rig_hit_head(event.position()):
+                    self._rig.pat()
+                event.accept()
+                return
+            self._press_rig_idle = False
             screen_obj = self.screen() or QApplication.primaryScreen()
             snapped_to_window = False
             if screen_obj and bool(self.config_mgr.get("dev_desktop_agent_enabled", False)) and bool(self.config_mgr.get("window_interaction_enabled", False)):
@@ -1386,11 +1493,16 @@ class DynamicDesktopPetWidget(QWidget):
         switch_act.triggered.connect(self.cycle_next_outfit)
         menu.addAction(switch_act)
 
-        if self._idle_style_available("live2d"):
-            next_style = "classic" if getattr(self, "idle_style", "classic") == "live2d" else "live2d"
-            idle_act = QAction(f"待机动画：切换为{IDLE_STYLE_TITLES[next_style]}", self)
-            idle_act.triggered.connect(lambda: self.set_idle_style(next_style))
-            menu.addAction(idle_act)
+        styles = [st for st in IDLE_STYLE_FILES if st == "classic" or self._idle_style_available(st)]
+        if len(styles) > 1:
+            idle_menu = menu.addMenu("待机动画")
+            cur_style = getattr(self, "idle_style", "classic")
+            for st in styles:
+                a = QAction(IDLE_STYLE_TITLES[st], self)
+                a.setCheckable(True)
+                a.setChecked(st == cur_style)
+                a.triggered.connect(lambda _checked=False, st=st: self.set_idle_style(st))
+                idle_menu.addAction(a)
 
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             dev_menu = menu.addMenu("🧪 Dev 互动测试")
@@ -1450,7 +1562,8 @@ class DynamicDesktopPetWidget(QWidget):
         act = self.actions.get(self.current_action_key)
         if not act:
             return
-        if not act.get("pixmap") or act["pixmap"].isNull():
+        use_rig = self._rig_active()
+        if not use_rig and (not act.get("pixmap") or act["pixmap"].isNull()):
             self._ensure_action_loaded(self.current_action_key)
             if not act.get("pixmap") or act["pixmap"].isNull():
                 return
@@ -1470,6 +1583,14 @@ class DynamicDesktopPetWidget(QWidget):
         transform.translate(-cx, -cy)
         painter.setTransform(transform)
 
+        if use_rig:
+            rig_tf = self._rig_transform()
+            self._rig.prepare(RIG_TO_LOGICAL * self.scale_factor * (self.devicePixelRatioF() or 1.0))
+            self._rig.paint(painter, rig_tf * transform)
+            painter.resetTransform()
+            self._paint_overlays(painter)
+            return
+
         idx = self.current_frame
         col = idx % act["columns"]
         row = idx // act["columns"]
@@ -1486,7 +1607,9 @@ class DynamicDesktopPetWidget(QWidget):
         self._paint_gaze(painter, act)
 
         painter.resetTransform()
+        self._paint_overlays(painter)
 
+    def _paint_overlays(self, painter):
         for p in self.particles:
             color = QColor(p.color)
             color.setAlpha(max(0, min(255, int(p.alpha))))

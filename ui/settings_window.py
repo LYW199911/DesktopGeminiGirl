@@ -901,7 +901,8 @@ class SettingsWindow(QMainWindow):
         box_voice_l.addWidget(QLabel("待机动画风格:"), 17, 0)
         self.combo_idle_style = QComboBox()
         self.combo_idle_style.addItem("原版动态立绘（默认）", "classic")
-        self.combo_idle_style.addItem("Live2D 待机（实验性 · 呼吸/眨眼/摇尾）", "live2d")
+        self.combo_idle_style.addItem("Live2D 待机（预渲染 · 呼吸/眨眼/摇尾/眼神）", "live2d")
+        self.combo_idle_style.addItem("Live2D 实时（实验性 · 转头/摸头/口型/物理）", "live2d_rt")
         self._select_idle_style(self.config_mgr.get("dynamic_idle_style", "classic"))
         box_voice_l.addWidget(self.combo_idle_style, 17, 1, 1, 2)
 

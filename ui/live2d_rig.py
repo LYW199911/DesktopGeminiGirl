@@ -1,0 +1,433 @@
+"""
+Native Qt layered-part renderer for the 哈Gemi character pack (prototype).
+
+Draws the 24 RGBA layers of ``assets/live2d_rig/hagemi`` in real time with QPainter:
+breathing, blinking, gaze follow (iris clipped by the eye white), head turn via layer
+parallax, spring-driven hair / tail / ears, mouth open for speech, and a head-pat
+reaction. No browser engine is involved, so the memory cost is just the part textures,
+pre-scaled to the size they are shown at.
+
+The pack's rig.json is used only for part placement (bounds, pivots, z-order).
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import random
+
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QTransform
+
+PACK_DIR_DEFAULT = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "live2d_rig", "hagemi"
+)
+
+# Canvas-space box that contains the whole character (rig canvas is 864x1152).
+CHAR_BOX = QRectF(44, 24, 794, 1106)
+FEET_Y = 1124.0
+
+# Head-turn parallax depth per layer (canvas px of shift at full turn). Positive moves
+# with the turn direction (closer to the viewer), negative moves against it.
+DEPTH_X = {
+    "back_hair": -9.0, "head_fin_L": -5.0, "head_fin_R": -5.0, "face_base": 3.0,
+    "eye": 13.0, "brow": 12.0, "mouth": 12.0, "hair_bangs": 15.0,
+}
+DEPTH_Y = {
+    "back_hair": -4.0, "head_fin_L": -6.0, "head_fin_R": -6.0, "face_base": 1.5,
+    "eye": 2.0, "brow": 3.0, "mouth": 2.0, "hair_bangs": 4.0,
+}
+
+FACE_LAYERS = {
+    "eye_R_lashes_upper": "eye", "eye_L_lashes_upper": "eye",
+    "eye_R_closed": "eye", "eye_L_closed": "eye",
+    "brow_R": "brow", "brow_L": "brow",
+    "mouth_cavity": "mouth", "mouth_tongue": "mouth", "mouth_closed": "mouth",
+}
+HEAD_LAYERS = {"back_hair", "head_fin_L", "head_fin_R", "face_base", "hair_bangs"} | set(FACE_LAYERS)
+
+
+class Spring:
+    """Critically-ish damped 1D spring (semi-implicit Euler)."""
+
+    __slots__ = ("x", "v", "k", "c")
+
+    def __init__(self, k: float, c: float):
+        self.x = 0.0
+        self.v = 0.0
+        self.k = k
+        self.c = c
+
+    def step(self, target: float, dt: float, force: float = 0.0) -> float:
+        a = self.k * (target - self.x) - self.c * self.v + force
+        self.v += a * dt
+        self.x += self.v * dt
+        return self.x
+
+
+def _about(px: float, py: float, rot: float = 0.0, sx: float = 1.0, sy: float = 1.0) -> QTransform:
+    """Transform rotating (deg) / scaling around a canvas pivot."""
+    t = QTransform()
+    t.translate(px, py)
+    if rot:
+        t.rotate(rot)
+    if sx != 1.0 or sy != 1.0:
+        t.scale(sx, sy)
+    t.translate(-px, -py)
+    return t
+
+
+def _move(dx: float, dy: float) -> QTransform:
+    return QTransform.fromTranslate(dx, dy)
+
+
+def _smooth(cur: float, target: float, rate: float, dt: float) -> float:
+    return cur + (target - cur) * (1.0 - math.exp(-rate * dt))
+
+
+class HagemiRig:
+    def __init__(self, pack_dir: str = PACK_DIR_DEFAULT):
+        with open(os.path.join(pack_dir, "rig.json"), encoding="utf-8") as f:
+            rig = json.load(f)
+        self.rig = rig
+        self.pack_dir = pack_dir
+        self.parts = {p["id"]: p for p in rig["parts"] if p.get("visible", True)}
+        self.order = [p["id"] for p in sorted(self.parts.values(), key=lambda p: p["zIndex"])]
+        self.neck = QPointF(*rig["neckPivot"])
+        self._src = {}      # id -> QImage at full resolution (released after scaling)
+        self._pix = {}      # id -> QPixmap pre-scaled to the current pixel scale
+        self._pix_scale = 0.0
+        self._eye_buf = {}  # side -> QImage scratch buffer
+
+        # --- inputs ---
+        self.gaze_target = (0.0, 0.0)  # x: +right on screen, y: +up, each in [-1, 1]
+        self.talk_level = 0.0          # 0..1 mouth opening request
+        self.facing_left = False
+
+        # --- state ---
+        self.t = 0.0
+        self.gx = self.gy = 0.0        # smoothed iris gaze
+        self.hx = self.hy = 0.0        # smoothed head turn
+        self.blink = 1.0               # eye openness 0..1
+        self._next_blink = 1.2
+        self._blink_t = -1.0
+        self._double_blink = False
+        self.mouth = 0.0
+        self._pat_t = -1.0
+        self._ear_twitch_t = -1.0
+        self._ear_side = 1
+        self._next_twitch = 4.0
+        self.hair = Spring(55.0, 7.0)
+        self.bangs = Spring(90.0, 9.0)
+        self.tail = Spring(28.0, 3.2)
+        self.ear_l = Spring(160.0, 11.0)
+        self.ear_r = Spring(160.0, 11.0)
+        self.roll = Spring(40.0, 9.0)
+        self.breath = 0.0
+        self.sway = 0.0
+        self.pat_amt = 0.0
+        self._load_images()
+
+    # ------------------------------------------------------------------ assets
+    def _load_images(self):
+        for pid in self.order:
+            img = QImage(os.path.join(self.pack_dir, "parts", pid + ".png"))
+            if img.isNull():
+                raise FileNotFoundError(pid)
+            self._src[pid] = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+    def prepare(self, pixel_scale: float):
+        """Pre-scale textures to `pixel_scale` device px per canvas px (cached)."""
+        pixel_scale = min(1.0, max(0.05, pixel_scale))
+        if abs(pixel_scale - self._pix_scale) < 0.02 and self._pix:
+            return
+        self._pix_scale = pixel_scale
+        self._pix.clear()
+        for pid in self.order:
+            src = self._src.get(pid)
+            if src is None:  # textures were released; reload this one
+                src = QImage(os.path.join(self.pack_dir, "parts", pid + ".png")).convertToFormat(
+                    QImage.Format.Format_ARGB32_Premultiplied)
+            w = max(1, round(src.width() * pixel_scale))
+            h = max(1, round(src.height() * pixel_scale))
+            scaled = src.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                Qt.TransformationMode.SmoothTransformation)
+            self._pix[pid] = QPixmap.fromImage(scaled)
+        self._src.clear()  # keep only the display-sized copies in memory
+        self._eye_buf.clear()
+
+    def texture_bytes(self) -> int:
+        return sum(p.width() * p.height() * 4 for p in self._pix.values())
+
+    # ------------------------------------------------------------------ events
+    def pat(self):
+        self._pat_t = 0.0
+
+    def bump(self, vx: float, vy: float):
+        """Feed window motion (px/s, screen space) into the hair/tail springs."""
+        f = max(-1.0, min(1.0, vx / 900.0))
+        self.hair.v -= f * 9.0
+        self.bangs.v -= f * 5.0
+        self.tail.v -= f * 14.0
+        self.ear_l.v -= f * 12.0
+        self.ear_r.v -= f * 12.0
+        self.hair.v += max(-1.0, min(1.0, vy / 900.0)) * 3.0
+
+    # ------------------------------------------------------------------ update
+    def step(self, dt: float):
+        dt = max(0.0, min(dt, 0.1))
+        self.t += dt
+        t = self.t
+
+        # Gaze: irises lead, head follows more slowly with a smaller range.
+        tx, ty = self.gaze_target
+        self.gx = _smooth(self.gx, tx, 14.0, dt)
+        self.gy = _smooth(self.gy, ty, 14.0, dt)
+        self.hx = _smooth(self.hx, tx * 0.55 + 0.06 * math.sin(t * 0.7), 3.2, dt)
+        self.hy = _smooth(self.hy, ty * 0.45 + 0.05 * math.sin(t * 0.9 + 1.0), 3.2, dt)
+
+        # Blink (0.16 s close-open, occasional double blink).
+        if self._blink_t < 0:
+            self.blink = 1.0
+            self._next_blink -= dt
+            if self._next_blink <= 0:
+                self._blink_t = 0.0
+                self._double_blink = random.random() < 0.18
+        else:
+            self._blink_t += dt
+            p = self._blink_t / 0.16
+            if p >= 1.0:
+                self._blink_t = -1.0
+                self.blink = 1.0
+                if self._double_blink:
+                    self._double_blink = False
+                    self._next_blink = 0.07
+                else:
+                    self._next_blink = random.uniform(2.2, 5.5)
+            else:
+                self.blink = abs(1.0 - 2.0 * p) ** 0.7
+
+        # Head pat: happy closed eyes, ears flatten, little head bob.
+        pat_amt = 0.0
+        if self._pat_t >= 0:
+            self._pat_t += dt
+            if self._pat_t > 1.3:
+                self._pat_t = -1.0
+            else:
+                u = self._pat_t
+                pat_amt = min(1.0, u / 0.12) * min(1.0, (1.3 - u) / 0.3)
+
+        # Ear twitch now and then.
+        if self._ear_twitch_t < 0:
+            self._next_twitch -= dt
+            if self._next_twitch <= 0:
+                self._ear_twitch_t = 0.0
+                self._ear_side = random.choice((-1, 1))
+        twitch = 0.0
+        if self._ear_twitch_t >= 0:
+            self._ear_twitch_t += dt
+            twitch = math.sin(min(1.0, self._ear_twitch_t / 0.22) * math.pi)
+            if self._ear_twitch_t > 0.22:
+                self._ear_twitch_t = -1.0
+                self._next_twitch = random.uniform(4.0, 9.0)
+
+        # Mouth.
+        self.mouth = _smooth(self.mouth, self.talk_level, 22.0, dt)
+
+        # Breath and idle sway.
+        self.breath = 0.5 + 0.5 * math.sin(t * (2 * math.pi / 3.6) - math.pi / 2)
+        self.sway = math.sin(t * (2 * math.pi / 6.0))
+        roll_target = 2.2 * self.sway - 0.9 * self.hx
+        if self._pat_t >= 0:
+            roll_target += pat_amt * 4.0 * math.sin(self._pat_t * 9.0)
+        self.roll.step(roll_target, dt)
+
+        # Springs: hair lags the head roll; tail sways on its own.
+        self.hair.step(-self.roll.x * 0.55 + 0.6 * math.sin(t * 1.3), dt)
+        self.bangs.step(-self.roll.x * 0.25, dt)
+        self.tail.step(7.0 * math.sin(t * (2 * math.pi / 2.8)) + 3.0 * math.sin(t * 1.1 + 0.6), dt)
+        ear_base = pat_amt * 14.0
+        self.ear_l.step(ear_base + (12.0 * twitch if self._ear_side > 0 else 0.0), dt)
+        self.ear_r.step(-ear_base - (12.0 * twitch if self._ear_side < 0 else 0.0), dt)
+        self.pat_amt = pat_amt
+
+    # ------------------------------------------------------------------ draw
+    def _part_rect(self, pid: str) -> QRectF:
+        b = self.parts[pid]["bounds"]
+        return QRectF(b["x"], b["y"], b["w"], b["h"])
+
+    def _draw(self, painter: QPainter, pid: str, tf: QTransform, opacity: float = 1.0):
+        if opacity <= 0.003:
+            return
+        pix = self._pix[pid]
+        painter.setTransform(tf)
+        if opacity < 1.0:
+            painter.setOpacity(opacity)
+        painter.drawPixmap(self._part_rect(pid), pix, QRectF(pix.rect()))
+        if opacity < 1.0:
+            painter.setOpacity(1.0)
+
+    def _eye_rect(self, side: str) -> QRectF:
+        """Canvas rect of the eye buffer: the eye white plus the iris at rest."""
+        return self._part_rect("eye_%s_sclera" % side).united(self._part_rect("eye_%s_iris" % side))
+
+    def _eye_base(self, side: str) -> QImage:
+        """Eye-shaped backdrop: the eye white, extended to the resting iris outline.
+
+        The drawn iris pokes out above the eye white (under the lashes). Clipping the
+        moving iris to the eye white alone would cut its top edge flat, so the clip
+        shape is the union of both, painted in the eye-white colour.
+        """
+        key = "base_" + side
+        img = self._eye_buf.get(key)
+        if img is not None:
+            return img
+        k = self._pix_scale
+        er = self._eye_rect(side)
+        size = (max(1, round(er.width() * k)), max(1, round(er.height() * k)))
+        img = QImage(size[0], size[1], QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+
+        def at(pid):
+            r = self._part_rect(pid).translated(-er.x(), -er.y())
+            return QRectF(r.x() * k, r.y() * k, r.width() * k, r.height() * k)
+
+        iris = "eye_%s_iris" % side
+        sil = QImage(img.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        sil.fill(0)
+        p = QPainter(sil)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.drawPixmap(at(iris), self._pix[iris], QRectF(self._pix[iris].rect()))
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        p.fillRect(sil.rect(), QColor(255, 251, 253))
+        p.end()
+
+        sclera = "eye_%s_sclera" % side
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.drawPixmap(at(sclera), self._pix[sclera], QRectF(self._pix[sclera].rect()))
+        p.drawImage(0, 0, sil)
+        p.end()
+        self._eye_buf[key] = img
+        return img
+
+    def _eye_image(self, side: str, gx: float, gy: float) -> QImage:
+        """Eye backdrop with the iris and highlight clipped to it (canvas-space gaze)."""
+        base = self._eye_base(side)
+        buf = self._eye_buf.get(side)
+        if buf is None or buf.size() != base.size():
+            buf = QImage(base.size(), QImage.Format.Format_ARGB32_Premultiplied)
+            self._eye_buf[side] = buf
+        k = self._pix_scale
+        er = self._eye_rect(side)
+        p = QPainter(buf)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        p.drawImage(0, 0, base)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        ox, oy = gx * 11.0, -gy * 7.5
+        for pid, par in (("eye_%s_iris" % side, 1.0), ("eye_%s_highlight_main" % side, 1.0)):
+            r = self._part_rect(pid).translated(ox * par - er.x(), oy * par - er.y())
+            p.drawPixmap(QRectF(r.x() * k, r.y() * k, r.width() * k, r.height() * k),
+                         self._pix[pid], QRectF(self._pix[pid].rect()))
+        p.end()
+        return buf
+
+    def paint(self, painter: QPainter, base: QTransform):
+        """Draw the character. `base` maps rig canvas px to painter device coords."""
+        if not self._pix:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        sign = -1.0 if self.facing_left else 1.0  # the image is mirrored by `base` when facing left
+        gx_c = self.gx * sign                     # gaze in canvas space
+        hx_c = self.hx * sign
+        breath = self.breath
+
+        body_t = _about(432, FEET_Y, rot=0.5 * self.sway, sx=1.0 + 0.004 * breath, sy=1.0 + 0.011 * breath)
+        body = body_t * base
+        # The head rides on the body transform, so it rises with the breath.
+        head = _about(self.neck.x(), self.neck.y(), rot=self.roll.x * sign) * body_t * base
+
+        def head_layer(depth_key, extra: QTransform | None = None) -> QTransform:
+            dx = hx_c * DEPTH_X[depth_key]
+            dy = -self.hy * DEPTH_Y[depth_key]
+            t = _move(dx, dy)
+            if extra is not None:
+                t = extra * t
+            return t * head
+
+        mouth_open = max(0.0, min(1.0, self.mouth))
+        happy = self.pat_amt
+        openness = min(self.blink, 1.0 - happy)
+
+        for pid in self.order:
+            if pid == "whale_tail":
+                pv = self.parts[pid]["pivot"]
+                self._draw(painter, pid, _about(pv[0], pv[1], rot=self.tail.x) * body)
+            elif pid == "back_hair":
+                pv = self.parts[pid]["pivot"]
+                self._draw(painter, pid, head_layer("back_hair", _about(pv[0], pv[1], rot=self.hair.x)))
+            elif pid in ("arm_L", "arm_R"):
+                pv = self.parts[pid]["pivot"]
+                s = 1.0 if pid == "arm_L" else -1.0
+                rot = s * (-1.2 * breath + 0.8 * math.sin(self.t * 1.05 + (0.0 if s > 0 else 1.7)))
+                self._draw(painter, pid, _about(pv[0], pv[1], rot=rot) * _move(0, -2.0 * breath) * body)
+            elif pid == "body_inner":
+                self._draw(painter, pid, body)
+            elif pid in ("head_fin_L", "head_fin_R"):
+                pv = self.parts[pid]["pivot"]
+                spring = self.ear_l if pid == "head_fin_L" else self.ear_r
+                base_y = self.parts[pid]["bounds"]["y"] + self.parts[pid]["bounds"]["h"]
+                self._draw(painter, pid, head_layer(pid, _about(pv[0], base_y - 20, rot=spring.x)))
+            elif pid == "face_base":
+                self._draw(painter, pid, head_layer("face_base"))
+            elif pid.endswith("_sclera"):
+                side = pid[4]
+                # Blink squashes the open eye toward the lower lid, then the closed line takes over.
+                c = self.rig["eyeLCenter" if side == "L" else "eyeRCenter"]
+                sy = max(0.05, openness)
+                sq = _about(c[0], c[1] + 20.0, sy=sy)
+                open_alpha = max(0.0, min(1.0, (openness - 0.22) / 0.12))
+                if open_alpha > 0:
+                    img = self._eye_image(side, gx_c, self.gy)
+                    tf = head_layer("eye", sq)
+                    painter.setTransform(tf)
+                    painter.setOpacity(open_alpha)
+                    painter.drawImage(self._eye_rect(side), img, QRectF(img.rect()))
+                    painter.setOpacity(1.0)
+            elif "_iris" in pid or "_highlight" in pid:
+                continue  # drawn inside the eye buffer
+            elif pid.endswith("_lashes_upper"):
+                side = pid[4]
+                c = self.rig["eyeLCenter" if side == "L" else "eyeRCenter"]
+                sq = _about(c[0], c[1] + 20.0, sy=max(0.05, openness))
+                open_alpha = max(0.0, min(1.0, (openness - 0.22) / 0.12))
+                self._draw(painter, pid, head_layer("eye", sq), open_alpha)
+            elif pid.endswith("_closed") and pid.startswith("eye"):
+                closed_alpha = 1.0 - max(0.0, min(1.0, (openness - 0.16) / 0.12))
+                # Happy (pat) eyes: flip the closed line into an upward arc.
+                extra = None
+                if happy > 0.5:
+                    r = self._part_rect(pid)
+                    extra = _about(r.center().x(), r.center().y(), sy=-1.0)
+                self._draw(painter, pid, head_layer("eye", extra), closed_alpha)
+            elif pid.startswith("brow"):
+                lift = -3.0 * happy
+                self._draw(painter, pid, head_layer("brow", _move(0, lift)))
+            elif pid == "mouth_closed":
+                self._draw(painter, pid, head_layer("mouth"), 1.0 - min(1.0, mouth_open * 3.0))
+            elif pid in ("mouth_cavity", "mouth_tongue"):
+                if mouth_open > 0.04:
+                    top = self.parts["mouth_cavity"]["bounds"]["y"]
+                    mc = self.rig["mouthCenter"]
+                    sq = _about(mc[0], top, sx=0.75 + 0.25 * mouth_open, sy=0.25 + 0.75 * mouth_open)
+                    self._draw(painter, pid, head_layer("mouth", sq), min(1.0, mouth_open * 3.0))
+            elif pid == "hair_bangs":
+                pv = self.parts[pid]["pivot"]
+                self._draw(painter, pid, head_layer("hair_bangs", _about(pv[0], pv[1], rot=self.bangs.x)))
+            else:
+                self._draw(painter, pid, body)
+        painter.restore()
