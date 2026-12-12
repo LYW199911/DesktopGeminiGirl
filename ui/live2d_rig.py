@@ -30,13 +30,15 @@ FEET_Y = 1124.0
 # Head-turn parallax depth per layer (canvas px of shift at full turn). Positive moves
 # with the turn direction (closer to the viewer), negative moves against it.
 DEPTH_X = {
-    "back_hair": -9.0, "head_fin_L": -5.0, "head_fin_R": -5.0, "face_base": 3.0,
-    "eye": 13.0, "brow": 12.0, "mouth": 12.0, "hair_bangs": 15.0,
+    "back_hair": -12.0, "head_fin_L": -7.0, "head_fin_R": -7.0, "face_base": 5.0,
+    "eye": 18.0, "brow": 17.0, "mouth": 17.0, "hair_bangs": 22.0,
 }
 DEPTH_Y = {
-    "back_hair": -4.0, "head_fin_L": -6.0, "head_fin_R": -6.0, "face_base": 1.5,
-    "eye": 2.0, "brow": 3.0, "mouth": 2.0, "hair_bangs": 4.0,
+    "back_hair": -6.0, "head_fin_L": -9.0, "head_fin_R": -9.0, "face_base": 3.0,
+    "eye": 5.0, "brow": 6.0, "mouth": 4.5, "hair_bangs": 8.0,
 }
+# Whole-head follow on top of the parallax: shift (canvas px at full turn) and tilt (deg).
+HEAD_SHIFT_X, HEAD_SHIFT_Y, HEAD_TILT = 12.0, 7.0, 3.5
 
 FACE_LAYERS = {
     "eye_R_lashes_upper": "eye", "eye_L_lashes_upper": "eye",
@@ -183,8 +185,8 @@ class HagemiRig:
         tx, ty = self.gaze_target
         self.gx = _smooth(self.gx, tx, 14.0, dt)
         self.gy = _smooth(self.gy, ty, 14.0, dt)
-        self.hx = _smooth(self.hx, tx * 0.55 + 0.06 * math.sin(t * 0.7), 3.2, dt)
-        self.hy = _smooth(self.hy, ty * 0.45 + 0.05 * math.sin(t * 0.9 + 1.0), 3.2, dt)
+        self.hx = _smooth(self.hx, tx * 0.75 + 0.06 * math.sin(t * 0.7), 3.2, dt)
+        self.hy = _smooth(self.hy, ty * 0.6 + 0.05 * math.sin(t * 0.9 + 1.0), 3.2, dt)
 
         # Blink (0.16 s close-open, occasional double blink).
         if self._blink_t < 0:
@@ -237,7 +239,8 @@ class HagemiRig:
         # Breath and idle sway.
         self.breath = 0.5 + 0.5 * math.sin(t * (2 * math.pi / 3.6) - math.pi / 2)
         self.sway = math.sin(t * (2 * math.pi / 6.0))
-        roll_target = 2.2 * self.sway - 0.9 * self.hx
+        # idle sway, plus a slight tilt toward where she is looking (screen space)
+        roll_target = 2.2 * self.sway + HEAD_TILT * self.hx
         if self._pat_t >= 0:
             roll_target += pat_amt * 4.0 * math.sin(self._pat_t * 9.0)
         self.roll.step(roll_target, dt)
@@ -349,7 +352,9 @@ class HagemiRig:
         body_t = _about(432, FEET_Y, rot=0.5 * self.sway, sx=1.0 + 0.004 * breath, sy=1.0 + 0.011 * breath)
         body = body_t * base
         # The head rides on the body transform, so it rises with the breath.
-        head = _about(self.neck.x(), self.neck.y(), rot=self.roll.x * sign) * body_t * base
+        # Looking around also turns / nods the whole head a little.
+        head = (_about(self.neck.x(), self.neck.y(), rot=self.roll.x * sign)
+                * _move(hx_c * HEAD_SHIFT_X, -self.hy * HEAD_SHIFT_Y) * body_t * base)
 
         def head_layer(depth_key, extra: QTransform | None = None) -> QTransform:
             dx = hx_c * DEPTH_X[depth_key]
