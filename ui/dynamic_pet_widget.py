@@ -8,7 +8,7 @@ import json
 import gc
 import ctypes
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
-from PyQt6.QtCore import Qt, QTimer, QRect, QPoint, pyqtSignal, QSize
+from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, pyqtSignal, QSize
 from PyQt6.QtGui import QPainter, QPixmap, QColor, QFont, QCursor, QTransform, QAction, QImageReader
 
 from app_paths import ASSETS_DIR
@@ -41,6 +41,21 @@ ACTION_DEFS = {
     "push_loop": {"file": "推窗口循环", "loop": True, "title": "用力推窗口"},
     "push_end": {"file": "推窗口结束", "loop": False, "title": "推完收手"}
 }
+
+# 待机动画风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
+IDLE_STYLE_FILES = {
+    "classic": "待机呼吸休闲",
+    "live2d": "待机呼吸休闲_live2d",
+}
+IDLE_STYLE_TITLES = {
+    "classic": "原版动态立绘",
+    "live2d": "Live2D 待机",
+}
+
+
+def resolve_idle_style(raw) -> str:
+    style = str(raw or "classic").strip().lower()
+    return style if style in IDLE_STYLE_FILES else "classic"
 
 class FloatingParticle:
     def __init__(self, x, y):
@@ -188,38 +203,58 @@ class DynamicDesktopPetWidget(QWidget):
 
     def _load_actions(self):
         use_low_memory = bool(self.config_mgr.get("dynamic_low_memory_mode", True))
+        self.idle_style = resolve_idle_style(self.config_mgr.get("dynamic_idle_style", "classic"))
         self.actions.clear()
         high_fps_count = 0
         for k, info in ACTION_DEFS.items():
-            jp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}.json")
-            wp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}.webp")
-            if not use_low_memory:
-                jp_24 = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}_24fps.json")
-                wp_24 = os.path.join(DYNAMIC_ACTIONS_DIR, f"{info['file']}_24fps.webp")
-                if os.path.exists(jp_24) and os.path.exists(wp_24):
-                    jp, wp = jp_24, wp_24
-                    high_fps_count += 1
-            if os.path.exists(jp) and os.path.exists(wp):
-                with open(jp, "r", encoding="utf-8") as f:
-                    meta = json.load(f)
-                self.actions[k] = {
-                    "meta": meta,
-                    "webp_path": wp,
-                    "pixmap": None,
-                    "is_downscaled": False,
-                    "frame_w": meta["FrameWidth"],
-                    "frame_h": meta["FrameHeight"],
-                    "columns": meta["Columns"],
-                    "rows": meta["Rows"],
-                    "count": meta["FrameCount"],
-                    "base_fps": meta.get("SampleFps", 12),
-                    "loop": info["loop"],
-                    "title": info["title"]
-                }
+            candidates = [info["file"]]
+            if k == "idle" and self.idle_style != "classic":
+                # Prefer the selected idle variant; fall back to the classic pack if its files are missing
+                candidates.insert(0, IDLE_STYLE_FILES[self.idle_style])
+            for base in candidates:
+                jp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json")
+                wp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")
+                if not use_low_memory:
+                    jp_24 = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}_24fps.json")
+                    wp_24 = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}_24fps.webp")
+                    if os.path.exists(jp_24) and os.path.exists(wp_24):
+                        jp, wp = jp_24, wp_24
+                        high_fps_count += 1
+                if os.path.exists(jp) and os.path.exists(wp):
+                    break
+            else:
+                continue
+            with open(jp, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            fw, fh = meta["FrameWidth"], meta["FrameHeight"]
+            # Optional cropped / hi-DPI pack layout (see tools/live2d_idle/build_sheets.py):
+            # pixels cover only the crop region of the logical frame, stored at RenderScale x.
+            self.actions[k] = {
+                "meta": meta,
+                "webp_path": wp,
+                "pixmap": None,
+                "decode_scale": 1.0,
+                "cell_w": fw,
+                "cell_h": fh,
+                "frame_w": int(meta.get("LogicalFrameWidth", fw)),
+                "frame_h": int(meta.get("LogicalFrameHeight", fh)),
+                "crop": (
+                    float(meta.get("CropX", 0)),
+                    float(meta.get("CropY", 0)),
+                    float(meta.get("CropW", meta.get("LogicalFrameWidth", fw))),
+                    float(meta.get("CropH", meta.get("LogicalFrameHeight", fh))),
+                ),
+                "columns": meta["Columns"],
+                "rows": meta["Rows"],
+                "count": meta["FrameCount"],
+                "base_fps": meta.get("SampleFps", 12),
+                "loop": info["loop"],
+                "title": info["title"]
+            }
         # Only load the primary 'idle' action at startup (saves ~550 MB RAM immediately)
         self._ensure_action_loaded("idle")
         mode_tag = "low-RAM 12fps" if use_low_memory else f"high-RAM ({high_fps_count} packs @ 24fps)"
-        print(f"[DynamicPet] Lazy-indexed {len(self.actions)} dynamic animation action packs ({mode_tag}).")
+        print(f"[DynamicPet] Lazy-indexed {len(self.actions)} dynamic animation action packs ({mode_tag}, idle={self.idle_style}).")
 
     def _ensure_action_loaded(self, key: str) -> bool:
         act = self.actions.get(key)
@@ -234,17 +269,18 @@ class DynamicDesktopPetWidget(QWidget):
 
         use_low_memory = self.config_mgr.get("dynamic_low_memory_mode", True)
         dpr = self.devicePixelRatioF() or 1.0
-        needed_phys_h = act["frame_h"] * getattr(self, "scale_factor", 0.7) * dpr
-        if use_low_memory and needed_phys_h <= (act["frame_h"] * 0.55):
+        # Physical pixels actually needed on screen vs. pixels stored per cell
+        needed_phys_h = act["crop"][3] * getattr(self, "scale_factor", 0.7) * dpr
+        if use_low_memory and needed_phys_h <= (act["cell_h"] * 0.55):
             reader = QImageReader(wp)
             orig_sz = reader.size()
             reader.setScaledSize(QSize(orig_sz.width() // 2, orig_sz.height() // 2))
             img = reader.read()
             act["pixmap"] = QPixmap.fromImage(img)
-            act["is_downscaled"] = True
+            act["decode_scale"] = 0.5
         else:
             act["pixmap"] = QPixmap(wp)
-            act["is_downscaled"] = False
+            act["decode_scale"] = 1.0
 
         return True
 
@@ -274,6 +310,20 @@ class DynamicDesktopPetWidget(QWidget):
         self.current_frame = 0
         self._ensure_action_loaded(self.current_action_key)
         self.update()
+
+    @staticmethod
+    def _idle_style_available(style: str) -> bool:
+        base = IDLE_STYLE_FILES.get(style)
+        return bool(base) and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")) \
+            and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json"))
+
+    def set_idle_style(self, style: str):
+        """Switch idle animation between the classic pack and the Live2D render; persisted to config."""
+        style = resolve_idle_style(style)
+        self.config_mgr.save({"dynamic_idle_style": style})
+        self.reload_textures()
+        gc.collect()
+        self.show_critique(f"待机动画已切换为【{IDLE_STYLE_TITLES[style]}】喵~", 2500)
 
     def _apply_size(self):
         act = self.actions.get(self.current_action_key)
@@ -1233,6 +1283,12 @@ class DynamicDesktopPetWidget(QWidget):
         switch_act.triggered.connect(self.cycle_next_outfit)
         menu.addAction(switch_act)
 
+        if self._idle_style_available("live2d"):
+            next_style = "classic" if getattr(self, "idle_style", "classic") == "live2d" else "live2d"
+            idle_act = QAction(f"待机动画：切换为{IDLE_STYLE_TITLES[next_style]}", self)
+            idle_act.triggered.connect(lambda: self.set_idle_style(next_style))
+            menu.addAction(idle_act)
+
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             dev_menu = menu.addMenu("🧪 Dev 互动测试")
             act_point = QAction("指出屏幕示例位置 (高亮演示)", self)
@@ -1315,19 +1371,14 @@ class DynamicDesktopPetWidget(QWidget):
         col = idx % act["columns"]
         row = idx // act["columns"]
 
-        is_ds = act.get("is_downscaled", False)
-        fw = act["frame_w"] // 2 if is_ds else act["frame_w"]
-        fh = act["frame_h"] // 2 if is_ds else act["frame_h"]
+        ds = act.get("decode_scale", 1.0)
+        fw = act["cell_w"] * ds
+        fh = act["cell_h"] * ds
 
-        src_rect = QRect(
-            col * fw,
-            row * fh,
-            fw,
-            fh
-        )
-        dst_w = int(act["frame_w"] * self.scale_factor)
-        dst_h = int(act["frame_h"] * self.scale_factor)
-        dst_rect = QRect(15, 15, dst_w, dst_h)
+        src_rect = QRectF(col * fw, row * fh, fw, fh)
+        crop_x, crop_y, crop_w, crop_h = act["crop"]
+        sf = self.scale_factor
+        dst_rect = QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf)
         painter.drawPixmap(dst_rect, act["pixmap"], src_rect)
 
         painter.resetTransform()

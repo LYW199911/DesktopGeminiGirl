@@ -898,9 +898,20 @@ class SettingsWindow(QMainWindow):
         self.chk_low_mem.setChecked(bool(self.config_mgr.get("dynamic_low_memory_mode", True)))
         box_voice_l.addWidget(self.chk_low_mem, 16, 1, 1, 2)
 
+        box_voice_l.addWidget(QLabel("待机动画风格:"), 17, 0)
+        self.combo_idle_style = QComboBox()
+        self.combo_idle_style.addItem("原版动态立绘（默认）", "classic")
+        self.combo_idle_style.addItem("Live2D 待机（实验性 · 呼吸/眨眼/摇尾）", "live2d")
+        self._select_idle_style(self.config_mgr.get("dynamic_idle_style", "classic"))
+        box_voice_l.addWidget(self.combo_idle_style, 17, 1, 1, 2)
+
         layout.addWidget(box_voice)
         layout.addWidget(self._create_asr_box())
         layout.addStretch()
+
+    def _select_idle_style(self, style):
+        idx = self.combo_idle_style.findData(str(style or "classic").strip().lower())
+        self.combo_idle_style.setCurrentIndex(idx if idx >= 0 else 0)
 
     def _show_dev_disclaimer_readonly(self):
         from perception.desktop_actor import DEV_DISCLAIMER_TEXT
@@ -1543,6 +1554,9 @@ class SettingsWindow(QMainWindow):
 
             if hasattr(self, 'chk_low_mem'):
                 self.chk_low_mem.setChecked(bool(cfg.get("dynamic_low_memory_mode", True)))
+
+            if hasattr(self, 'combo_idle_style'):
+                self._select_idle_style(cfg.get("dynamic_idle_style", "classic"))
 
             # 2. Avatar Outfits
             if hasattr(self, 'outfit_cards') and self.outfit_cards:
@@ -2465,6 +2479,7 @@ class SettingsWindow(QMainWindow):
             "bubble_font_size": self.slider_bubble_font.value(),
             "dynamic_fps": self.slider_fps.value() if hasattr(self, 'slider_fps') else int(self.config_mgr.get("dynamic_fps", 15)),
             "dynamic_low_memory_mode": self.chk_low_mem.isChecked() if hasattr(self, 'chk_low_mem') else bool(self.config_mgr.get("dynamic_low_memory_mode", True)),
+            "dynamic_idle_style": self.combo_idle_style.currentData() if hasattr(self, 'combo_idle_style') else self.config_mgr.get("dynamic_idle_style", "classic"),
             "pet_name": pet_name,
             "catchphrases": catchphrases,
             "persona_style": persona_style,
