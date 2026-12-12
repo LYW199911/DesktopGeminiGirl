@@ -37,7 +37,7 @@ LAYERS = [
     ("neck", "new"), ("torso", "new"), ("skirt_front", "new"),
     ("charm_skirt_R", "new"), ("charm_skirt_L", "new"),
     ("head_fin_R", "v1"), ("head_fin_L", "v1"),
-    ("hair_bun_R", "bun"), ("hair_bun_L", "bun"),
+    ("hair_bun_R", "new"), ("hair_bun_L", "new"),
     ("face_base", "new"),
     ("eye_R_sclera", "new"), ("eye_L_sclera", "new"), ("eye_R_iris", "new"), ("eye_L_iris", "new"),
     ("iris_R_small", "new"), ("iris_L_small", "new"),
@@ -46,7 +46,7 @@ LAYERS = [
     ("eye_R_half", "new"), ("eye_L_half", "new"),
     ("eye_R_happy", "new"), ("eye_L_happy", "new"),
     ("eye_R_shock", "new"), ("eye_L_shock", "new"),
-    ("mouth_closed", "v1"),
+    ("mouth_closed", "new"),
     ("mouth_a", "new"), ("mouth_i", "new"), ("mouth_u", "new"), ("mouth_e", "new"), ("mouth_o", "new"),
     ("mouth_smile_open", "new"), ("mouth_shock", "new"), ("mouth_pout", "new"),
     ("brow_R_up", "new"), ("brow_L_up", "new"), ("brow_R_worry", "new"), ("brow_L_worry", "new"),
@@ -169,6 +169,9 @@ def main():
         a = None
         if origin == "new":
             a = load_new(args.src, pid)
+            if a is None and pid.startswith("hair_bun"):
+                a = bun_from_v1(args.src, v1parts, pid)
+                origin = "bun"
             if a is None:
                 if pid in v1parts:
                     print("  missing new part, using v1:", pid)

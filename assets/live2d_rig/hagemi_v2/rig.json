@@ -422,14 +422,14 @@
    "zIndex": 23,
    "bounds": {
     "x": 114,
-    "y": 32,
-    "w": 320,
-    "h": 425
+    "y": 215,
+    "w": 134,
+    "h": 163
    },
-   "origin": "bun",
+   "origin": "new",
    "pivot": [
-    274.0,
-    244.5
+    181.0,
+    296.5
    ],
    "overlay": false,
    "parent": "head"
@@ -438,15 +438,15 @@
    "id": "hair_bun_L",
    "zIndex": 24,
    "bounds": {
-    "x": 430,
-    "y": 32,
-    "w": 321,
-    "h": 351
+    "x": 618,
+    "y": 216,
+    "w": 134,
+    "h": 165
    },
-   "origin": "bun",
+   "origin": "new",
    "pivot": [
-    590.5,
-    207.5
+    685.0,
+    298.5
    ],
    "overlay": false,
    "parent": "head"
@@ -744,12 +744,12 @@
    "id": "mouth_closed",
    "zIndex": 42,
    "bounds": {
-    "x": 409,
-    "y": 477,
-    "w": 42,
-    "h": 13
+    "x": 411,
+    "y": 478,
+    "w": 39,
+    "h": 10
    },
-   "origin": "v1",
+   "origin": "new",
    "pivot": [
     430.0,
     482.0
