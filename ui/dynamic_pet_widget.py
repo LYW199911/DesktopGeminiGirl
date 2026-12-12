@@ -251,6 +251,7 @@ class DynamicDesktopPetWidget(QWidget):
                 "loop": info["loop"],
                 "title": info["title"]
             }
+        self._load_gaze_pack()
         # Only load the primary 'idle' action at startup (saves ~550 MB RAM immediately)
         self._ensure_action_loaded("idle")
         mode_tag = "low-RAM 12fps" if use_low_memory else f"high-RAM ({high_fps_count} packs @ 24fps)"
@@ -282,7 +283,103 @@ class DynamicDesktopPetWidget(QWidget):
             act["pixmap"] = QPixmap(wp)
             act["decode_scale"] = 1.0
 
+        if key == "idle":
+            self._ensure_gaze_loaded()
         return True
+
+    # ---- Live2D idle: mouse gaze follow (pre-rendered eye overlays, see tools/live2d_idle) ----
+    def _load_gaze_pack(self):
+        self._gaze_pack = None
+        self._gaze_idx = None  # (ix, iy) currently shown
+        if self.idle_style != "live2d" or not bool(self.config_mgr.get("live2d_gaze_follow", True)):
+            return
+        idle = self.actions.get("idle")
+        if not idle or "CropX" not in idle["meta"]:
+            return  # classic fallback pack in use
+        base = IDLE_STYLE_FILES["live2d"] + "_gaze"
+        jp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json")
+        wp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")
+        if not (os.path.exists(jp) and os.path.exists(wp)):
+            return
+        try:
+            with open(jp, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            gx, gy = list(meta["GazeX"]), list(meta["GazeY"])
+            self._gaze_pack = {
+                "meta": meta, "webp_path": wp, "pixmap": None,
+                "gx": gx, "gy": gy, "center": (gx.index(0), gy.index(0)),
+            }
+            self._gaze_idx = self._gaze_pack["center"]
+        except (OSError, ValueError, KeyError) as e:
+            print(f"[DynamicPet] gaze pack ignored: {e}")
+            self._gaze_pack = None
+
+    def _ensure_gaze_loaded(self):
+        gp = getattr(self, "_gaze_pack", None)
+        if not gp or gp["pixmap"] is not None:
+            return
+        idle = self.actions.get("idle")
+        # Decode at the same scale as the idle sheet so eyes match its sharpness
+        if idle and idle.get("decode_scale", 1.0) < 1.0:
+            reader = QImageReader(gp["webp_path"])
+            sz = reader.size()
+            reader.setScaledSize(QSize(sz.width() // 2, sz.height() // 2))
+            gp["pixmap"] = QPixmap.fromImage(reader.read())
+        else:
+            gp["pixmap"] = QPixmap(gp["webp_path"])
+
+    def _update_gaze(self) -> None:
+        gp = getattr(self, "_gaze_pack", None)
+        if not gp:
+            return
+        if self.current_action_key != "idle" or self.is_dragging:
+            self._gaze_idx = gp["center"]
+            return
+        meta = gp["meta"]
+        ex, ey = meta.get("EyeCenterLogical", [320.0, 128.0])
+        sf = self.scale_factor
+        lx = 15 + ex * sf
+        if self._facing_left:
+            lx = self.width() - lx
+        eye = self.mapToGlobal(QPoint(int(lx), int(15 + ey * sf)))
+        cur = QCursor.pos()
+        dx, dy = cur.x() - eye.x(), cur.y() - eye.y()
+        # Soft saturation: near the face the eyes move a little, far away they hit the corner
+        nx = dx / (abs(dx) + 260.0)
+        ny = dy / (abs(dy) + 200.0)
+        if self._facing_left:
+            nx = -nx  # sprite is drawn mirrored
+        tx = nx * float(meta.get("ScreenSignX", 1)) * 1.15
+        ty = -ny * float(meta.get("ScreenSignYUp", 1)) * 1.15
+
+        def pick(values, target, current):
+            best = min(range(len(values)), key=lambda i: abs(values[i] - target))
+            # Hysteresis: only move when clearly closer, so the eyes don't flicker on a boundary
+            if best != current and abs(values[best] - target) < abs(values[current] - target) - 0.07:
+                return best
+            return current
+
+        ix0, iy0 = self._gaze_idx or gp["center"]
+        self._gaze_idx = (pick(gp["gx"], tx, ix0), pick(gp["gy"], ty, iy0))
+
+    def _paint_gaze(self, painter, act):
+        gp = getattr(self, "_gaze_pack", None)
+        if not gp or self.current_action_key != "idle" or not self._gaze_idx or self._gaze_idx == gp["center"]:
+            return
+        pm = gp["pixmap"]
+        if pm is None or pm.isNull():
+            return
+        meta = gp["meta"]
+        cols, rows = int(meta["Columns"]), int(meta["Rows"])
+        n = int(meta["FrameCount"])
+        j = int(self.current_frame * float(meta.get("SampleFps", 12)) / float(act["base_fps"])) % n
+        ix, iy = self._gaze_idx
+        r = iy * len(gp["gx"]) + ix
+        cw, ch = pm.width() / cols, pm.height() / rows
+        src = QRectF(j * cw, r * ch, cw, ch)
+        sf = self.scale_factor
+        dst = QRectF(15 + meta["LogicalX"] * sf, 15 + meta["LogicalY"] * sf, meta["LogicalW"] * sf, meta["LogicalH"] * sf)
+        painter.drawPixmap(dst, pm, src)
 
     def _evict_unused_actions(self):
         """Unload non-idle action pixmaps to free hundreds of megabytes of RAM."""
@@ -1086,6 +1183,11 @@ class DynamicDesktopPetWidget(QWidget):
             self.scale_x_ease = 1.0
             self.target_tilt = 0.0
             self.tilt_angle = 0.0
+        elif not self.is_dragging and self.current_action_key == "idle" and "CropX" in self.actions.get("idle", {}).get("meta", {}):
+            # Live2D idle already breathes/sways inside the frames; don't stretch the whole sprite on top
+            self.scale_y_ease = 1.0
+            self.scale_x_ease = 1.0
+            self.target_tilt = 0.0
         elif not self.is_dragging:
             breath = math.sin(self.time_counter * 3.5) * 0.018
             self.scale_y_ease = 1.0 + breath
@@ -1102,6 +1204,7 @@ class DynamicDesktopPetWidget(QWidget):
         if self.particles:
             self.particles = [p for p in self.particles if p.update()]
 
+        self._update_gaze()
         self.update()
 
     def set_voice_listening(self, active: bool):
@@ -1380,6 +1483,7 @@ class DynamicDesktopPetWidget(QWidget):
         sf = self.scale_factor
         dst_rect = QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf)
         painter.drawPixmap(dst_rect, act["pixmap"], src_rect)
+        self._paint_gaze(painter, act)
 
         painter.resetTransform()
 

@@ -8,6 +8,7 @@
 //
 // 用法（先在 Live2D 仓库里 `npm run dev -- --port 5173`）：
 //   node tools/live2d_idle/record_idle.mjs --engine F:/langcore-live2d-studio --out <帧目录>
+// 输出：<帧目录>/base/*.png（完整帧）+ <帧目录>/gaze_<ix>_<iy>/*.png（各视线方向的眼部裁剪）
 // 可选：--url http://localhost:5173  --seconds 6  --fps 24  --chrome "C:/.../chrome.exe"
 
 import { spawn } from 'node:child_process';
@@ -27,6 +28,10 @@ const URL_BASE = arg('url', 'http://localhost:5173');
 const LOOP_SECONDS = Number(arg('seconds', '6'));
 const FPS = Number(arg('fps', '24'));
 const WARMUP_LOOPS = Number(arg('warmup', '6'));
+// 眼神方向网格（ParamEyeBallX/Y，范围 -1..1）与眼部裁剪区（渲染像素，覆盖双眼 + 头部摆动余量）
+const GAZE_X = [-1, -0.5, 0, 0.5, 1];
+const GAZE_Y = [-1, 0, 1];
+const EYE_CROP = [240, 340, 384, 168];
 const CHROME = arg(
   'chrome',
   [
@@ -116,7 +121,8 @@ const PAGE_SETUP = (cfg) => `(async () => {
 
   const renderer = new Live2DWebGLRenderer(canvas);
   await renderer.loadRig(manifest, pack.render);
-  const physics = new Live2DPhysicsEngine();
+  let physics = new Live2DPhysicsEngine();
+  let gaze = { x: 0, y: 0 };
   const physCfg = {
     enabled: true, hairStiffness: 1.0, hairDamping: 0.72, eyeJellyIntensity: 1.15,
     clothIntensity: 1.15, earBounce: 1.1, bustIntensity: 1.0, bustSoftness: 1.0,
@@ -152,8 +158,9 @@ const PAGE_SETUP = (cfg) => `(async () => {
     p.ParamAngleZ = 2.4 * Math.sin(ph + 0.7);
     p.ParamBodyAngleX = 1.4 * Math.sin(ph - 0.45);
     p.ParamBodyAngleZ = 1.1 * Math.sin(ph + 0.25);
-    p.ParamEyeBallX = 0.14 * Math.sin(ph + 0.3);
-    p.ParamEyeBallY = 0.05 * Math.sin(2 * ph);
+    // 视线固定为某个方向：底图用正视，其余方向只录眼部裁剪，桌宠运行时按鼠标位置叠加
+    p.ParamEyeBallX = gaze.x;
+    p.ParamEyeBallY = gaze.y;
     p.ParamArmL = 0.035 * Math.sin(2 * ph - 0.4);
     p.ParamArmR = 0.035 * Math.sin(2 * ph + 0.2);
     const m = blinkMult(t);
@@ -178,22 +185,37 @@ const PAGE_SETUP = (cfg) => `(async () => {
     return out;
   }
 
-  // 预热：让摆锤进入周期稳态
-  const warmSteps = Math.round(cfg.warmupLoops * L * cfg.fps * SUB);
-  for (let i = 0; i < warmSteps; i++) step();
-  t = 0; // 预热步数正好是整圈，归零只消除浮点累积
+  const cropCanvas = document.createElement('canvas');
+  const cropCtx = cropCanvas.getContext('2d');
 
   window.__hagemiRec = {
     frameCount: Math.round(L * cfg.fps),
-    frame() {
+    // 每个视线方向都从同一初始状态预热，保证除眼睛外的像素（头发物理等）逐帧一致
+    start(gx, gy) {
+      gaze = { x: gx, y: gy };
+      physics = new Live2DPhysicsEngine();
+      t = 0;
+      const warmSteps = Math.round(cfg.warmupLoops * L * cfg.fps * SUB);
+      for (let i = 0; i < warmSteps; i++) step();
+      t = 0; // 预热步数正好是整圈，归零只消除浮点累积
+      return true;
+    },
+    // crop = [x, y, w, h]（渲染像素）时只返回该区域；capture=false 时只推进模拟不渲染
+    frame(capture, crop) {
       let out;
       for (let s = 0; s < SUB; s++) out = step();
+      if (!capture) return null;
       // vnow 停留在最后一个物理子步的时刻，和 out 对应
       renderer.render(out, renderOpts);
-      return canvas.toDataURL('image/png');
+      if (!crop) return canvas.toDataURL('image/png');
+      cropCanvas.width = crop[2];
+      cropCanvas.height = crop[3];
+      cropCtx.clearRect(0, 0, crop[2], crop[3]);
+      cropCtx.drawImage(canvas, crop[0], crop[1], crop[2], crop[3], 0, 0, crop[2], crop[3]);
+      return cropCanvas.toDataURL('image/png');
     },
   };
-  return { frameCount: window.__hagemiRec.frameCount, w: canvas.width, h: canvas.height };
+  return { frameCount: window.__hagemiRec.frameCount };
 })()`;
 
 const ws = new WebSocket(await getPageWsUrl(), { maxPayload: 512 * 1024 * 1024 });
@@ -232,11 +254,33 @@ try {
   );
   console.log('[rec] setup', info);
 
-  for (let i = 0; i < info.frameCount; i++) {
-    const url = await evaluate(ws, 'window.__hagemiRec.frame()');
+  const save = (dir, i, url) => {
+    fs.mkdirSync(dir, { recursive: true });
     const b64 = url.slice(url.indexOf(',') + 1);
-    fs.writeFileSync(path.join(OUT, `f${String(i).padStart(4, '0')}.png`), Buffer.from(b64, 'base64'));
-    if (i % 24 === 0) console.log(`[rec] frame ${i}/${info.frameCount}`);
+    fs.writeFileSync(path.join(dir, `f${String(i).padStart(4, '0')}.png`), Buffer.from(b64, 'base64'));
+  };
+
+  // 1) 底图：正视，全部帧完整录制
+  await evaluate(ws, 'window.__hagemiRec.start(0, 0)');
+  for (let i = 0; i < info.frameCount; i++) {
+    save(path.join(OUT, 'base'), i, await evaluate(ws, 'window.__hagemiRec.frame(true, null)'));
+    if (i % 48 === 0) console.log(`[rec] base frame ${i}/${info.frameCount}`);
+  }
+
+  // 2) 眼神：GAZE_X × GAZE_Y 个方向，只录眼部区域，隔帧采样（12fps 足够，24fps 底图复用）
+  const gazeMeta = { crop: EYE_CROP, gazeX: GAZE_X, gazeY: GAZE_Y, stride: 2 };
+  fs.writeFileSync(path.join(OUT, 'gaze_meta.json'), JSON.stringify(gazeMeta, null, 2));
+  for (let iy = 0; iy < GAZE_Y.length; iy++) {
+    for (let ix = 0; ix < GAZE_X.length; ix++) {
+      const dir = path.join(OUT, `gaze_${ix}_${iy}`);
+      await evaluate(ws, `window.__hagemiRec.start(${GAZE_X[ix]}, ${GAZE_Y[iy]})`);
+      for (let i = 0; i < info.frameCount; i++) {
+        const cap = i % 2 === 0;
+        const url = await evaluate(ws, `window.__hagemiRec.frame(${cap}, ${JSON.stringify(EYE_CROP)})`);
+        if (cap) save(dir, i / 2, url);
+      }
+      console.log(`[rec] gaze (${GAZE_X[ix]}, ${GAZE_Y[iy]}) done`);
+    }
   }
   console.log('[rec] done ->', OUT);
 } finally {

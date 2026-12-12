@@ -69,6 +69,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "gemini_tts_model": "gemini-3.8-flash-tts",
     "dynamic_fps": 15,
     "dynamic_idle_style": "classic",
+    "live2d_gaze_follow": True,
     "auto_mode": True,
     "target_height": 250,
     "comment_on_games": True,
