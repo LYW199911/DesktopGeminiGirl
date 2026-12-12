@@ -239,6 +239,16 @@ def main():
     with open(os.path.join(args.out, "rig.json"), "w", encoding="utf-8") as f:
         json.dump(rig, f, ensure_ascii=False, indent=1)
     shutil.copy2(os.path.join(V1, "LICENSE.md"), os.path.join(args.out, "LICENSE.md"))
+    # Effect icons (160x160) used by the rig's actions
+    fx_out = os.path.join(args.out, "fx")
+    if os.path.isdir(fx_out):
+        shutil.rmtree(fx_out)
+    os.makedirs(fx_out)
+    for fn in sorted(os.listdir(args.src)):
+        if fn.startswith("fx_") and fn.endswith(".png"):
+            a = np.asarray(Image.open(os.path.join(args.src, fn)).convert("RGBA")).copy()
+            a[a[..., 3] <= 8] = 0
+            Image.fromarray(a, "RGBA").save(os.path.join(fx_out, fn), optimize=True)
     for e in entries:
         print(f"  {e['zIndex']:2d} {e['id']:22s} {e['origin']:3s} parent={e['parent']:12s} pivot={e['pivot']}")
     size = sum(os.path.getsize(os.path.join(out_parts, f)) for f in os.listdir(out_parts))

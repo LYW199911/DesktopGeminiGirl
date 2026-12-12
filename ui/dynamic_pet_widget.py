@@ -60,6 +60,8 @@ IDLE_STYLE_TITLES = {
 RIG_CENTER_X, RIG_TOP_Y, RIG_FEET_Y = 432.0, 34.0, 1120.0
 RIG_TO_LOGICAL = 301.0 / (RIG_FEET_Y - RIG_TOP_Y)
 RIG_HEAD_BOTTOM_Y = 560.0  # clicks above this canvas y count as a head pat
+# Actions the real-time rig plays instead of decoding their frame packs (config: live2d_rt_actions)
+RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit"}
 
 
 def resolve_idle_style(raw) -> str:
@@ -275,8 +277,8 @@ class DynamicDesktopPetWidget(QWidget):
         act = self.actions.get(key)
         if not act:
             return False
-        if key == "idle" and self._rig is not None:
-            return True  # drawn live by the rig; the idle sheet is never decoded
+        if self._rig_handles(key):
+            return True  # drawn live by the rig; the frame sheet is never decoded
         if act.get("pixmap") is not None and not act["pixmap"].isNull():
             return True
 
@@ -409,8 +411,15 @@ class DynamicDesktopPetWidget(QWidget):
             print(f"[DynamicPet] real-time rig unavailable, using pre-rendered idle: {e}")
             self._rig = None
 
+    def _rig_handles(self, key: str) -> bool:
+        if self._rig is None:
+            return False
+        if key == "idle":
+            return True
+        return key in RIG_ACTIONS and bool(self.config_mgr.get("live2d_rt_actions", True))
+
     def _rig_active(self) -> bool:
-        return self._rig is not None and self.current_action_key == "idle"
+        return self._rig_handles(self.current_action_key)
 
     def _rig_transform(self) -> QTransform:
         """Rig canvas px -> widget logical px (before the shared tilt / flip transform)."""
@@ -428,7 +437,7 @@ class DynamicDesktopPetWidget(QWidget):
 
     def _step_rig(self, dt: float):
         rig = self._rig
-        if rig is None or self.current_action_key != "idle":
+        if rig is None or not self._rig_active():
             self._rig_last_pos = None
             return
         rig.facing_left = self._facing_left
@@ -555,6 +564,8 @@ class DynamicDesktopPetWidget(QWidget):
             self.current_action_key = key
             self.current_frame = 0
             self.frame_accumulator = 0.0
+            if self._rig is not None:
+                self._rig.set_action(key if self._rig_handles(key) else "idle")
             self._apply_size()
             self.update()
 
@@ -1224,7 +1235,13 @@ class DynamicDesktopPetWidget(QWidget):
             while self.frame_accumulator >= frame_duration:
                 self.frame_accumulator -= frame_duration
                 self.current_frame += 1
-                if self.current_frame >= act["count"]:
+                count = act["count"]
+                if self._rig_active() and self.current_action_key != "idle":
+                    # Rig-drawn action: its own length, counted in the pack's frame ticks
+                    length = self._rig.action_length(self.current_action_key)
+                    if length is not None:
+                        count = max(1, int(round(length * target_fps)))
+                if self.current_frame >= count:
                     if act["loop"]:
                         self.current_frame = 0
                     else:
@@ -1278,7 +1295,7 @@ class DynamicDesktopPetWidget(QWidget):
             self.scale_x_ease = 1.0
             self.target_tilt = 0.0
             self.tilt_angle = 0.0
-        elif not self.is_dragging and self.current_action_key == "idle" and "CropX" in self.actions.get("idle", {}).get("meta", {}):
+        elif not self.is_dragging and (self._rig_active() or (self.current_action_key == "idle" and "CropX" in self.actions.get("idle", {}).get("meta", {}))):
             # Live2D idle already breathes/sways inside the frames; don't stretch the whole sprite on top
             self.scale_y_ease = 1.0
             self.scale_x_ease = 1.0
@@ -1584,6 +1601,9 @@ class DynamicDesktopPetWidget(QWidget):
         painter.setTransform(transform)
 
         if use_rig:
+            if self.current_action_key.startswith("peek"):
+                # Peeking: the body slides past the frame edge (the screen / window edge)
+                painter.setClipRect(QRectF(0, 0, 15 + 640.0 * self.scale_factor, self.height()))
             rig_tf = self._rig_transform()
             self._rig.prepare(RIG_TO_LOGICAL * self.scale_factor * (self.devicePixelRatioF() or 1.0))
             self._rig.paint(painter, rig_tf * transform)
