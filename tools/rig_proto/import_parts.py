@@ -25,30 +25,46 @@ SRC_DEFAULT = os.path.join(ROOT, "docs", "live2d_rig", "parts_out")
 V1 = os.path.join(ROOT, "assets", "live2d_rig", "hagemi")
 OUT_DEFAULT = os.path.join(ROOT, "assets", "live2d_rig", "hagemi_v2")
 
-# Draw order (back to front). "new" = from the generated set, "v1" = reused from the v1 pack.
-# Parts flagged in QA (neck shape, face residue, charms with background, clip with hair bun,
-# flat-style eyes / mouths / brows, missing bangs) stay on v1 until a fixed file arrives;
-# list a part under ACCEPT_NEW to switch it over.
+# Draw order (back to front). "new" = from the generated set, "v1" = reused from the v1 pack,
+# "bun" = the hair buns cut out of the v1 bangs (no generated bun part yet: hair_bun_L / _R).
+# A "new" part whose file is missing falls back to v1 when v1 has a part of that name.
 LAYERS = [
     ("tail_1", "new"), ("tail_2", "new"), ("tail_3", "new"),
     ("back_hair_center", "new"), ("back_hair_R", "new"), ("back_hair_L", "new"),
-    ("skirt_back", "new"), ("leg_R", "new"), ("leg_L", "new"),
+    ("skirt_back", "new"), ("leg_R", "new"), ("leg_L", "new"), ("charm_thigh", "new"),
     ("arm_R_upper", "new"), ("arm_R_lower", "new"), ("hand_R_open", "new"),
     ("arm_L_upper", "new"), ("arm_L_lower", "new"), ("hand_L_open", "new"),
     ("neck", "new"), ("torso", "new"), ("skirt_front", "new"),
+    ("charm_skirt_R", "new"), ("charm_skirt_L", "new"),
     ("head_fin_R", "v1"), ("head_fin_L", "v1"),
-    ("face_base", "v1"),
-    ("eye_R_sclera", "v1"), ("eye_L_sclera", "v1"), ("eye_R_iris", "v1"), ("eye_L_iris", "v1"),
-    ("eye_R_highlight_main", "v1"), ("eye_L_highlight_main", "v1"),
-    ("eye_R_lashes_upper", "v1"), ("eye_L_lashes_upper", "v1"),
-    ("eye_R_closed", "v1"), ("eye_L_closed", "v1"),
-    ("mouth_cavity", "v1"), ("mouth_tongue", "v1"), ("mouth_closed", "v1"),
-    ("brow_R", "v1"), ("brow_L", "v1"),
-    ("blush", "new"),
-    ("hair_bangs", "v1"),
+    ("hair_bun_R", "bun"), ("hair_bun_L", "bun"),
+    ("face_base", "new"),
+    ("eye_R_sclera", "new"), ("eye_L_sclera", "new"), ("eye_R_iris", "new"), ("eye_L_iris", "new"),
+    ("iris_R_small", "new"), ("iris_L_small", "new"),
+    ("eye_R_lashes_upper", "new"), ("eye_L_lashes_upper", "new"),
+    ("eye_R_closed", "new"), ("eye_L_closed", "new"),
+    ("eye_R_half", "new"), ("eye_L_half", "new"),
+    ("eye_R_happy", "new"), ("eye_L_happy", "new"),
+    ("eye_R_shock", "new"), ("eye_L_shock", "new"),
+    ("mouth_closed", "v1"),
+    ("mouth_a", "new"), ("mouth_i", "new"), ("mouth_u", "new"), ("mouth_e", "new"), ("mouth_o", "new"),
+    ("mouth_smile_open", "new"), ("mouth_shock", "new"), ("mouth_pout", "new"),
+    ("brow_R_up", "new"), ("brow_L_up", "new"), ("brow_R_worry", "new"), ("brow_L_worry", "new"),
+    ("brow_R_angry", "new"), ("brow_L_angry", "new"),
+    ("blush", "new"), ("sweat", "new"),
+    ("hair_side_R", "new"), ("hair_side_L", "new"), ("bangs_front", "new"),
+    ("ahoge", "new"), ("hair_clip_star", "new"),
 ]
-# Overlay-only parts (not in the default draw, toggled by the renderer)
-OVERLAYS = {"blush"}
+# Parts the renderer shows only for an expression / state (not part of the resting draw)
+OVERLAYS = {
+    "iris_R_small", "iris_L_small",
+    "eye_R_half", "eye_L_half", "eye_R_happy", "eye_L_happy", "eye_R_shock", "eye_L_shock",
+    "mouth_a", "mouth_i", "mouth_u", "mouth_e", "mouth_o", "mouth_smile_open", "mouth_shock", "mouth_pout",
+    "brow_R_up", "brow_L_up", "brow_R_worry", "brow_L_worry", "brow_R_angry", "brow_L_angry",
+    "blush", "sweat",
+}
+HAIR_COVER = ("bangs_front", "hair_side_L", "hair_side_R", "hair_clip_star", "ahoge",
+              "back_hair_center", "back_hair_L", "back_hair_R")
 
 # Chains: child -> (parent, how the pivot is found)
 #   ("overlap", other)  centroid of the alpha overlap between this part and `other`
@@ -74,6 +90,13 @@ JOINTS = {
     "torso": ("body", ("v1", "body_inner")),
     "neck": ("body", ("top",)),
     "blush": ("head", ("v1", "face_base")),
+    "charm_thigh": ("body", ("top",)),
+    "charm_skirt_L": ("body", ("top",)),
+    "charm_skirt_R": ("body", ("top",)),
+    "hair_side_L": ("head", ("top",)),
+    "hair_side_R": ("head", ("top",)),
+    "bangs_front": ("head", ("v1", "hair_bangs")),
+    "ahoge": ("head", ("bottom",)),
 }
 
 
@@ -85,6 +108,36 @@ def load_new(src, pid):
     # The generated files carry faint alpha noise (1-8) all over the transparent area and keep
     # colour under it: zero both so the crop box is tight and the files stay small.
     a[a[..., 3] <= 8] = 0
+    return a
+
+
+def v1_full(v1parts, pid):
+    p = v1parts[pid]
+    im = Image.new("RGBA", (864, 1152), (0, 0, 0, 0))
+    im.alpha_composite(Image.open(os.path.join(V1, "parts", pid + ".png")).convert("RGBA"),
+                       (p["bounds"]["x"], p["bounds"]["y"]))
+    return np.asarray(im).copy()
+
+
+def bun_from_v1(src, v1parts, pid):
+    """Cut one hair bun out of the v1 bangs: what the generated hair parts leave uncovered on
+    that side. It reaches 4 px under the new hair so the seam stays hidden."""
+    from PIL import ImageFilter
+    cover = np.zeros((1152, 864), bool)
+    for h in HAIR_COVER:
+        a = load_new(src, h)
+        if a is not None:
+            cover |= a[..., 3] > 128
+    if not cover.any():
+        return None
+    inner = np.asarray(Image.fromarray((cover * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(9))) > 0
+    a = v1_full(v1parts, "hair_bangs")
+    keep = ~inner
+    xs = np.arange(864)[None, :]
+    keep &= (xs >= 432) if pid.endswith("_L") else (xs < 432)  # _L = character's left = screen right
+    a[~keep] = 0
+    if (a[..., 3] > 128).sum() < 500:
+        return None
     return a
 
 
@@ -113,11 +166,21 @@ def main():
     full = {}      # pid -> full-canvas alpha (for joint search)
     entries = []
     for z, (pid, origin) in enumerate(LAYERS):
+        a = None
         if origin == "new":
             a = load_new(args.src, pid)
             if a is None:
-                print("  missing new part, skipped:", pid)
+                if pid in v1parts:
+                    print("  missing new part, using v1:", pid)
+                    origin = "v1"
+                else:
+                    print("  missing new part, skipped:", pid)
+                    continue
+        elif origin == "bun":
+            a = bun_from_v1(args.src, v1parts, pid)
+            if a is None:
                 continue
+        if a is not None:
             bb = bbox(a[..., 3])
             x0, y0, x1, y1 = max(0, bb[0] - 2), max(0, bb[1] - 2), min(W, bb[2] + 2), min(H, bb[3] + 2)
             Image.fromarray(a[y0:y1, x0:x1], "RGBA").save(os.path.join(out_parts, pid + ".png"), optimize=True)
@@ -140,13 +203,15 @@ def main():
         pid = e["id"]
         if pid not in JOINTS:
             e["parent"] = "head" if pid in ("head_fin_L", "head_fin_R", "hair_bangs", "face_base") or \
-                pid.startswith(("eye_", "mouth_", "brow_")) else "body"
+                pid.startswith(("eye_", "iris_", "mouth_", "brow_", "hair_bun", "hair_clip", "sweat")) else "body"
             continue
         parent, rule = JOINTS[pid]
         e["parent"] = parent
         b = e["bounds"]
         if rule[0] == "v1":
             e["pivot"] = list(v1parts[rule[1]]["pivot"])
+        elif rule[0] == "bottom":
+            e["pivot"] = [b["x"] + b["w"] / 2.0, b["y"] + b["h"] * 0.94]
         elif rule[0] == "top":
             e["pivot"] = [b["x"] + b["w"] / 2.0, b["y"] + b["h"] * 0.06]
         elif rule[0] == "waist":
