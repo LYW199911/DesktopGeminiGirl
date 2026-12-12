@@ -30,15 +30,17 @@ FEET_Y = 1124.0
 # Head-turn parallax depth per layer (canvas px of shift at full turn). Positive moves
 # with the turn direction (closer to the viewer), negative moves against it.
 DEPTH_X = {
-    "back_hair": -12.0, "head_fin_L": -7.0, "head_fin_R": -7.0, "face_base": 5.0,
-    "eye": 18.0, "brow": 17.0, "mouth": 17.0, "hair_bangs": 22.0,
+    "back_hair": -12.0, "head_fin_L": -7.0, "head_fin_R": -7.0, "face_base": 0.0,
+    "eye": 16.0, "brow": 16.0, "mouth": 11.0, "hair_bangs": 20.0,
 }
 DEPTH_Y = {
-    "back_hair": -6.0, "head_fin_L": -9.0, "head_fin_R": -9.0, "face_base": 3.0,
-    "eye": 5.0, "brow": 6.0, "mouth": 4.5, "hair_bangs": 8.0,
+    "back_hair": -6.0, "head_fin_L": -9.0, "head_fin_R": -9.0, "face_base": 0.0,
+    "eye": 6.0, "brow": 7.0, "mouth": 4.0, "hair_bangs": 9.0,
 }
-# Whole-head follow on top of the parallax: shift (canvas px at full turn) and tilt (deg).
-HEAD_SHIFT_X, HEAD_SHIFT_Y, HEAD_TILT = 12.0, 7.0, 3.5
+# Whole-head follow on top of the parallax. Everything pivots on the neck so the chin stays on
+# the collar: a shear (top of the head leans toward the gaze), a slight vertical stretch for a
+# nod, and a tilt (deg). The face base itself has no parallax for the same reason.
+HEAD_TURN_SHEAR, HEAD_NOD_STRETCH, HEAD_TILT = 0.032, 0.022, 3.5
 
 FACE_LAYERS = {
     "eye_R_lashes_upper": "eye", "eye_L_lashes_upper": "eye",
@@ -353,8 +355,13 @@ class HagemiRig:
         body = body_t * base
         # The head rides on the body transform, so it rises with the breath.
         # Looking around also turns / nods the whole head a little.
-        head = (_about(self.neck.x(), self.neck.y(), rot=self.roll.x * sign)
-                * _move(hx_c * HEAD_SHIFT_X, -self.hy * HEAD_SHIFT_Y) * body_t * base)
+        nx, ny = self.neck.x(), self.neck.y()
+        lean = QTransform()
+        lean.translate(nx, ny)
+        lean.shear(-hx_c * HEAD_TURN_SHEAR, 0.0)  # points above the neck (y < 0) move toward +hx
+        lean.scale(1.0, 1.0 + self.hy * HEAD_NOD_STRETCH)
+        lean.translate(-nx, -ny)
+        head = lean * _about(nx, ny, rot=self.roll.x * sign) * body_t * base
 
         def head_layer(depth_key, extra: QTransform | None = None) -> QTransform:
             dx = hx_c * DEPTH_X[depth_key]
