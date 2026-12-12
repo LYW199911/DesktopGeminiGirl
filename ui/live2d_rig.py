@@ -57,12 +57,18 @@ EXPRESSIONS = {
     "shy": {"eye": "half", "mouth": "pout", "brow": "worry", "blush": 1.0},
 }
 EXPRESSIONS["think"] = {"eye": None, "mouth": "pout", "brow": None}
+EXPRESSIONS["yawn"] = {"eye": None, "mouth": "o", "brow": None}
+EXPRESSIONS["asleep"] = {"eye": None, "mouth": None, "brow": None}
+EXPRESSIONS["effort"] = {"eye": "half", "mouth": "pout", "brow": "angry", "sweat": 1.0}
 VISEMES = ("a", "o", "e", "i", "u")
 
 # Actions the rig can play instead of the old frame packs: name -> length in seconds
 # (None = loops until the caller switches away).
 ACTIONS = {"idle": None, "happy": 2.2, "shocked": 1.9, "thinking": None, "dangling": None,
-           "peek_enter": 2.6, "peek": None, "peek_exit": 1.0}
+           "peek_enter": 2.6, "peek": None, "peek_exit": 1.0,
+           "walk": None, "walk_slow": None,
+           "sleep_enter": 2.8, "sleep_loop": None, "sleep_wake": 2.2,
+           "push_start": 1.4, "push_loop": None, "push_end": 1.3}
 # Peek: horizontal body offsets (canvas px). The old peek packs put the body centre at logical
 # x 570 while peeking and 532 when coming out (see dynamic_pet_widget), i.e. this many canvas px
 # right of the idle centre at the pet's 301 px / 1086 canvas px scale.
@@ -254,8 +260,8 @@ class HagemiRig:
     def _rest_pose() -> dict:
         return {"dx": 0.0, "hop": 0.0, "squash": 0.0, "lean": 0.0, "tilt": 0.0,
                 "arm": {"L": (0.0, 0.0, 0.0), "R": (0.0, 0.0, 0.0)},  # (raise outward, elbow, wrist) deg
-                "legs": (0.0, 0.0), "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
-                "expr": None, "gaze": None, "fx": []}
+                "legs": (0.0, 0.0), "lift": (0.0, 0.0), "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
+                "expr": None, "gaze": None, "gaze_c": None, "closed": 0.0, "fx": []}
 
     def _action_pose(self) -> dict:
         p = self._rest_pose()
@@ -270,7 +276,8 @@ class HagemiRig:
             wave = math.sin(u * 13.0)
             p["arm"] = {"L": (60.0 * env, -25.0 * env, 12.0 * wave * env),
                         "R": (60.0 * env, -25.0 * env, -12.0 * wave * env)}
-            p["legs"] = (6.0 * env * math.sin(u * 11.0), -6.0 * env * math.sin(u * 11.0))
+            spread = 7.0 * env * (0.5 - 0.5 * math.cos(u * 11.0))   # open outward, back to together
+            p["legs"] = (-spread, spread)
             p["tail_amp"], p["tail_freq"] = 1.0 + 1.3 * env, 1.0 + 1.6 * env
             p["ear"] = -6.0 * env
             p["expr"] = "happy"
@@ -309,7 +316,7 @@ class HagemiRig:
         elif a == "dangling":
             env = _ease(u / 0.25)
             kick = math.sin(t * 7.5)
-            p["legs"] = (11.0 * kick * env, -11.0 * kick * env)
+            p["legs"] = (-(6.0 + 5.0 * kick) * env, (6.0 - 5.0 * kick) * env)  # alternate, never crossing
             flail = math.sin(t * 9.0)
             p["arm"] = {"L": ((35.0 + 14.0 * flail) * env, -20.0 * env, 10.0 * flail),
                         "R": ((35.0 - 14.0 * flail) * env, -20.0 * env, -10.0 * flail)}
@@ -323,7 +330,7 @@ class HagemiRig:
                 p["dx"] = PEEK_ENTER_X + (PEEK_HIDE_X - PEEK_ENTER_X) * k
                 step = math.sin(u * 13.0)
                 p["hop"] = 10.0 * abs(step)
-                p["legs"] = (9.0 * step, -9.0 * step)
+                p["lift"] = (14.0 * max(0.0, step), 14.0 * max(0.0, -step))
             elif u < 1.7:
                 p["dx"] = PEEK_HIDE_X
             else:
@@ -344,7 +351,85 @@ class HagemiRig:
             p["tilt"] = -5.0 * (1.0 - k)
             p["hop"] = 22.0 * math.sin(math.pi * min(1.0, u / 0.9))
             step = math.sin(u * 13.0) * (1.0 - k)
-            p["legs"] = (9.0 * step, -9.0 * step)
+            p["lift"] = (14.0 * max(0.0, step), 14.0 * max(0.0, -step))
+        elif a in ("walk", "walk_slow"):
+            # Front-facing trot: feet lift in turn, arms swing against them, body bobs and
+            # leans a little toward where she is heading (the window itself moves sideways).
+            slow = a == "walk_slow"
+            env = _ease(u / 0.3)
+            ph = t * 2 * math.pi * (1.15 if slow else 1.75)
+            st = math.sin(ph)
+            lift = (16.0 if slow else 26.0) * env
+            p["lift"] = (lift * max(0.0, st), lift * max(0.0, -st))
+            p["legs"] = (-4.0 * max(0.0, st) * env, 4.0 * max(0.0, -st) * env)
+            p["hop"] = (6.0 if slow else 11.0) * abs(math.cos(ph)) * env
+            p["lean"] = (2.0 if slow else 3.5) * env
+            sw = (7.0 if slow else 11.0) * st * env
+            p["arm"] = {"L": (sw, -6.0 * env, 0.0), "R": (-sw, -6.0 * env, 0.0)}
+            p["tilt"] = 1.5 * math.sin(ph) * env
+            p["gaze_c"] = (0.55, -0.05)
+            p["tail_amp"], p["tail_freq"] = 1.2, 1.4
+        elif a == "sleep_enter":
+            yawn = _ease(u / 0.5) * _ease((1.6 - u) / 0.4)          # 0.0 - 1.6 s
+            drop = _ease((u - 1.3) / 1.4)                           # head droops, eyes close
+            p["arm"] = {"L": (25.0 * yawn, -35.0 * yawn, 0.0), "R": (25.0 * yawn, -35.0 * yawn, 0.0)}
+            p["hop"] = 8.0 * yawn
+            p["closed"] = max(0.75 * yawn, drop)
+            p["tilt"] = 9.0 * drop
+            p["gaze"] = (0.0, -0.9 * drop) if drop > 0 else None
+            p["ear"] = 10.0 * drop
+            p["tail_amp"], p["tail_freq"] = 1.0 - 0.7 * drop, 1.0 - 0.6 * drop
+            p["expr"] = "yawn" if yawn > 0.3 else ("asleep" if drop > 0.5 else None)
+        elif a == "sleep_loop":
+            br = math.sin(t * 2 * math.pi / 4.2)
+            p["closed"] = 1.0
+            p["tilt"] = 9.0 + 1.5 * br
+            p["gaze"] = (0.0, -0.9)
+            p["squash"] = 0.008 * br
+            p["lean"] = 0.8 * br
+            p["ear"] = 10.0
+            p["tail_amp"], p["tail_freq"] = 0.3, 0.4
+            p["expr"] = "asleep"
+            z = (t * 0.45) % 1.0
+            p["fx"] = [("fx_zzz", 640.0 + 50.0 * z, 260.0 - 120.0 * z, math.sin(math.pi * z), 0.7 + 0.5 * z)]
+        elif a == "sleep_wake":
+            wake = _ease(u / 0.5)                                   # eyes open, head lifts
+            stretch = _ease((u - 0.35) / 0.45) * _ease((1.9 - u) / 0.5)
+            p["closed"] = 1.0 - wake
+            p["tilt"] = 9.0 * (1.0 - wake)
+            p["gaze"] = (0.0, -0.9 * (1.0 - wake) + 0.5 * stretch)
+            p["arm"] = {"L": (95.0 * stretch, -15.0 * stretch, 10.0 * stretch),
+                        "R": (95.0 * stretch, -15.0 * stretch, 10.0 * stretch)}
+            p["hop"] = 14.0 * stretch
+            p["squash"] = -0.03 * stretch
+            p["ear"] = 10.0 * (1.0 - wake) - 6.0 * stretch
+            p["expr"] = "happy" if stretch > 0.4 else None
+        elif a in ("push_start", "push_loop", "push_end"):
+            # She faces the window (canvas +x), leans in and holds out the arm on that side.
+            if a == "push_start":
+                k = _ease(u / 1.2)
+                strain = _ease((u - 0.9) / 0.5)
+            elif a == "push_loop":
+                k, strain = 1.0, 1.0
+            else:
+                k = 1.0 - _ease(u / 0.9)
+                strain = 1.0 - _ease(u / 0.4)
+            shake = 1.4 * math.sin(t * 15.0) * strain
+            p["lean"] = 7.0 * k + shake
+            p["arm"] = {"L": (82.0 * k + 3.0 * math.sin(t * 15.0) * strain, -12.0 * k, -18.0 * k),
+                        "R": (12.0 * k, -10.0 * k, 0.0)}
+            if a == "push_loop":
+                ph = t * 2 * math.pi * 0.9
+                st = math.sin(ph)
+                p["lift"] = (14.0 * max(0.0, st), 14.0 * max(0.0, -st))
+            p["legs"] = (-4.0 * k, 9.0 * k)          # back leg braced
+            p["gaze_c"] = (0.7, -0.05)
+            p["tail_amp"], p["tail_freq"] = 1.0 + 0.4 * strain, 1.0 + 0.8 * strain
+            p["ear"] = -6.0 * strain
+            if strain > 0.3:
+                p["expr"] = "effort"
+            elif a == "push_end" and u > 0.5:
+                p["expr"] = "happy"
         return p
 
     # ------------------------------------------------------------------ events
@@ -381,9 +466,14 @@ class HagemiRig:
         # Action pose for this frame
         self.action_t += dt
         pz = self.pose = self._action_pose()
-        self.leg_l_angle, self.leg_r_angle = pz["legs"]
+        # Legs only ever swing outward from the hips (leg_L: <= 0 deg, leg_R: >= 0 deg) so the
+        # feet never cross, whatever an action asks for.
+        self.leg_l_angle = min(0.0, pz["legs"][0])
+        self.leg_r_angle = max(0.0, pz["legs"][1])
 
         # Gaze: irises lead, head follows more slowly with a smaller range.
+        if pz["gaze_c"] is not None:  # canvas-space look direction (toward where she faces)
+            pz["gaze"] = (pz["gaze_c"][0] * (-1.0 if self.facing_left else 1.0), pz["gaze_c"][1])
         tx, ty = pz["gaze"] if pz["gaze"] is not None else self.gaze_target
         self.gx = _smooth(self.gx, tx, 14.0, dt)
         self.gy = _smooth(self.gy, ty, 14.0, dt)
@@ -596,7 +686,7 @@ class HagemiRig:
 
         mouth_open = max(0.0, min(1.0, self.mouth))
         happy = self.pat_amt
-        openness = min(self.blink, 1.0 - happy)
+        openness = min(self.blink, 1.0 - happy, 1.0 - pose["closed"])
         parts = self.parts
         chain = {}  # v2 joint chains: id -> canvas transform (before `base`)
 
@@ -685,7 +775,8 @@ class HagemiRig:
                 self._draw(painter, pid, head_layer("back_hair", extra))
             elif pid in ("leg_L", "leg_R"):
                 ang = self.leg_l_angle if pid == "leg_L" else self.leg_r_angle
-                self._draw(painter, pid, _about(*piv(pid), rot=ang) * body)
+                lift = pose["lift"][0 if pid == "leg_L" else 1]
+                self._draw(painter, pid, _move(0, -lift) * _about(*piv(pid), rot=ang) * body)
             elif pid in ("skirt_front", "skirt_back"):
                 k = 1.0 if pid == "skirt_front" else 0.8
                 self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * k,
@@ -702,7 +793,7 @@ class HagemiRig:
             elif pid in ("charm_skirt_L", "charm_skirt_R"):
                 self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 3.0) * body)
             elif pid == "charm_thigh":
-                self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 4.0)
+                self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 4.0) * _move(0, -pose["lift"][1])
                            * _about(*piv("leg_R"), rot=self.leg_r_angle) * body)
             elif pid == "whale_tail":
                 pv = self.parts[pid]["pivot"]

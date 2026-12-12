@@ -61,7 +61,9 @@ RIG_CENTER_X, RIG_TOP_Y, RIG_FEET_Y = 432.0, 34.0, 1120.0
 RIG_TO_LOGICAL = 301.0 / (RIG_FEET_Y - RIG_TOP_Y)
 RIG_HEAD_BOTTOM_Y = 560.0  # clicks above this canvas y count as a head pat
 # Actions the real-time rig plays instead of decoding their frame packs (config: live2d_rt_actions)
-RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit"}
+RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
+               "walk", "walk_slow", "sleep_enter", "sleep_loop", "sleep_wake",
+               "push_start", "push_loop", "push_end"}
 
 
 def resolve_idle_style(raw) -> str:
