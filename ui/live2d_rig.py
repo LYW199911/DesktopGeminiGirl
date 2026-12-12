@@ -1,13 +1,19 @@
 """
 Native Qt layered-part renderer for the 哈Gemi character pack (prototype).
 
-Draws the 24 RGBA layers of ``assets/live2d_rig/hagemi`` in real time with QPainter:
+Draws the RGBA layers of the 哈Gemi pack in real time with QPainter:
 breathing, blinking, gaze follow (iris clipped by the eye white), head turn via layer
 parallax, spring-driven hair / tail / ears, mouth open for speech, and a head-pat
 reaction. No browser engine is involved, so the memory cost is just the part textures,
 pre-scaled to the size they are shown at.
 
 The pack's rig.json is used only for part placement (bounds, pivots, z-order).
+
+Two pack layouts are understood:
+- v1 (assets/live2d_rig/hagemi): 24 layers, body / arms / tail / back hair in one piece each.
+- v2 (assets/live2d_rig/hagemi_v2, built by tools/rig_proto/import_parts.py): torso, front and
+  back skirt, two legs, arms as shoulder -> elbow -> wrist chains, a three-segment tail and back
+  hair split into centre / left / right, plus overlays such as a blush.
 """
 from __future__ import annotations
 
@@ -19,9 +25,10 @@ import random
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QTransform
 
-PACK_DIR_DEFAULT = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "live2d_rig", "hagemi"
-)
+_RIG_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "live2d_rig")
+PACK_DIR_V1 = os.path.join(_RIG_ROOT, "hagemi")
+PACK_DIR_V2 = os.path.join(_RIG_ROOT, "hagemi_v2")
+PACK_DIR_DEFAULT = PACK_DIR_V2 if os.path.exists(os.path.join(PACK_DIR_V2, "rig.json")) else PACK_DIR_V1
 
 # Canvas-space box that contains the whole character (rig canvas is 864x1152).
 CHAR_BOX = QRectF(44, 24, 794, 1106)
@@ -97,6 +104,7 @@ class HagemiRig:
         self.pack_dir = pack_dir
         self.parts = {p["id"]: p for p in rig["parts"] if p.get("visible", True)}
         self.order = [p["id"] for p in sorted(self.parts.values(), key=lambda p: p["zIndex"])]
+        self.overlays = {pid for pid, p in self.parts.items() if p.get("overlay")}
         self.neck = QPointF(*rig["neckPivot"])
         self._src = {}      # id -> QImage at full resolution (released after scaling)
         self._pix = {}      # id -> QPixmap pre-scaled to the current pixel scale
@@ -127,6 +135,15 @@ class HagemiRig:
         self.ear_l = Spring(160.0, 11.0)
         self.ear_r = Spring(160.0, 11.0)
         self.roll = Spring(40.0, 9.0)
+        # v2 extras: side locks of the back hair, tail segments, skirt
+        self.hair_l = Spring(38.0, 4.5)
+        self.hair_r = Spring(38.0, 4.5)
+        self.tail2 = Spring(34.0, 3.6)
+        self.tail3 = Spring(40.0, 3.8)
+        self.skirt = Spring(60.0, 6.0)
+        self.leg_l_angle = 0.0   # hip rotation (deg), driven by actions such as dangling / walking
+        self.leg_r_angle = 0.0
+        self.blush_level = 0.0
         self.breath = 0.0
         self.sway = 0.0
         self.pat_amt = 0.0
@@ -170,6 +187,11 @@ class HagemiRig:
     def bump(self, vx: float, vy: float):
         """Feed window motion (px/s, screen space) into the hair/tail springs."""
         f = max(-1.0, min(1.0, vx / 900.0))
+        self.hair_l.v -= f * 11.0
+        self.hair_r.v -= f * 11.0
+        self.tail2.v -= f * 10.0
+        self.tail3.v -= f * 12.0
+        self.skirt.v -= f * 6.0
         self.hair.v -= f * 9.0
         self.bangs.v -= f * 5.0
         self.tail.v -= f * 14.0
@@ -254,6 +276,13 @@ class HagemiRig:
         ear_base = pat_amt * 14.0
         self.ear_l.step(ear_base + (12.0 * twitch if self._ear_side > 0 else 0.0), dt)
         self.ear_r.step(-ear_base - (12.0 * twitch if self._ear_side < 0 else 0.0), dt)
+        # v2: side locks swing a little out of phase; tail segments follow the root with a lag
+        # (whip); the skirt lags the body sway.
+        self.hair_l.step(-self.roll.x * 0.45 + 0.9 * math.sin(t * 1.15 + 0.4), dt)
+        self.hair_r.step(-self.roll.x * 0.45 + 0.9 * math.sin(t * 1.15 + 2.0), dt)
+        self.tail2.step(self.tail.x * 0.85, dt)
+        self.tail3.step(self.tail2.x * 0.95, dt)
+        self.skirt.step(-0.6 * self.sway, dt)
         self.pat_amt = pat_amt
 
     # ------------------------------------------------------------------ draw
@@ -374,9 +403,53 @@ class HagemiRig:
         mouth_open = max(0.0, min(1.0, self.mouth))
         happy = self.pat_amt
         openness = min(self.blink, 1.0 - happy)
+        parts = self.parts
+        chain = {}  # v2 joint chains: id -> canvas transform (before `base`)
+
+        def pv(pid):
+            return parts[pid]["pivot"]
+
+        def arm_chain(side):
+            s = 1.0 if side == "L" else -1.0
+            ph = 0.0 if s > 0 else 1.7
+            up, lo, hd = "arm_%s_upper" % side, "arm_%s_lower" % side, "hand_%s_open" % side
+            ru = s * (-1.2 * breath + 0.8 * math.sin(self.t * 1.05 + ph))
+            rl = s * (0.9 * math.sin(self.t * 1.05 + ph + 0.7) - 0.6 * breath)
+            rh = s * 1.6 * math.sin(self.t * 1.05 + ph + 1.3)
+            u = _about(*pv(up), rot=ru) * _move(0, -2.0 * breath) * body_t
+            l = _about(*pv(lo), rot=rl) * u
+            chain[up], chain[lo], chain[hd] = u, l, _about(*pv(hd), rot=rh) * l
+
+        if "tail_1" in parts:
+            t1 = _about(*pv("tail_1"), rot=self.tail.x * 0.6) * body_t
+            t2 = _about(*pv("tail_2"), rot=self.tail2.x * 0.7) * t1 if "tail_2" in parts else t1
+            t3 = _about(*pv("tail_3"), rot=self.tail3.x * 0.8) * t2 if "tail_3" in parts else t2
+            chain.update({"tail_1": t1, "tail_2": t2, "tail_3": t3})
+        for side in ("L", "R"):
+            if "arm_%s_upper" % side in parts:
+                arm_chain(side)
 
         for pid in self.order:
-            if pid == "whale_tail":
+            if pid in self.overlays:
+                if pid == "blush":
+                    level = max(happy, self.blush_level)
+                    if level > 0.01:
+                        self._draw(painter, pid, head_layer("face_base"), 0.9 * level)
+                continue
+            if pid in chain:
+                self._draw(painter, pid, chain[pid] * base)
+            elif pid in ("back_hair_center", "back_hair_L", "back_hair_R"):
+                extra = _about(*pv(pid), rot=self.hair.x + (self.hair_l.x if pid == "back_hair_L" else
+                                                             self.hair_r.x if pid == "back_hair_R" else 0.0))
+                self._draw(painter, pid, head_layer("back_hair", extra))
+            elif pid in ("leg_L", "leg_R"):
+                ang = self.leg_l_angle if pid == "leg_L" else self.leg_r_angle
+                self._draw(painter, pid, _about(*pv(pid), rot=ang) * body)
+            elif pid in ("skirt_front", "skirt_back"):
+                k = 1.0 if pid == "skirt_front" else 0.8
+                self._draw(painter, pid, _about(*pv(pid), rot=self.skirt.x * k,
+                                                sx=1.0 + 0.006 * breath) * body)
+            elif pid == "whale_tail":
                 pv = self.parts[pid]["pivot"]
                 self._draw(painter, pid, _about(pv[0], pv[1], rot=self.tail.x) * body)
             elif pid == "back_hair":
