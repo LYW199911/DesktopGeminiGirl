@@ -21,7 +21,7 @@
    790.0
   ],
   "knee_far": [
-   484.0,
+   525.0,
    945.0
   ],
   "ankle_far": [
@@ -201,80 +201,80 @@
    }
   },
   {
-   "id": "thigh_far",
+   "id": "foot_far",
    "zIndex": 8,
    "overlay": false,
    "bounds": {
-    "x": 430,
-    "y": 751,
-    "w": 115,
-    "h": 218
+    "x": 472,
+    "y": 1026,
+    "w": 137,
+    "h": 92
    }
   },
   {
-   "id": "shin_far",
+   "id": "thigh_far",
    "zIndex": 9,
    "overlay": false,
    "bounds": {
     "x": 472,
-    "y": 939,
-    "w": 127,
-    "h": 121
+    "y": 749,
+    "w": 117,
+    "h": 236
    }
   },
   {
-   "id": "foot_far",
+   "id": "shin_far",
    "zIndex": 10,
    "overlay": false,
    "bounds": {
-    "x": 472,
-    "y": 1031,
-    "w": 137,
-    "h": 87
+    "x": 473,
+    "y": 914,
+    "w": 126,
+    "h": 146
+   }
+  },
+  {
+   "id": "foot_near",
+   "zIndex": 11,
+   "overlay": false,
+   "bounds": {
+    "x": 324,
+    "y": 1034,
+    "w": 135,
+    "h": 94
+   }
+  },
+  {
+   "id": "thigh_near",
+   "zIndex": 12,
+   "overlay": false,
+   "bounds": {
+    "x": 353,
+    "y": 743,
+    "w": 128,
+    "h": 234
+   }
+  },
+  {
+   "id": "shin_near",
+   "zIndex": 13,
+   "overlay": false,
+   "bounds": {
+    "x": 305,
+    "y": 905,
+    "w": 147,
+    "h": 165
    }
   },
   {
    "id": "skirt_back",
-   "zIndex": 11,
+   "zIndex": 14,
    "overlay": false,
    "bounds": {
     "x": 258,
     "y": 675,
     "w": 394,
     "h": 291
-   }
-  },
-  {
-   "id": "foot_near",
-   "zIndex": 12,
-   "overlay": false,
-   "bounds": {
-    "x": 310,
-    "y": 1037,
-    "w": 149,
-    "h": 91
-   }
-  },
-  {
-   "id": "thigh_near",
-   "zIndex": 13,
-   "overlay": false,
-   "bounds": {
-    "x": 350,
-    "y": 745,
-    "w": 129,
-    "h": 227
-   }
-  },
-  {
-   "id": "shin_near",
-   "zIndex": 14,
-   "overlay": false,
-   "bounds": {
-    "x": 305,
-    "y": 927,
-    "w": 149,
-    "h": 143
    }
   },
   {
@@ -316,9 +316,9 @@
    "overlay": false,
    "bounds": {
     "x": 278,
-    "y": 136,
+    "y": 256,
     "w": 367,
-    "h": 462
+    "h": 342
    }
   },
   {
@@ -520,8 +520,19 @@
    }
   },
   {
-   "id": "ahoge",
+   "id": "ear_near",
    "zIndex": 37,
+   "overlay": false,
+   "bounds": {
+    "x": 270,
+    "y": 65,
+    "w": 194,
+    "h": 257
+   }
+  },
+  {
+   "id": "ahoge",
+   "zIndex": 38,
    "overlay": false,
    "bounds": {
     "x": 454,
@@ -532,24 +543,13 @@
   },
   {
    "id": "bangs_front",
-   "zIndex": 38,
+   "zIndex": 39,
    "overlay": false,
    "bounds": {
     "x": 255,
     "y": 132,
     "w": 439,
     "h": 525
-   }
-  },
-  {
-   "id": "ear_near",
-   "zIndex": 39,
-   "overlay": false,
-   "bounds": {
-    "x": 270,
-    "y": 65,
-    "w": 175,
-    "h": 234
    }
   },
   {

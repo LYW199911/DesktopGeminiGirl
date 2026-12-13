@@ -63,8 +63,52 @@ class EdgeSpeaker:
         self._stop_event = threading.Event()
         self._current_process: Optional[subprocess.Popen] = None
         self.on_start = None  # Callback signature: Callable[[int], None] -> duration_ms
+        self.last_speech_active_ms: int = 0
         self._worker_thread = threading.Thread(target=self._tts_worker_loop, daemon=True)
         self._worker_thread.start()
+
+    def is_playing(self) -> bool:
+        """Returns True while TTS audio playback is still actively running."""
+        if IS_WIN and winmm:
+            try:
+                buf = ctypes.create_unicode_buffer(128)
+                winmm.mciSendStringW(f"status {self._current_alias} mode", buf, 128, None)
+                return buf.value.strip().lower() == "playing"
+            except Exception:
+                return False
+        proc = self._current_process
+        if proc is not None:
+            return proc.poll() is None
+        return False
+
+    def _estimate_active_speech_ms(self, filepath: str, duration_ms: int) -> int:
+        """Estimates active speech length excluding trailing silence so lip-sync stops on time."""
+        dur = max(0, int(duration_ms))
+        if dur <= 0:
+            return 0
+        try:
+            with open(filepath, "rb") as f:
+                sig = f.read(4)
+            if sig == b"RIFF":
+                import wave
+                import numpy as np
+                with wave.open(filepath, "rb") as wf:
+                    rate = wf.getframerate()
+                    channels = wf.getnchannels()
+                    sampwidth = wf.getsampwidth()
+                    if rate > 0 and sampwidth == 2:
+                        raw = wf.readframes(wf.getnframes())
+                        arr = np.frombuffer(raw, dtype=np.int16)
+                        if channels > 1:
+                            arr = arr.reshape(-1, channels).max(axis=1)
+                        loud = np.where(np.abs(arr) > 400)[0]
+                        if len(loud):
+                            last_ms = int(loud[-1] * 1000 / rate)
+                            return min(dur, last_ms + 80)
+        except Exception:
+            pass
+        # MP3 / Edge-TTS typically appends ~650-850ms of trailing silence
+        return max(min(dur, 300), dur - 650)
 
     def update_config(
         self,
@@ -388,6 +432,7 @@ class EdgeSpeaker:
         duration_ms = 0
         if self.volume <= 0:
             duration_ms = self._get_audio_duration_ms(filepath, text=text)
+            self.last_speech_active_ms = self._estimate_active_speech_ms(filepath, duration_ms)
             if self.on_start:
                 self.on_start(duration_ms)
             return
@@ -473,6 +518,7 @@ class EdgeSpeaker:
                     print(f"[TTS] Linux {player} Error: {e}", flush=True)
 
         # Notify callback that playback has started with the detected audio duration
+        self.last_speech_active_ms = self._estimate_active_speech_ms(filepath, duration_ms)
         if callable(self.on_start):
             try:
                 self.on_start(duration_ms)

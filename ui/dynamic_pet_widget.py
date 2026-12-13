@@ -28,6 +28,7 @@ ACTION_DEFS = {
     "shocked": {"file": "被吓一跳", "loop": False, "title": "被吓一跳"},
     "walk": {"file": "漫步走路", "loop": True, "title": "轻快快走"},
     "walk_slow": {"file": "漫步慢走", "loop": True, "title": "悠闲慢走"},
+    "ninja_run": {"file": "漫步走路", "loop": True, "title": "忍者疾跑"},
     "jetpack_start": {"file": "喷气背包-起飞准备", "loop": False, "title": "喷气起飞"},
     "jetpack_fly": {"file": "喷气背包-飞行循环", "loop": True, "title": "喷气飞行"},
     "jetpack_end": {"file": "喷气背包-降落收起", "loop": False, "title": "喷气降落"},
@@ -62,7 +63,7 @@ RIG_TO_LOGICAL = 301.0 / (RIG_FEET_Y - RIG_TOP_Y)
 RIG_HEAD_BOTTOM_Y = 560.0  # clicks above this canvas y count as a head pat
 # Actions the real-time rig plays instead of decoding their frame packs (config: live2d_rt_actions)
 RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
-               "walk", "walk_slow", "sleep_enter", "sleep_loop", "sleep_wake",
+               "walk", "walk_slow", "ninja_run", "sleep_enter", "sleep_loop", "sleep_wake",
                "push_start", "push_loop", "push_end"}
 
 
@@ -158,7 +159,11 @@ class DynamicDesktopPetWidget(QWidget):
         self._rig = None            # HagemiRig when the real-time idle style is active
         self._rig_last_pos = None
         self._speak_until = 0.0
+        self._speak_started_at = 0.0
+        self._is_audio_playing_fn = None
         self._syllable_t = 0.0
+        self._last_gaze_cursor = None
+        self._last_gaze_move_t = 0.0
         self._curious_reset_timer = QTimer(self)
         self._curious_reset_timer.setSingleShot(True)
         self._curious_reset_timer.timeout.connect(self._reset_curious_thinking)
@@ -363,6 +368,9 @@ class DynamicDesktopPetWidget(QWidget):
             lx = self.width() - lx
         eye = self.mapToGlobal(QPoint(int(lx), int(15 + ey * sf)))
         cur = QCursor.pos()
+        if not self._cursor_gaze_active(cur):
+            self._gaze_idx = gp["center"]
+            return
         dx, dy = cur.x() - eye.x(), cur.y() - eye.y()
         # Soft saturation: near the face the eyes move a little, far away they hit the corner
         nx = dx / (abs(dx) + 260.0)
@@ -433,9 +441,31 @@ class DynamicDesktopPetWidget(QWidget):
         t.translate(-RIG_CENTER_X, -RIG_FEET_Y)
         return t
 
+    def set_audio_playing_checker(self, fn):
+        """Registers a zero-arg callable returning True while TTS audio is actively playing."""
+        self._is_audio_playing_fn = fn
+
     def set_speaking(self, duration_ms: int):
-        """TTS playback started: move the mouth for roughly the clip length."""
-        self._speak_until = time.perf_counter() + max(0, int(duration_ms)) / 1000.0
+        """TTS playback started: move the mouth for roughly the active speech length."""
+        now = time.perf_counter()
+        self._speak_started_at = now
+        self._speak_until = now + max(0, int(duration_ms)) / 1000.0
+
+    def stop_speaking(self):
+        """Immediately closes the mouth when TTS audio finishes."""
+        self._speak_until = 0.0
+        if self._rig is not None:
+            self._rig.talk_level = 0.0
+
+    def _cursor_gaze_active(self, cur: QPoint, idle_sec: float = 5.0) -> bool:
+        """Returns True if the cursor moved within `idle_sec` (with 2px jitter deadzone)."""
+        now = time.perf_counter()
+        last = getattr(self, "_last_gaze_cursor", None)
+        if last is None or abs(cur.x() - last.x()) > 2 or abs(cur.y() - last.y()) > 2:
+            self._last_gaze_cursor = QPoint(cur.x(), cur.y())
+            self._last_gaze_move_t = now
+            return True
+        return (now - getattr(self, "_last_gaze_move_t", 0.0)) < idle_sec
 
     def _step_rig(self, dt: float):
         rig = self._rig
@@ -445,24 +475,36 @@ class DynamicDesktopPetWidget(QWidget):
         rig.facing_left = self._facing_left
         # Gaze: same soft saturation as the pre-rendered overlay, but continuous
         if bool(self.config_mgr.get("live2d_gaze_follow", True)) and not self.is_dragging:
-            c = self._rig_transform().map(QPointF(
-                (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0,
-                (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
-            lx = self.width() - c.x() if self._facing_left else c.x()
-            eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
             cur = QCursor.pos()
-            dx, dy = cur.x() - eye.x(), eye.y() - cur.y()
-            gx = max(-1.0, min(1.0, dx / (abs(dx) + 260.0) * 1.15))
-            gy = max(-1.0, min(1.0, dy / (abs(dy) + 200.0) * 1.15))
-            rig.gaze_target = (gx, gy)
+            if self._cursor_gaze_active(cur):
+                c = self._rig_transform().map(QPointF(
+                    (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0,
+                    (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
+                lx = self.width() - c.x() if self._facing_left else c.x()
+                eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
+                dx, dy = cur.x() - eye.x(), eye.y() - cur.y()
+                gx = max(-1.0, min(1.0, dx / (abs(dx) + 260.0) * 1.15))
+                gy = max(-1.0, min(1.0, dy / (abs(dy) + 200.0) * 1.15))
+                rig.gaze_target = (gx, gy)
+            else:
+                rig.gaze_target = (0.0, 0.0)
         else:
             rig.gaze_target = (0.0, 0.0)
-        # Mouth: syllable-like flaps while TTS is playing
-        if time.perf_counter() < self._speak_until:
-            self._syllable_t -= dt
-            if self._syllable_t <= 0:
-                self._syllable_t = random.uniform(0.08, 0.19)
-                rig.talk_level = random.choice((0.0, 0.3, 0.55, 0.8, 1.0))
+        # Mouth: syllable-like flaps while TTS is actively playing
+        now_t = time.perf_counter()
+        if now_t < self._speak_until:
+            if (
+                callable(self._is_audio_playing_fn)
+                and now_t - self._speak_started_at > 0.25
+                and not self._is_audio_playing_fn()
+            ):
+                self._speak_until = 0.0
+                rig.talk_level = 0.0
+            else:
+                self._syllable_t -= dt
+                if self._syllable_t <= 0:
+                    self._syllable_t = random.uniform(0.08, 0.19)
+                    rig.talk_level = random.choice((0.0, 0.3, 0.55, 0.8, 1.0))
         else:
             rig.talk_level = 0.0
         # Window motion (perched on a moving window, etc.) swings hair and tail
@@ -873,7 +915,7 @@ class DynamicDesktopPetWidget(QWidget):
         """Immediately stop any active window carry/push or perch state."""
         self._carry_state = None
         self._perched_hwnd = 0
-        if self.current_action_key in ("walk", "walk_slow", "jetpack_fly"):
+        if self.current_action_key in ("walk", "walk_slow", "ninja_run", "jetpack_fly"):
             self.set_action("idle")
 
     def trigger_window_carry(self) -> bool:
@@ -1043,7 +1085,12 @@ class DynamicDesktopPetWidget(QWidget):
         elif abs(dx) > 12:
             self._nav_state = "walking"
             self._nav_target = (int(target_x), self.y())
-            self._nav_walk_action = "walk" if abs(dx) > 260 else "walk_slow"
+            if abs(dx) > 520 or (abs(dx) > 320 and random.random() < 0.25):
+                self._nav_walk_action = "ninja_run"
+            elif abs(dx) > 260:
+                self._nav_walk_action = "walk"
+            else:
+                self._nav_walk_action = "walk_slow"
             self.set_action(self._nav_walk_action)
         else:
             self._nav_state = None
@@ -1167,7 +1214,7 @@ class DynamicDesktopPetWidget(QWidget):
                 if self.bubble.isVisible():
                     bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                     self.bubble.move(bx, by)
-            elif self._nav_state == "walking" and self.current_action_key in ("walk", "walk_slow"):
+            elif self._nav_state == "walking" and self.current_action_key in ("walk", "walk_slow", "ninja_run"):
                 dx = tx - self._nav_fx
                 if abs(dx) <= 2.5:
                     self.move(tx, self.y())
@@ -1187,7 +1234,7 @@ class DynamicDesktopPetWidget(QWidget):
                     if rect is not None:
                         self.focus_arrived.emit(rect)
                 else:
-                    step_speed = 1.5 if self._nav_walk_action == "walk" else 0.55
+                    step_speed = 4.6 if self._nav_walk_action == "ninja_run" else (1.5 if self._nav_walk_action == "walk" else 0.55)
                     self._nav_fx += step_speed if dx > 0 else -step_speed
                     self._facing_left = dx < 0
                     self.move(int(round(self._nav_fx)), self.y())
@@ -1195,10 +1242,10 @@ class DynamicDesktopPetWidget(QWidget):
                         bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                         self.bubble.move(bx, by)
         # Occasional wandering: mostly standing still (idle), occasionally strolling or flying to a focus spot
-        elif not self._carry_state and not getattr(self, "_is_sleeping_anim", False) and not getattr(self, "_is_peeking", False) and (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow"):
+        elif not self._carry_state and not getattr(self, "_is_sleeping_anim", False) and not getattr(self, "_is_peeking", False) and (walk_on or fly_on) and not self.is_dragging and self.current_action_key in ("idle", "walk", "walk_slow", "ninja_run"):
             if self._wander_pause_ticks > 0:
                 self._wander_pause_ticks -= 1
-                if self.current_action_key in ("walk", "walk_slow"):
+                if self.current_action_key in ("walk", "walk_slow", "ninja_run"):
                     self.set_action("idle")
                 if self._wander_pause_ticks == 0:
                     screen_obj = self.screen() or QApplication.primaryScreen()
@@ -1228,9 +1275,9 @@ class DynamicDesktopPetWidget(QWidget):
                                 self._wander_pause_ticks = random.randint(900, 1800)
             else:
                 self._wander_pause_ticks = random.randint(900, 2100)
-                if self.current_action_key in ("walk", "walk_slow"):
+                if self.current_action_key in ("walk", "walk_slow", "ninja_run"):
                     self.set_action("idle")
-        elif self.current_action_key in ("walk", "walk_slow") and not self._nav_state:
+        elif self.current_action_key in ("walk", "walk_slow", "ninja_run") and not self._nav_state:
             self.set_action("idle")
 
         now = time.perf_counter()
@@ -1318,8 +1365,13 @@ class DynamicDesktopPetWidget(QWidget):
             self.scale_x_ease = 1.0 - breath * 0.6
             self.target_tilt = math.sin(self.time_counter * 1.8) * 1.2
         else:
-            self.scale_y_ease = 1.06
-            self.scale_x_ease = 0.94
+            if self._rig_active():
+                # Real-time rig handles subtle hanging stretch internally; avoid double-thinning
+                self.scale_y_ease = 1.0
+                self.scale_x_ease = 1.0
+            else:
+                self.scale_y_ease = 1.015
+                self.scale_x_ease = 0.985
             self.target_tilt = max(-22.0, min(22.0, -self.velocity_x * 0.8))
 
         if not (getattr(self, "_is_peeking", False) or self.current_action_key in ("peek_enter", "peek", "peek_exit")):

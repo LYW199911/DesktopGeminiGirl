@@ -173,6 +173,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 QTimer.singleShot(1800, self._show_qq_group_popup)
 
     def _bind_pet_signals(self, pet):
+        if hasattr(pet, "set_audio_playing_checker"):
+            pet.set_audio_playing_checker(self.speaker.is_playing)
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
         pet.user_replied.connect(self.handle_user_reply)
@@ -643,7 +645,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         target_ms = max(base_ms, duration_ms + 1800)
         self.pet.bubble.extend_duration(target_ms)
         if hasattr(self.pet, "set_speaking"):
-            self.pet.set_speaking(duration_ms)  # lip flaps for the real-time Live2D idle
+            active_ms = getattr(self.speaker, "last_speech_active_ms", 0) or max(0, duration_ms - 650)
+            self.pet.set_speaking(active_ms)  # lip flaps trimmed to active speech length
 
     def toggle_tts(self):
         status = self.speaker.toggle()

@@ -390,7 +390,7 @@
     "x": 187,
     "y": 95,
     "w": 177,
-    "h": 226
+    "h": 250
    },
    "origin": "v1",
    "pivot": [
@@ -407,7 +407,7 @@
     "x": 498,
     "y": 94,
     "w": 179,
-    "h": 230
+    "h": 254
    },
    "origin": "v1",
    "pivot": [
@@ -877,6 +877,21 @@
    "parent": "head"
   },
   {
+   "id": "brow_R",
+   "zIndex": 49,
+   "overlay": false,
+   "bounds": {
+    "x": 327,
+    "y": 327,
+    "w": 59,
+    "h": 20
+   },
+   "pivot": [
+    352.0,
+    338.0
+   ]
+  },
+  {
    "id": "mouth_pout",
    "zIndex": 50,
    "bounds": {
@@ -892,6 +907,21 @@
    ],
    "overlay": true,
    "parent": "head"
+  },
+  {
+   "id": "brow_L",
+   "zIndex": 50,
+   "overlay": false,
+   "bounds": {
+    "x": 479,
+    "y": 323,
+    "w": 59,
+    "h": 20
+   },
+   "pivot": [
+    508.0,
+    336.0
+   ]
   },
   {
    "id": "brow_R_up",

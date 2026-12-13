@@ -23,17 +23,17 @@ import os
 import random
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QTransform
+from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QTransform
 
 _RIG_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "live2d_rig")
 PACK_DIR_V1 = os.path.join(_RIG_ROOT, "hagemi")
 PACK_DIR_V2 = os.path.join(_RIG_ROOT, "hagemi_v2")
 # Side view (3/4, facing +x) used while walking, built by tools/rig_proto/import_side_parts.py
 PACK_DIR_SIDE = os.path.join(_RIG_ROOT, "hagemi_side")
-SIDE_ACTIONS = ("walk", "walk_slow")
-# Default ground speed (canvas px/s) of the two walks at the default pet size; the widget
+SIDE_ACTIONS = ("walk", "walk_slow", "ninja_run")
+# Default ground speed (canvas px/s) of the walks at the default pet size; the widget
 # reports the real one in HagemiRig.ground_speed. Leg length (hip to sole) for the stride maths.
-SIDE_WALK_SPEED = {"walk": 660.0, "walk_slow": 240.0}
+SIDE_WALK_SPEED = {"walk": 660.0, "walk_slow": 240.0, "ninja_run": 1650.0}
 SIDE_LEG_LEN = 350.0
 PACK_DIR_DEFAULT = PACK_DIR_V2 if os.path.exists(os.path.join(PACK_DIR_V2, "rig.json")) else PACK_DIR_V1
 
@@ -44,12 +44,12 @@ FEET_Y = 1124.0
 # Head-turn parallax depth per layer (canvas px of shift at full turn). Positive moves
 # with the turn direction (closer to the viewer), negative moves against it.
 DEPTH_X = {
-    "back_hair": -12.0, "head_fin_L": -7.0, "head_fin_R": -7.0, "face_base": 0.0,
+    "back_hair": -5.0, "head_fin_L": 4.0, "head_fin_R": 4.0, "face_base": 0.0,
     "eye": 16.0, "brow": 16.0, "mouth": 11.0, "hair_bangs": 20.0,
     "bun": -3.0, "hair_side": 15.0, "ahoge": 8.0,
 }
 DEPTH_Y = {
-    "back_hair": -6.0, "head_fin_L": -9.0, "head_fin_R": -9.0, "face_base": 0.0,
+    "back_hair": -6.0, "head_fin_L": 0.0, "head_fin_R": 0.0, "face_base": 0.0,
     "eye": 6.0, "brow": 7.0, "mouth": 4.0, "hair_bangs": 9.0,
     "bun": -6.0, "hair_side": 6.0, "ahoge": -4.0,
 }
@@ -67,13 +67,14 @@ EXPRESSIONS["think"] = {"eye": None, "mouth": "pout", "brow": None}
 EXPRESSIONS["yawn"] = {"eye": None, "mouth": "o", "brow": None}
 EXPRESSIONS["asleep"] = {"eye": None, "mouth": None, "brow": None}
 EXPRESSIONS["effort"] = {"eye": "half", "mouth": "pout", "brow": "angry", "sweat": 1.0}
+EXPRESSIONS["helpless"] = {"eye": "half", "mouth": "pout", "brow": "worry", "sweat": 1.0}
 VISEMES = ("a", "o", "e", "i", "u")
 
 # Actions the rig can play instead of the old frame packs: name -> length in seconds
 # (None = loops until the caller switches away).
 ACTIONS = {"idle": None, "happy": 2.2, "shocked": 1.9, "thinking": None, "dangling": None,
            "peek_enter": 2.6, "peek": None, "peek_exit": 1.0,
-           "walk": None, "walk_slow": None,
+           "walk": None, "walk_slow": None, "ninja_run": None,
            "sleep_enter": 2.8, "sleep_loop": None, "sleep_wake": 2.2,
            "push_start": 1.4, "push_loop": None, "push_end": 1.3}
 # Peek: horizontal body offsets (canvas px). The old peek packs put the body centre at logical
@@ -219,6 +220,9 @@ class HagemiRig:
         self.action = "idle"
         self.action_t = 0.0
         self._tail_ph = 0.0
+        self._side_settle_t = 0.0
+        self._side_settle_dur = 0.44
+        self._side_settle_from_ninja = False
         self.pose = self._rest_pose()
         self._fx_src = {}
         self._fx_pix = {}
@@ -276,6 +280,12 @@ class HagemiRig:
         """Play an action pose (see ACTIONS); unknown names fall back to idle."""
         name = name if name in ACTIONS else "idle"
         if name != self.action:
+            if name == "idle" and self.action in SIDE_ACTIONS and self.side is not None:
+                self._side_settle_from_ninja = self.action == "ninja_run"
+                self._side_settle_dur = 0.44 if self._side_settle_from_ninja else 0.24
+                self._side_settle_t = self._side_settle_dur
+            else:
+                self._side_settle_t = 0.0
             self.action = name
             self.action_t = 0.0
 
@@ -292,15 +302,18 @@ class HagemiRig:
         if a == "happy":
             env = _ease(u / 0.25) * _ease((2.2 - u) / 0.35)
             k = (u - 0.2) / 0.55            # three hops
+            spread = 0.0
             if 0.0 <= k < 3.0:
                 f = k - int(k)
                 p["hop"] = 70.0 * math.sin(math.pi * f) * (1.0 - 0.18 * int(k))
                 p["squash"] = 0.07 * max(0.0, 1.0 - f / 0.18) + 0.05 * max(0.0, (f - 0.85) / 0.15)
+                if 0.10 < f < 0.90:
+                    air_u = (f - 0.10) / 0.80
+                    spread = 11.0 * (math.sin(math.pi * air_u) ** 1.1) * (1.0 - 0.15 * int(k))
             wave = math.sin(u * 13.0)
             p["arm"] = {"L": (60.0 * env, -25.0 * env, 12.0 * wave * env),
                         "R": (60.0 * env, -25.0 * env, -12.0 * wave * env)}
-            spread = 7.0 * env * (0.5 - 0.5 * math.cos(u * 11.0))   # open outward, back to together
-            p["legs"] = (-spread, spread)
+            p["legs"] = (-spread, spread)   # closed on takeoff/landing, open in mid-air
             p["tail_amp"], p["tail_freq"] = 1.0 + 1.3 * env, 1.0 + 1.6 * env
             p["ear"] = -6.0 * env
             p["expr"] = "happy"
@@ -343,10 +356,10 @@ class HagemiRig:
             flail = math.sin(t * 9.0)
             p["arm"] = {"L": ((35.0 + 14.0 * flail) * env, -20.0 * env, 10.0 * flail),
                         "R": ((35.0 - 14.0 * flail) * env, -20.0 * env, -10.0 * flail)}
-            p["squash"] = -0.025 * env  # stretched, hanging
+            p["squash"] = -0.010 * env  # gentle hanging stretch without thinning chibi proportions
             p["tail_amp"], p["tail_freq"] = 1.6, 1.8
             p["ear"] = 8.0 * env
-            p["expr"] = "worry"
+            p["expr"] = "helpless"
         elif a == "peek_enter":
             if u < 1.1:
                 k = _ease(u / 1.1)
@@ -376,26 +389,28 @@ class HagemiRig:
             p["hop"] = 22.0 * math.sin(math.pi * min(1.0, u / 0.9))
             step = math.sin(u * 13.0) * (1.0 - k)
             p["lift"] = (14.0 * max(0.0, step), 14.0 * max(0.0, -step))
-        elif a in ("walk", "walk_slow"):
-            # Front-facing trot: feet lift in turn, arms swing against them, body bobs and
-            # leans a little toward where she is heading (the window itself moves sideways).
-            # The foot she stands on stays on the ground ("plant"); the body rises while the
-            # other foot is up and dips when both feet are down, as in a real step.
+        elif a in ("walk", "walk_slow", "ninja_run"):
+            # Front-facing trot fallback (when side pack is absent); _paint_side renders the
+            # real 3/4 walk/sprint when the side pack is loaded.
             slow = a == "walk_slow"
-            env = _ease(u / 0.3)
-            ph = t * 2 * math.pi * (1.15 if slow else 1.75)
+            ninja = a == "ninja_run"
+            env = _ease(u / 0.2 if ninja else u / 0.3)
+            ph = t * 2 * math.pi * (2.8 if ninja else (1.15 if slow else 1.75))
             st = math.sin(ph)
-            lift = (16.0 if slow else 26.0) * env
+            lift = (34.0 if ninja else (16.0 if slow else 26.0)) * env
             p["lift"] = (lift * max(0.0, st), lift * max(0.0, -st))
             p["legs"] = (-4.0 * max(0.0, st) * env, 4.0 * max(0.0, -st) * env)
-            p["hop"] = (2.5 if slow else 4.5) * abs(st) * env
+            p["hop"] = (6.0 if ninja else (2.5 if slow else 4.5)) * abs(st) * env
             p["plant"] = 1.0
-            p["lean"] = (2.0 if slow else 3.5) * env
+            p["lean"] = (14.0 if ninja else (2.0 if slow else 3.5)) * env
             sw = (7.0 if slow else 11.0) * st * env
-            p["arm"] = {"L": (sw, -6.0 * env, 0.0), "R": (-sw, -6.0 * env, 0.0)}
-            p["tilt"] = 1.5 * math.sin(ph) * env
-            p["gaze_c"] = (0.55, -0.05)
-            p["tail_amp"], p["tail_freq"] = 1.2, 1.4
+            p["arm"] = (
+                {"L": (-45.0 * env, 0.0, 0.0), "R": (-45.0 * env, 0.0, 0.0)}
+                if ninja else {"L": (sw, -6.0 * env, 0.0), "R": (-sw, -6.0 * env, 0.0)}
+            )
+            p["tilt"] = (0.8 if ninja else 1.5) * math.sin(ph) * env
+            p["gaze_c"] = (0.65 if ninja else 0.55, -0.05)
+            p["tail_amp"], p["tail_freq"] = (1.6, 2.2) if ninja else (1.2, 1.4)
             p["side"] = self.side is not None  # drawn by _paint_side when the side pack exists
         elif a == "sleep_enter":
             yawn = _ease(u / 0.5) * _ease((1.6 - u) / 0.4)          # 0.0 - 1.6 s
@@ -506,6 +521,11 @@ class HagemiRig:
             target = self.ground_speed if self.ground_speed > 20.0 else default
             self._walk_speed = _smooth(self._walk_speed or target, target, 3.0, dt)
             self._walk_ph += dt * 2 * math.pi * self._walk_freq()
+        elif self._side_settle_t > 0.0:
+            self._side_settle_t = max(0.0, self._side_settle_t - dt)
+            self._walk_speed = _smooth(self._walk_speed, 0.0, 9.0, dt)
+            if self._walk_speed > 80.0:
+                self._walk_ph += dt * 2 * math.pi * self._walk_freq() * 0.35
         else:
             self._walk_speed = 0.0
 
@@ -588,8 +608,10 @@ class HagemiRig:
         self._tail_ph += dt * (2 * math.pi / 2.8) * pz["tail_freq"]
         self.tail.step(pz["tail_amp"] * (7.0 * math.sin(self._tail_ph) + 3.0 * math.sin(t * 1.1 + 0.6)), dt)
         ear_base = pat_amt * 14.0 + pz["ear"]
-        self.ear_l.step(ear_base + (12.0 * twitch if self._ear_side > 0 else 0.0), dt)
-        self.ear_r.step(-ear_base - (12.0 * twitch if self._ear_side < 0 else 0.0), dt)
+        walk_ear_n = 5.5 * math.sin(2.0 * self._walk_ph - 0.55) if pz["side"] else 0.0
+        walk_ear_f = 4.5 * math.sin(2.0 * self._walk_ph - 0.85) if pz["side"] else 0.0
+        self.ear_l.step(ear_base + walk_ear_n + (12.0 * twitch if self._ear_side > 0 else 0.0), dt)
+        self.ear_r.step(-ear_base - walk_ear_f - (12.0 * twitch if self._ear_side < 0 else 0.0), dt)
         # v2: side locks swing a little out of phase; tail segments follow the root with a lag
         # (whip); the skirt lags the body sway.
         self.hair_l.step(-self.roll.x * 0.45 + 0.9 * math.sin(t * 1.15 + 0.4), dt)
@@ -601,12 +623,16 @@ class HagemiRig:
         self.pat_amt = pat_amt
 
     def _walk_freq(self) -> float:
-        return min(1.8, 0.8 + self._walk_speed / 700.0)
+        if self.action == "ninja_run":
+            return min(3.1, 2.35 + self._walk_speed / 2200.0)
+        return min(1.30, 0.62 + self._walk_speed / 950.0)
 
     def _walk_stride(self) -> float:
         """Hip swing amplitude (deg) for the current walking speed."""
         f = self._walk_freq()
         k = min(0.5, self._walk_speed / (4.0 * SIDE_LEG_LEN * f))
+        if self.action == "ninja_run":
+            return max(22.0, min(28.0, 1.35 * math.degrees(math.asin(k))))
         return max(5.0, min(20.0, 1.25 * math.degrees(math.asin(k))))
 
     # ------------------------------------------------------------------ draw
@@ -694,24 +720,44 @@ class HagemiRig:
         p.end()
         return buf
 
-    def _side_legs(self, body: QTransform) -> dict:
-        """Leg chains of the side walk (canvas transforms, before `base`)."""
+    def _side_legs(self, body: QTransform, stride_scale: float = 1.0, is_ninja: bool = False) -> dict:
+        """Leg chains of the side walk (canvas transforms, before `base`).
+
+        Compensates for the resting tilt of each drawn leg, scales the far leg slightly
+        for 3/4 perspective, and uses two-phase knee/ankle curves for a symmetric gait.
+        """
         j = self.side["joints"]
-        a = self._walk_stride()
+        a = self._walk_stride() * stride_scale
+        # True vertical-stance compensation shifted equally -1.5 deg forward so both legs
+        # pass vertical and land symmetrically at 180-deg half-cycle intervals.
+        hip_bias = {"near": -7.5 * stride_scale, "far": 3.0 * stride_scale}
         out = {}
         for side, ph in (("near", self._walk_ph), ("far", self._walk_ph + math.pi)):
-            fwd, swing = math.sin(ph), math.cos(ph)       # fwd > 0: foot ahead; swing > 0: moving forward
-            hip = -a * fwd                                # negative = forward (canvas +x)
-            # knee folds back while the foot swings through; the chibi legs are short and the knee
-            # sits right on the sock top, so a deep bend reads as a broken leg
-            knee = 1.3 * a * max(0.0, swing) ** 1.5
-            # sole flat while planted, toes trail a little in the swing; the ankle only bends so
-            # far, or the shoe slides out from under the sock
-            foot = max(-12.0, min(12.0, -(hip + knee) * (1.0 if swing <= 0.0 else 0.45)))
+            persp = 0.98 if side == "far" else 1.0
+            a_side = a * persp
+            fwd = math.sin(ph)
+            swing = math.cos(ph)                          # swing > 0: leg advancing forward
+            hip = hip_bias[side] - a_side * fwd           # negative = forward (canvas +x)
+            # Clean swing-only knee clearance (zero landing dip asymmetry)
+            knee = (
+                1.50 * a_side * (max(0.0, swing) ** 1.25)
+                if is_ninja
+                else 1.30 * a_side * (max(0.0, swing) ** 1.4)
+            )
+            # Ankle roll: flat stance + gentle push-off; mild trail in swing
+            if swing <= 0.0:
+                foot = -(hip + knee) + 4.0 * (max(0.0, -fwd) ** 2.0)
+            else:
+                foot = -(hip + knee) * 0.45
+            foot = max(-20.0, min(20.0, foot))
             th = _about(*j["hip_" + side], rot=hip) * body
             sh = _about(*j["knee_" + side], rot=knee) * th
-            out[side] = {"thigh": th, "shin": sh, "foot": _about(*j["ankle_" + side], rot=foot) * sh,
-                         "fwd": fwd}
+            out[side] = {
+                "thigh": th,
+                "shin": sh,
+                "foot": _about(*j["ankle_" + side], rot=foot) * sh,
+                "fwd": fwd,
+            }
         return out
 
     def _paint_side(self, painter: QPainter, base: QTransform):
@@ -720,50 +766,98 @@ class HagemiRig:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         j = self.side["joints"]
+        settling = (not self.pose["side"]) and (self._side_settle_t > 0.0)
+        rem = (self._side_settle_t / max(1e-3, self._side_settle_dur)) if settling else 1.0
+        # First ~68% of settle smoothly brakes to upright side-standing; remaining ~32% holds cleanly
+        move_k = _ease((rem - 0.32) / 0.68) if settling else 1.0
+        ninja = (self.action == "ninja_run") or (settling and self._side_settle_from_ninja)
         a = self._walk_stride()
-        lean = 1.5 + 0.08 * a
-        body0 = _about(432.0, FEET_Y, rot=lean) * _move(self.side.get("offsetX", 0.0), 0.0)
-        # The lowest sole point touches the ground: this is what makes the body bob.
-        legs = self._side_legs(body0)
-        rest_y = max(py for pts in self.side["soles"].values() for _, py in pts)
-        low = max(legs[s]["foot"].map(QPointF(px, py)).y()
-                  for s in ("near", "far") for px, py in self.side["soles"][s])
-        dy = rest_y - low
-        body = body0 * _move(0.0, dy)
-        legs = self._side_legs(body)
+        if ninja:
+            lean = (16.5 + 1.1 * math.cos(2.0 * self._walk_ph)) * move_k
+            bob_amp = min(14.0, SIDE_LEG_LEN * (1.0 - math.cos(math.radians(a))) * 0.55) * move_k
+        else:
+            lean = (0.3 + 0.025 * a + 0.30 * math.cos(2.0 * self._walk_ph)) * move_k
+            bob_amp = min(10.0, SIDE_LEG_LEN * (1.0 - math.cos(math.radians(a))) * 0.55) * move_k
+        # Symmetric double-frequency pendulum bob: highest (-bob_amp) at passing (ph=0, pi),
+        # lowest (0.0) at contact (ph=pi/2, 3pi/2) — guarantees identical bounce on both steps.
+        dy = -bob_amp * (0.5 + 0.5 * math.cos(2.0 * self._walk_ph))
+        body = _about(432.0, FEET_Y, rot=lean) * _move(self.side.get("offsetX", 0.0), dy)
+        legs = self._side_legs(body, stride_scale=move_k, is_ninja=ninja)
 
-        # Arms swing against the leg on the same side.
-        cn = 1.6 * a * legs["near"]["fwd"]
-        cf = 1.1 * a * legs["far"]["fwd"]
-        arm_n = _about(*j["shoulder_near"], rot=cn) * body
-        fore_n = _about(*j["elbow_near"], rot=-(4.0 + 6.0 * max(0.0, -legs["near"]["fwd"]))) * arm_n
-        hand_n = _about(*j["wrist_near"], rot=-3.0 * legs["near"]["fwd"]) * fore_n
-        arm_f = _about(*j["shoulder_far"], rot=cf) * body
-        fore_f = _about(*j["elbow_far"], rot=-3.0 * max(0.0, -legs["far"]["fwd"])) * arm_f
-        hand_f = _about(*j["wrist_far"], rot=2.0 * legs["far"]["fwd"]) * fore_f
+        if ninja:
+            # Classic anime ninja sprint: both arms swept straight back with wind flutter,
+            # easing smoothly down into calm side-standing arms as move_k -> 0.
+            flut = 3.5 * math.sin(2.0 * self._walk_ph) * move_k
+            arm_n = _about(*j["shoulder_near"], rot=58.0 * move_k + flut) * body
+            fore_n = _about(*j["elbow_near"], rot=6.0 * move_k) * arm_n
+            hand_n = _about(*j["wrist_near"], rot=8.0 * move_k) * fore_n
+            arm_f = _about(*j["shoulder_far"], rot=14.0 + 82.0 * move_k - flut) * body
+            fore_f = _about(*j["elbow_far"], rot=10.0 * move_k) * arm_f
+            hand_f = _about(*j["wrist_far"], rot=8.0 * move_k) * fore_f
+            head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.72 + (1.2 + 0.6 * math.sin(2.0 * self._walk_ph)) * move_k) * body
+            t1 = _about(*j["tail_1"], rot=14.0 * move_k - self.tail.x * 0.4) * body
+            t2 = _about(*j["tail_2"], rot=4.0 * move_k - self.tail2.x * 0.5) * t1
+            t3 = _about(*j["tail_3"], rot=3.0 * move_k - self.tail3.x * 0.6) * t2
+            skirt = _about(455.0, 690.0, rot=8.0 * move_k + 0.5 * self.skirt.x) * body
+            back_hair_rot = 10.0 * move_k + self.hair.x * 0.4
+            ahoge_rot = 12.0 * move_k + self.ahoge.x * 0.6
+            ear_n_rot = 10.0 * move_k + self.ear_l.x * 0.5
+            ear_f_rot = -8.0 * move_k + self.ear_r.x * 0.5
+        else:
+            # Arms swing against the leg on the same side.
+            cn = 1.6 * a * legs["near"]["fwd"] * move_k
+            cf = 14.0 + 0.95 * a * legs["far"]["fwd"] * move_k
+            arm_n = _about(*j["shoulder_near"], rot=cn) * body
+            fore_n = _about(*j["elbow_near"], rot=-(4.0 + 6.0 * max(0.0, -legs["near"]["fwd"])) * move_k) * arm_n
+            hand_n = _about(*j["wrist_near"], rot=-3.0 * legs["near"]["fwd"] * move_k) * fore_n
+            arm_f = _about(*j["shoulder_far"], rot=cf) * body
+            fore_f = _about(*j["elbow_far"], rot=(2.0 - 2.0 * max(0.0, -legs["far"]["fwd"])) * move_k) * arm_f
+            hand_f = _about(*j["wrist_far"], rot=2.0 * legs["far"]["fwd"] * move_k) * fore_f
+            head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.75 - 1.2 * move_k + 0.5 * math.sin(2.0 * self._walk_ph) * move_k) * body
+            t1 = _about(*j["tail_1"], rot=-self.tail.x * 0.6) * body
+            t2 = _about(*j["tail_2"], rot=-self.tail2.x * 0.7) * t1
+            t3 = _about(*j["tail_3"], rot=-self.tail3.x * 0.8) * t2
+            skirt = _about(455.0, 690.0, rot=0.5 * self.skirt.x - 0.6 * legs["near"]["fwd"] * move_k) * body
+            back_hair_rot = self.hair.x * 0.45
+            ahoge_rot = self.ahoge.x
+            ear_n_rot = self.ear_l.x
+            ear_f_rot = self.ear_r.x
 
-        head = _about(*j["neck"], rot=0.4 * self.roll.x - 1.0 + 0.6 * math.sin(2.0 * self._walk_ph)) * body
-        t1 = _about(*j["tail_1"], rot=-self.tail.x * 0.6) * body
-        t2 = _about(*j["tail_2"], rot=-self.tail2.x * 0.7) * t1
-        t3 = _about(*j["tail_3"], rot=-self.tail3.x * 0.8) * t2
-        skirt = _about(455.0, 690.0, rot=0.5 * self.skirt.x - 0.6 * legs["near"]["fwd"]) * body
+        # Subtle anime speed lines behind the character during ninja_run (fade out as she brakes)
+        if ninja and move_k > 0.04:
+            painter.save()
+            painter.setTransform(base)
+            line_a = move_k * move_k
+            phase_u = (self._walk_ph / (2.0 * math.pi)) % 1.0
+            for idx, (sy, length, col) in enumerate((
+                (390.0, 170.0, QColor(150, 140, 235, int(130 * line_a))),
+                (540.0, 210.0, QColor(195, 135, 240, int(120 * line_a))),
+                (700.0, 160.0, QColor(135, 160, 245, int(115 * line_a))),
+                (870.0, 190.0, QColor(180, 145, 245, int(110 * line_a))),
+            )):
+                shift = ((phase_u + idx * 0.27) % 1.0) * 140.0
+                x1 = 290.0 - shift
+                x0 = x1 - length
+                painter.setPen(QPen(col, 6.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QPointF(x0, sy), QPointF(x1, sy))
+            painter.restore()
 
         openness = min(self.blink, 1.0 - self.pat_amt, 1.0 - self.pose["closed"])
         mouth_open = max(0.0, min(1.0, self.mouth))
         expr = "happy" if self.pat_amt > 0.5 else (self.pose["expr"] or self.expression)
         happy = expr == "happy"
-        half = expr in ("sleepy", "angry", "shy", "effort")
         o_mouth = expr in ("surprised", "yawn")
         blush = max(self.pat_amt, self.blush_level, EXPRESSIONS.get(expr, {}).get("blush", 0.0))
         closed = openness < 0.35
+        half = expr in ("sleepy", "angry", "shy", "effort") or (not closed and openness < 0.72)
 
         tf = {
             "tail_1": t1, "tail_2": t2, "tail_3": t3,
-            "back_hair": _about(*j["back_hair"], rot=self.hair.x) * head,
-            "ear_far": _about(*j["ear_far"], rot=self.ear_r.x) * head,
-            "ear_near": _about(*j["ear_near"], rot=self.ear_l.x) * head,
+            "back_hair": _about(*j["back_hair"], rot=back_hair_rot) * head,
+            "ear_far": _about(*j["ear_far"], rot=ear_f_rot) * head,
+            "ear_near": _about(*j["ear_near"], rot=ear_n_rot) * head,
             "arm_far": arm_f, "arm_far_lower": fore_f, "hand_far": hand_f,
-            "ahoge": _about(*j["ahoge"], rot=self.ahoge.x) * head,
+            "ahoge": _about(*j["ahoge"], rot=ahoge_rot) * head,
             "thigh_far": legs["far"]["thigh"], "shin_far": legs["far"]["shin"], "foot_far": legs["far"]["foot"],
             "thigh_near": legs["near"]["thigh"], "shin_near": legs["near"]["shin"], "foot_near": legs["near"]["foot"],
             "skirt_back": skirt, "skirt_front": skirt, "neck": body, "collar": body, "torso": body,
@@ -816,7 +910,7 @@ class HagemiRig:
         """Draw the character. `base` maps rig canvas px to painter device coords."""
         if not self._pix:
             return
-        if self.pose["side"]:
+        if self.pose["side"] or self._side_settle_t > 0.0:
             self._paint_side(painter, base)
             return
         painter.save()
@@ -825,7 +919,7 @@ class HagemiRig:
 
         sign = -1.0 if self.facing_left else 1.0  # the image is mirrored by `base` when facing left
         gx_c = self.gx * sign                     # gaze in canvas space
-        hx_c = self.hx * sign
+        hx_c = max(-0.55, min(0.55, self.hx * sign))
         breath = self.breath
 
         pose = self.pose
@@ -938,8 +1032,11 @@ class HagemiRig:
             if pid in chain:
                 self._draw(painter, pid, chain[pid] * base)
             elif pid in ("back_hair_center", "back_hair_L", "back_hair_R"):
-                extra = _about(*piv(pid), rot=self.hair.x + (self.hair_l.x if pid == "back_hair_L" else
-                                                             self.hair_r.x if pid == "back_hair_R" else 0.0))
+                raw_rot = self.hair.x + (
+                    self.hair_l.x if pid == "back_hair_L" else
+                    self.hair_r.x if pid == "back_hair_R" else 0.0
+                )
+                extra = _about(*piv(pid), rot=max(-3.2, min(3.2, 0.45 * raw_rot)))
                 self._draw(painter, pid, head_layer("back_hair", extra))
             elif pid in ("leg_L", "leg_R"):
                 ang = self.leg_l_angle if pid == "leg_L" else self.leg_r_angle
@@ -981,7 +1078,8 @@ class HagemiRig:
                 pv = self.parts[pid]["pivot"]
                 spring = self.ear_l if pid == "head_fin_L" else self.ear_r
                 base_y = self.parts[pid]["bounds"]["y"] + self.parts[pid]["bounds"]["h"]
-                self._draw(painter, pid, head_layer(pid, _about(pv[0], base_y - 20, rot=spring.x)))
+                px = pv[0] - 24.0 if pid == "head_fin_L" else pv[0] + 24.0
+                self._draw(painter, pid, head_layer(pid, _about(px, base_y - 12, rot=spring.x)))
             elif pid == "face_base":
                 self._draw(painter, pid, head_layer("face_base"))
             elif pid.endswith("_sclera"):
@@ -1009,8 +1107,9 @@ class HagemiRig:
                     extra = _about(r.center().x(), r.center().y(), sy=-1.0)
                 self._draw(painter, pid, head_layer("eye", extra), closed_alpha)
             elif pid.startswith("brow"):
-                lift = -3.0 * happy
-                self._draw(painter, pid, head_layer("brow", _move(0, lift)))
+                if not expr.get("brow"):
+                    lift = -3.0 * happy
+                    self._draw(painter, pid, head_layer("brow", _move(0, lift)))
             elif pid == "mouth_closed":
                 if not mouth_ov:
                     self._draw(painter, pid, head_layer("mouth"), 1.0 - min(1.0, mouth_open * 3.0))

@@ -38,7 +38,7 @@ W, H = 864, 1152
 # Joints (canvas px), measured on the aligned parts.
 JOINTS = {
     "hip_near": (414.0, 775.0), "knee_near": (404.0, 935.0), "ankle_near": (385.0, 1050.0),
-    "hip_far": (505.0, 790.0), "knee_far": (484.0, 945.0), "ankle_far": (525.0, 1050.0),
+    "hip_far": (505.0, 790.0), "knee_far": (525.0, 945.0), "ankle_far": (525.0, 1050.0),
     "shoulder_near": (414.0, 565.0), "elbow_near": (404.0, 690.0), "wrist_near": (400.0, 770.0),
     "shoulder_far": (495.0, 570.0), "elbow_far": (566.0, 660.0), "wrist_far": (625.0, 730.0),
     "neck": (497.0, 545.0), "back_hair": (430.0, 210.0), "ahoge": (530.0, 148.0),
@@ -66,9 +66,9 @@ LAYERS = [
     ("tail_3", "tail"), ("tail_2", "tail"), ("tail_1", "tail"),
     ("back_hair", "back_hair"), ("ear_far", "ear_far"),
     ("arm_far", "arm_far_upper"), ("arm_far_lower", "arm_far_lower"), ("hand_far", "hand_far"),
-    ("thigh_far", "leg_far_thigh"), ("shin_far", "leg_far_shin"), ("foot_far", "foot_far"),
-    ("skirt_back", "skirt_back"),
+    ("foot_far", "foot_far"), ("thigh_far", "leg_far_thigh"), ("shin_far", "leg_far_shin"),
     ("foot_near", "foot_near"), ("thigh_near", "leg_near_thigh"), ("shin_near", "leg_near_shin"),
+    ("skirt_back", "skirt_back"),
     ("neck", "neck"), ("torso", "torso"), ("skirt_front", "skirt_front"),
     ("face_base", "face_base"), ("collar", "full_ref"), ("blush", "blush"),
     ("eye_far_sclera", "eye_near_sclera"), ("eye_far_iris", "eye_far_iris"),
@@ -80,7 +80,7 @@ LAYERS = [
     ("brow_far", "brow_far"), ("brow_near", "brow_near"),
     ("mouth_closed", "mouth_closed"), ("mouth_a", "mouth_a"), ("mouth_happy", "mouth_happy"),
     ("mouth_o", "mouth_o"),
-    ("ahoge", "ahoge"), ("bangs_front", "bangs_front"), ("ear_near", "ear_near"),
+    ("ear_near", "ear_near"), ("ahoge", "ahoge"), ("bangs_front", "bangs_front"),
     ("hair_bun_near", "hair_bun_near"), ("hair_clip_star", "hair_clip_star"),
     ("arm_near_lower", "arm_near_upper"), ("arm_near_upper", "arm_near_upper"), ("hand_near", "hand_near"),
 ]
@@ -300,15 +300,25 @@ def main():
         if pid == "eye_far_sclera":  # the eye white must not show past the cheek line
             face = Image.fromarray(load("face_base", a.src)[..., 3]).filter(ImageFilter.MinFilter(9))
             img[..., 3] = (img[..., 3].astype(np.float32) * np.asarray(face, np.float32) / 255.0).astype(np.uint8)
+        if pid == "ear_near":  # extend purple root fur behind ear so wobbling stays tucked under bangs_front
+            from PIL import ImageDraw
+            ys_e, xs_e = np.nonzero(img[..., 3] > 180)
+            if len(xs_e):
+                low_mask = (ys_e >= ys_e.max() - 45)
+                purp = img[ys_e[low_mask], xs_e[low_mask], :3]
+                p_sel = purp[purp[:, 2].astype(int) > purp[:, 0].astype(int) + 15]
+                med = np.median(p_sel if len(p_sel) else purp, axis=0).astype(int)
+                fill_col = (int(med[0]), int(med[1]), int(med[2]), 255)
+                root_bg = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                rd = ImageDraw.Draw(root_bg)
+                bx0, bx1 = int(xs_e[low_mask].min()) + 6, int(xs_e.max()) + 20
+                by0, by1 = int(ys_e.min()) + 75, min(H - 1, int(ys_e.max()) + 24)
+                rd.rounded_rectangle([bx0, by0, bx1, by1], radius=24, fill=fill_col)
+                root_bg.alpha_composite(Image.fromarray(img, "RGBA"))
+                img = np.array(root_bg)
         img = img.astype(np.float32)
         al = img[..., 3]
-        if pid.startswith("shin_"):
-            cut = KNEE_CUT[pid[5:]]
-            al *= ramp_y(cut, cut + FADE)
-        elif pid.startswith("foot_"):
-            cut = FOOT_CUT[pid[5:]]
-            al *= ramp_y(cut, cut + FADE)
-        elif pid == "arm_near_upper":
+        if pid == "arm_near_upper":
             al *= 1.0 - ramp_y(ELBOW_CUT + 8, ELBOW_CUT + 8 + FADE)
         elif pid == "arm_near_lower":
             al *= ramp_y(ELBOW_CUT - 24, ELBOW_CUT - 24 + FADE)
@@ -318,6 +328,8 @@ def main():
             al *= ramp_x(TAIL_CUTS[0] - FADE, TAIL_CUTS[0])
         elif pid == "tail_2":
             al *= ramp_x(TAIL_CUTS[1] - FADE, TAIL_CUTS[1]) * (1.0 - ramp_x(TAIL_CUTS[0] + 20, TAIL_CUTS[0] + 20 + FADE))
+        elif pid == "face_base":
+            al *= ramp_y(255.0, 275.0)
         elif pid == "tail_3":
             al *= 1.0 - ramp_x(TAIL_CUTS[1] + 20, TAIL_CUTS[1] + 20 + FADE)
         img = np.clip(img, 0, 255).astype(np.uint8)
