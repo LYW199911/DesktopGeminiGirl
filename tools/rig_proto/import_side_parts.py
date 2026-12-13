@@ -47,14 +47,14 @@ JOINTS = {
     "far_eye": (610.0, 415.0),
 }
 # Points on each sole: the lowest of them touches the ground.
-SOLES = {"near": [(335.0, 1120.0), (455.0, 1120.0)], "far": [(490.0, 1112.0), (600.0, 1112.0)]}
+SOLE_STEP = 12  # soles: bottom outline of each shoe, sampled every SOLE_STEP px (see sole_points)
 KNEE_CUT = {"near": 926.0, "far": 938.0}   # shins fade in below this y (over FADE px); drawn over the thigh
 FOOT_CUT = {"near": 1036.0, "far": 1030.0}  # feet keep only the shoe (the sock is on the shin)
 SHIFT = {"neck": (-22, 0)}                 # the anchored neck sat right of the collar
 ELBOW_CUT = 690.0                          # near arm split line
 FAR_ELBOW_CUT = 676.0                      # far upper arm fades out below this y
 TAIL_CUTS = (255.0, 140.0)                 # x where tail_1 | tail_2 | tail_3 meet
-FAR_SHADE = {"thigh_far": (0.92, 0.91, 0.97), "shin_far": (0.92, 0.91, 0.97), "foot_far": (0.74, 0.74, 0.82)}
+FAR_SHADE = {"thigh_far": (0.975, 0.965, 0.985), "shin_far": (0.975, 0.965, 0.985), "foot_far": (0.78, 0.78, 0.85)}
 # The far leg is drawn a little darker and cooler (multiplied per RGB channel), so when it passes behind the near leg it reads as being behind
 # it, not as a second heel sticking out of the same shoe.
 FAR_EYE_SQUASH = 0.42                      # far eye width / near eye width
@@ -248,6 +248,18 @@ def far_from_near(img: np.ndarray, iris_near: np.ndarray, iris_far: np.ndarray) 
     return np.array(out)
 
 
+def sole_points(img: np.ndarray) -> list:
+    """Bottom outline of a shoe layer: the rig pins the lowest of these points to the floor."""
+    m = img[..., 3] > 128
+    cols = np.nonzero(m.any(0))[0]
+    pts = []
+    for x in range(int(cols.min()) + 4, int(cols.max()) - 3, SOLE_STEP):
+        ys = np.nonzero(m[:, x])[0]
+        if len(ys):
+            pts.append([float(x), float(ys.max())])
+    return pts
+
+
 def collar(src: str) -> np.ndarray:
     """The high collar (navy panels, gold clasp, silver chain) cut out of side_full_ref.
 
@@ -288,6 +300,7 @@ def main():
 
     iris_near, iris_far = load("eye_near_iris", a.src), load("eye_far_iris", a.src)
     out_parts = []
+    soles = {}
     for z, (pid, stem) in enumerate(LAYERS):
         img = collar(a.src) if pid == "collar" else load(stem, a.src)
         if pid in FAR_SHADE:
@@ -333,6 +346,8 @@ def main():
         elif pid == "tail_3":
             al *= 1.0 - ramp_x(TAIL_CUTS[1] + 20, TAIL_CUTS[1] + 20 + FADE)
         img = np.clip(img, 0, 255).astype(np.uint8)
+        if pid in ("foot_near", "foot_far"):
+            soles[pid[5:]] = sole_points(img)
         img[img[..., 3] < 4] = 0  # drop near-invisible noise so the crop stays tight
         ys, xs = np.nonzero(img[..., 3] > 0)
         if not len(xs):
@@ -343,7 +358,7 @@ def main():
                           "bounds": {"x": int(x0), "y": int(y0), "w": int(x1 - x0), "h": int(y1 - y0)}})
     rig = {"schema": "hagemi-side-1", "canvasWidth": W, "canvasHeight": H, "offsetX": OFFSET_X,
            "joints": {k: [round(c, 1) for c in v] for k, v in JOINTS.items()},
-           "soles": {k: [list(p) for p in v] for k, v in SOLES.items()},
+           "soles": soles,
            "parts": out_parts}
     with open(os.path.join(a.out, "rig.json"), "w", encoding="utf-8") as f:
         json.dump(rig, f, ensure_ascii=False, indent=1)

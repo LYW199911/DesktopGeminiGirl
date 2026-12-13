@@ -783,6 +783,17 @@ class HagemiRig:
         dy = -bob_amp * (0.5 + 0.5 * math.cos(2.0 * self._walk_ph))
         body = _about(432.0, FEET_Y, rot=lean) * _move(self.side.get("offsetX", 0.0), dy)
         legs = self._side_legs(body, stride_scale=move_k, is_ninja=ninja)
+        # Keep the soles on the ground: walking always has a foot down, so the foot nearest its
+        # floor line is pinned to it; the sprint may leave the ground but never sinks below it.
+        # Each foot has its own floor line (where it stands at rest): in 3/4 view the far foot
+        # stands higher on the picture, and one shared line would make her limp.
+        gap = min(max(py for _, py in self.side["soles"][s])
+                  - max(legs[s]["foot"].map(QPointF(px, py)).y() for px, py in self.side["soles"][s])
+                  for s in ("near", "far"))
+        fix = min(0.0, gap) if ninja else gap
+        if abs(fix) > 0.01:
+            body = body * _move(0.0, fix)
+            legs = self._side_legs(body, stride_scale=move_k, is_ninja=ninja)
 
         if ninja:
             # Classic anime ninja sprint: both arms swept straight back with wind flutter,

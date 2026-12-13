@@ -64,22 +64,15 @@ class EdgeSpeaker:
         self._current_process: Optional[subprocess.Popen] = None
         self.on_start = None  # Callback signature: Callable[[int], None] -> duration_ms
         self.last_speech_active_ms: int = 0
+        # Set by the worker thread while a clip plays. MCI aliases belong to the thread that
+        # opened them, so other threads cannot ask MCI for the status themselves.
+        self._playing = False
         self._worker_thread = threading.Thread(target=self._tts_worker_loop, daemon=True)
         self._worker_thread.start()
 
     def is_playing(self) -> bool:
-        """Returns True while TTS audio playback is still actively running."""
-        if IS_WIN and winmm:
-            try:
-                buf = ctypes.create_unicode_buffer(128)
-                winmm.mciSendStringW(f"status {self._current_alias} mode", buf, 128, None)
-                return buf.value.strip().lower() == "playing"
-            except Exception:
-                return False
-        proc = self._current_process
-        if proc is not None:
-            return proc.poll() is None
-        return False
+        """True while a TTS clip is playing (safe to call from any thread)."""
+        return self._playing
 
     def _estimate_active_speech_ms(self, filepath: str, duration_ms: int) -> int:
         """Estimates active speech length excluding trailing silence so lip-sync stops on time."""
@@ -203,11 +196,12 @@ class EdgeSpeaker:
                 if self.enabled and text:
                     self._stop_event.clear()
                     duration_ms = self._run_tts_and_play(text)
-                    if duration_ms > 0:
+                    if duration_ms and duration_ms > 0:
                         self._wait_playback_or_cutoff(duration_ms)
             except Exception as e:
                 print(f"[TTS] Worker error: {e}", flush=True)
             finally:
+                self._playing = False
                 self._speech_queue.task_done()
 
     def _wait_playback_or_cutoff(self, duration_ms: int):
@@ -519,6 +513,7 @@ class EdgeSpeaker:
 
         # Notify callback that playback has started with the detected audio duration
         self.last_speech_active_ms = self._estimate_active_speech_ms(filepath, duration_ms)
+        self._playing = duration_ms > 0
         if callable(self.on_start):
             try:
                 self.on_start(duration_ms)
