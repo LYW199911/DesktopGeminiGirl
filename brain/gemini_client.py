@@ -39,36 +39,77 @@ class AntigravityEngineHelper:
         self._agy_bin = self._find_agy_binary()
 
     def _find_agy_binary(self, custom_path: Optional[str] = None) -> Optional[str]:
-        # 0. 优先检查显式传入或配置的自定义 CLI 路径
-        if custom_path and os.path.exists(custom_path.strip()):
-            return custom_path.strip()
-        if self.config_mgr:
-            cfg_p = (self.config_mgr.get("antigravity_cli_path") or "").strip()
-            if cfg_p and os.path.exists(cfg_p):
-                return cfg_p
+        # 0. 优先检查显式传入或配置的自定义 CLI 路径（必须是文件，且绝不接受 GUI 客户端 Antigravity.exe）
+        def _resolve_user_path(raw: Optional[str]) -> Optional[str]:
+            p = (raw or "").strip()
+            if not p:
+                return None
+            is_gui = os.path.basename(p).lower() == "antigravity.exe"
+            if os.path.isfile(p) and not is_gui:
+                return p
+            # 指向 GUI 可执行文件或目录时，在其所在目录/该目录下查找 CLI
+            if is_gui:
+                base_dir = os.path.dirname(p)
+            elif os.path.isdir(p):
+                base_dir = p
+            else:
+                return None
+            for rel in ("bin/agy.exe", "resources/bin/agy.exe", "bin/agy.cmd", "resources/app/bin/agy.cmd"):
+                cand = os.path.join(base_dir, *rel.split("/"))
+                if os.path.isfile(cand):
+                    return cand
+            return None
 
-        # 1. 检查系统环境变量 PATH
-        for binary in ("agy.exe", "agy", "agy.cmd", "agy.bat", "antigravity.exe", "antigravity"):
+        resolved = _resolve_user_path(custom_path)
+        if resolved:
+            return resolved
+        if self.config_mgr:
+            resolved = _resolve_user_path(self.config_mgr.get("antigravity_cli_path"))
+            if resolved:
+                return resolved
+
+        # 1. 检查系统环境变量 PATH（仅匹配 CLI，严禁误匹配 GUI 客户端 Antigravity.exe）
+        for binary in ("agy.exe", "agy.cmd", "agy.bat", "agy"):
             found = shutil.which(binary)
             if found and os.path.exists(found):
                 return found
 
-        # 2. Windows 常见安装与运行目录
+        # 2. Windows 常见安装与运行目录（仅 CLI 路径，排除 Electron GUI 的 Antigravity.exe）
         win_candidates = [
             os.path.expanduser("~/.gemini/bin/agy.exe"),
             os.path.expanduser("~/.gemini/bin/agy.cmd"),
             os.path.expanduser("~/.gemini/antigravity/bin/agy.exe"),
+            os.path.expanduser("~/.gemini/antigravity/bin/agy.cmd"),
             os.path.expanduser("~/.antigravity/bin/agy.exe"),
+            os.path.expanduser("~/.antigravity/bin/agy.cmd"),
             os.path.expanduser("~/AppData/Local/agy/bin/agy.exe"),
-            os.path.expanduser("~/AppData/Local/Programs/antigravity/resources/bin/agy.exe"),
             os.path.expanduser("~/AppData/Local/Programs/antigravity/bin/agy.exe"),
+            os.path.expanduser("~/AppData/Local/Programs/antigravity/bin/agy.cmd"),
             os.path.expanduser("~/AppData/Local/Programs/Antigravity/bin/agy.exe"),
-            os.path.expanduser("~/AppData/Local/Programs/antigravity/Antigravity.exe"),
+            os.path.expanduser("~/AppData/Local/Programs/Antigravity/bin/agy.cmd"),
+            os.path.expanduser("~/AppData/Local/Programs/antigravity/resources/bin/agy.exe"),
+            os.path.expanduser("~/AppData/Local/Programs/antigravity/resources/app/bin/agy.cmd"),
             os.path.expanduser("~/AppData/Roaming/Antigravity/bin/agy-node.cmd"),
             os.path.expanduser("~/AppData/Roaming/npm/agy.cmd"),
-            r"C:\Program Files\Antigravityingy.exe",
-            r"C:\Program Files\Google\Antigravityingy.exe",
         ]
+        # 动态读取 Program Files 目录（含 x86），生成 Antigravity CLI 路径（exe 优先于 cmd）
+        program_dirs = [d for d in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")) if d]
+        if not program_dirs:
+            program_dirs = [r"C:\Program Files"]
+        for base in program_dirs:
+            for sub in (("Antigravity", "bin"), ("Google", "Antigravity", "bin")):
+                bin_dir = os.path.join(base, *sub)
+                win_candidates.append(os.path.join(bin_dir, "agy.exe"))
+                win_candidates.append(os.path.join(bin_dir, "agy.cmd"))
+        # 去重并保持原有顺序
+        _seen = set()
+        _deduped = []
+        for _c in win_candidates:
+            _key = os.path.normcase(os.path.normpath(_c))
+            if _key not in _seen:
+                _seen.add(_key)
+                _deduped.append(_c)
+        win_candidates = _deduped
 
         # 3. macOS 与 Linux 常见安装路径
         posix_candidates = [
@@ -78,13 +119,15 @@ class AntigravityEngineHelper:
             "/opt/homebrew/bin/agy",
             "/usr/bin/agy",
             os.path.expanduser("~/.local/bin/agy"),
+            "/Applications/Antigravity.app/Contents/Resources/app/bin/agy",
             "/Applications/Antigravity.app/Contents/Resources/bin/agy",
-            "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
         ]
 
         candidates = win_candidates if IS_WIN else (posix_candidates + win_candidates)
         for p in candidates:
-            if p and os.path.exists(p):
+            if not p or os.path.basename(p).lower() == "antigravity.exe":
+                continue
+            if os.path.isfile(p):
                 return p
         return None
 
@@ -182,6 +225,8 @@ class AntigravityEngineHelper:
             use_shell = False
             if IS_WIN and self._agy_bin.lower().endswith((".cmd", ".bat")):
                 use_shell = True
+                # cmd.exe 会在换行处截断后续参数（如 --model），并展开 %VAR%，需清理
+                full_prompt = full_prompt.replace("\r\n", "  ").replace("\n", "  ").replace("%", "%%")
 
             cmd = [
                 self._agy_bin,
@@ -830,7 +875,7 @@ class GeminiCritiqueEngine:
                 print(f"[GeminiEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 return "[relieved] 喵呜！网络信号刚才抖了一下，算力连接稍有延迟喵~"
         except requests.exceptions.Timeout:
-            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, target_model, "gemini")
+            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, model, "gemini")
             print(f"[GeminiEngine] API Timeout ({self.timeout}s)", flush=True)
             return f"[relieved] 喵呜~API 请求连接超时了({self.timeout}秒)，可在设置中心将超时时间调大试试喵！"
         except Exception as e:
@@ -906,7 +951,7 @@ class GeminiCritiqueEngine:
                             um = result.get("usageMetadata", {})
                             pin = um.get("promptTokenCount") or (int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0))
                             pout = um.get("candidatesTokenCount") or int(len(text) * 0.8)
-                            TokenTracker().record(pin, pout, model, "gemini", self.config_mgr.config)
+                            TokenTracker().record(pin, pout, self.model, "vertex", self.config_mgr.config)
                         except Exception:
                             pass
                         return text
@@ -920,7 +965,7 @@ class GeminiCritiqueEngine:
                     return f"[relieved] 喵呜！模型 {self.model} 在区域 {loc} 未找到 (404)，推荐将区域设为 global 试试喵~"
                 return f"[relieved] 喵呜！Vertex API 返回了错误 ({resp.status_code})，快去日志查看详情喵~"
         except requests.exceptions.Timeout:
-            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, model_name, "vertex")
+            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "vertex")
             print(f"[VertexEngine] Request timeout ({self.timeout}s)", flush=True)
             self.logger.error(f"Vertex AI 网络请求超时 ({self.timeout}秒)")
             return f"[relieved] 喵呜~Vertex 云端连接超时啦({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
@@ -987,7 +1032,7 @@ class GeminiCritiqueEngine:
                 print(f"[OpenAIEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"
         except requests.exceptions.Timeout:
-            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, model_name, "openai_compatible")
+            self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "openai_compatible")
             print(f"[OpenAIEngine] Request timeout ({self.timeout}s)", flush=True)
             return f"[relieved] 喵呜~自定义 API 连接超时了({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
         except Exception as e:
