@@ -472,6 +472,16 @@ class DynamicDesktopPetWidget(QWidget):
             vy = (pos.y() - self._rig_last_pos.y()) / dt
             if vx or vy:
                 rig.bump(-vx if self._facing_left else vx, vy)
+        # Walking speed in rig canvas px/s over the last ~0.4 s (the window moves in whole-pixel
+        # steps, so a per-frame speed jumps around), for the side-view stride.
+        now = time.perf_counter()
+        hist = self.__dict__.setdefault("_rig_x_hist", [])
+        hist.append((now, pos.x()))
+        while len(hist) > 2 and now - hist[0][0] > 0.4:
+            hist.pop(0)
+        span = now - hist[0][0]
+        rig.ground_speed = (abs(pos.x() - hist[0][1]) / span / (RIG_TO_LOGICAL * self.scale_factor)
+                            if span > 0.1 else 0.0)
         self._rig_last_pos = pos
         rig.step(dt)
 

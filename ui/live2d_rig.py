@@ -28,6 +28,13 @@ from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QTransform
 _RIG_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "live2d_rig")
 PACK_DIR_V1 = os.path.join(_RIG_ROOT, "hagemi")
 PACK_DIR_V2 = os.path.join(_RIG_ROOT, "hagemi_v2")
+# Side view (3/4, facing +x) used while walking, built by tools/rig_proto/import_side_parts.py
+PACK_DIR_SIDE = os.path.join(_RIG_ROOT, "hagemi_side")
+SIDE_ACTIONS = ("walk", "walk_slow")
+# Default ground speed (canvas px/s) of the two walks at the default pet size; the widget
+# reports the real one in HagemiRig.ground_speed. Leg length (hip to sole) for the stride maths.
+SIDE_WALK_SPEED = {"walk": 660.0, "walk_slow": 240.0}
+SIDE_LEG_LEN = 350.0
 PACK_DIR_DEFAULT = PACK_DIR_V2 if os.path.exists(os.path.join(PACK_DIR_V2, "rig.json")) else PACK_DIR_V1
 
 # Canvas-space box that contains the whole character (rig canvas is 864x1152).
@@ -146,6 +153,22 @@ class HagemiRig:
         self.order = [p["id"] for p in sorted(self.parts.values(), key=lambda p: p["zIndex"])]
         self.overlays = {pid for pid, p in self.parts.items() if p.get("overlay")}
         self.neck = QPointF(*rig["neckPivot"])
+        self._paths = {pid: os.path.join(pack_dir, "parts", pid + ".png") for pid in self.order}
+        # Side-view pack (only with the v2 front pack, whose proportions it matches). Its parts
+        # share the texture caches under "S:<id>" keys.
+        self.side = None
+        self.side_order = []
+        side_dir = os.path.join(os.path.dirname(pack_dir), "hagemi_side")
+        if "leg_L" in self.parts and os.path.exists(os.path.join(side_dir, "rig.json")):
+            with open(os.path.join(side_dir, "rig.json"), encoding="utf-8") as f:
+                self.side = json.load(f)
+            self.side_parts = {p["id"]: p for p in self.side["parts"]}
+            self.side_order = [p["id"] for p in sorted(self.side["parts"], key=lambda p: p["zIndex"])]
+            for pid in self.side_order:
+                self._paths["S:" + pid] = os.path.join(side_dir, "parts", pid + ".png")
+        self._walk_ph = 0.0
+        self._walk_speed = 0.0
+        self.ground_speed = 0.0        # canvas px/s the window is moving (set by the widget)
         self._src = {}      # id -> QImage at full resolution (released after scaling)
         self._pix = {}      # id -> QPixmap pre-scaled to the current pixel scale
         self._pix_scale = 0.0
@@ -203,8 +226,8 @@ class HagemiRig:
 
     # ------------------------------------------------------------------ assets
     def _load_images(self):
-        for pid in self.order:
-            img = QImage(os.path.join(self.pack_dir, "parts", pid + ".png"))
+        for pid, path in self._paths.items():
+            img = QImage(path)
             if img.isNull():
                 raise FileNotFoundError(pid)
             self._src[pid] = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
@@ -223,10 +246,10 @@ class HagemiRig:
             return
         self._pix_scale = pixel_scale
         self._pix.clear()
-        for pid in self.order:
+        for pid, path in self._paths.items():
             src = self._src.get(pid)
             if src is None:  # textures were released; reload this one
-                src = QImage(os.path.join(self.pack_dir, "parts", pid + ".png")).convertToFormat(
+                src = QImage(path).convertToFormat(
                     QImage.Format.Format_ARGB32_Premultiplied)
             w = max(1, round(src.width() * pixel_scale))
             h = max(1, round(src.height() * pixel_scale))
@@ -260,7 +283,7 @@ class HagemiRig:
     def _rest_pose() -> dict:
         return {"dx": 0.0, "hop": 0.0, "squash": 0.0, "lean": 0.0, "tilt": 0.0,
                 "arm": {"L": (0.0, 0.0, 0.0), "R": (0.0, 0.0, 0.0)},  # (raise outward, elbow, wrist) deg
-                "legs": (0.0, 0.0), "lift": (0.0, 0.0), "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
+                "legs": (0.0, 0.0), "lift": (0.0, 0.0), "plant": 0.0, "side": False, "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
                 "expr": None, "gaze": None, "gaze_c": None, "closed": 0.0, "fx": []}
 
     def _action_pose(self) -> dict:
@@ -329,8 +352,9 @@ class HagemiRig:
                 k = _ease(u / 1.1)
                 p["dx"] = PEEK_ENTER_X + (PEEK_HIDE_X - PEEK_ENTER_X) * k
                 step = math.sin(u * 13.0)
-                p["hop"] = 10.0 * abs(step)
+                p["hop"] = 4.0 * abs(step)
                 p["lift"] = (14.0 * max(0.0, step), 14.0 * max(0.0, -step))
+                p["plant"] = 1.0
             elif u < 1.7:
                 p["dx"] = PEEK_HIDE_X
             else:
@@ -355,6 +379,8 @@ class HagemiRig:
         elif a in ("walk", "walk_slow"):
             # Front-facing trot: feet lift in turn, arms swing against them, body bobs and
             # leans a little toward where she is heading (the window itself moves sideways).
+            # The foot she stands on stays on the ground ("plant"); the body rises while the
+            # other foot is up and dips when both feet are down, as in a real step.
             slow = a == "walk_slow"
             env = _ease(u / 0.3)
             ph = t * 2 * math.pi * (1.15 if slow else 1.75)
@@ -362,13 +388,15 @@ class HagemiRig:
             lift = (16.0 if slow else 26.0) * env
             p["lift"] = (lift * max(0.0, st), lift * max(0.0, -st))
             p["legs"] = (-4.0 * max(0.0, st) * env, 4.0 * max(0.0, -st) * env)
-            p["hop"] = (6.0 if slow else 11.0) * abs(math.cos(ph)) * env
+            p["hop"] = (2.5 if slow else 4.5) * abs(st) * env
+            p["plant"] = 1.0
             p["lean"] = (2.0 if slow else 3.5) * env
             sw = (7.0 if slow else 11.0) * st * env
             p["arm"] = {"L": (sw, -6.0 * env, 0.0), "R": (-sw, -6.0 * env, 0.0)}
             p["tilt"] = 1.5 * math.sin(ph) * env
             p["gaze_c"] = (0.55, -0.05)
             p["tail_amp"], p["tail_freq"] = 1.2, 1.4
+            p["side"] = self.side is not None  # drawn by _paint_side when the side pack exists
         elif a == "sleep_enter":
             yawn = _ease(u / 0.5) * _ease((1.6 - u) / 0.4)          # 0.0 - 1.6 s
             drop = _ease((u - 1.3) / 1.4)                           # head droops, eyes close
@@ -471,6 +499,16 @@ class HagemiRig:
         self.leg_l_angle = min(0.0, pz["legs"][0])
         self.leg_r_angle = max(0.0, pz["legs"][1])
 
+        # Side-view walk cycle: cadence and stride follow how fast the window moves, so the
+        # foot on the ground roughly keeps pace with it (no moonwalking).
+        if pz["side"]:
+            default = SIDE_WALK_SPEED[self.action]
+            target = self.ground_speed if self.ground_speed > 20.0 else default
+            self._walk_speed = _smooth(self._walk_speed or target, target, 3.0, dt)
+            self._walk_ph += dt * 2 * math.pi * self._walk_freq()
+        else:
+            self._walk_speed = 0.0
+
         # Gaze: irises lead, head follows more slowly with a smaller range.
         if pz["gaze_c"] is not None:  # canvas-space look direction (toward where she faces)
             pz["gaze"] = (pz["gaze_c"][0] * (-1.0 if self.facing_left else 1.0), pz["gaze_c"][1])
@@ -562,9 +600,18 @@ class HagemiRig:
         self.ahoge.step(-self.roll.x * 0.9 + 2.0 * math.sin(t * 1.7), dt)
         self.pat_amt = pat_amt
 
+    def _walk_freq(self) -> float:
+        return min(1.8, 0.8 + self._walk_speed / 700.0)
+
+    def _walk_stride(self) -> float:
+        """Hip swing amplitude (deg) for the current walking speed."""
+        f = self._walk_freq()
+        k = min(0.5, self._walk_speed / (4.0 * SIDE_LEG_LEN * f))
+        return max(5.0, min(20.0, 1.25 * math.degrees(math.asin(k))))
+
     # ------------------------------------------------------------------ draw
     def _part_rect(self, pid: str) -> QRectF:
-        b = self.parts[pid]["bounds"]
+        b = (self.side_parts[pid[2:]] if pid.startswith("S:") else self.parts[pid])["bounds"]
         return QRectF(b["x"], b["y"], b["w"], b["h"])
 
     def _draw(self, painter: QPainter, pid: str, tf: QTransform, opacity: float = 1.0):
@@ -647,9 +694,130 @@ class HagemiRig:
         p.end()
         return buf
 
+    def _side_legs(self, body: QTransform) -> dict:
+        """Leg chains of the side walk (canvas transforms, before `base`)."""
+        j = self.side["joints"]
+        a = self._walk_stride()
+        out = {}
+        for side, ph in (("near", self._walk_ph), ("far", self._walk_ph + math.pi)):
+            fwd, swing = math.sin(ph), math.cos(ph)       # fwd > 0: foot ahead; swing > 0: moving forward
+            hip = -a * fwd                                # negative = forward (canvas +x)
+            # knee folds back while the foot swings through; the chibi legs are short and the knee
+            # sits right on the sock top, so a deep bend reads as a broken leg
+            knee = 1.3 * a * max(0.0, swing) ** 1.5
+            # sole flat while planted, toes trail a little in the swing; the ankle only bends so
+            # far, or the shoe slides out from under the sock
+            foot = max(-12.0, min(12.0, -(hip + knee) * (1.0 if swing <= 0.0 else 0.45)))
+            th = _about(*j["hip_" + side], rot=hip) * body
+            sh = _about(*j["knee_" + side], rot=knee) * th
+            out[side] = {"thigh": th, "shin": sh, "foot": _about(*j["ankle_" + side], rot=foot) * sh,
+                         "fwd": fwd}
+        return out
+
+    def _paint_side(self, painter: QPainter, base: QTransform):
+        """Side-view (3/4, facing canvas +x) walk, drawn from the side pack."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        j = self.side["joints"]
+        a = self._walk_stride()
+        lean = 1.5 + 0.08 * a
+        body0 = _about(432.0, FEET_Y, rot=lean) * _move(self.side.get("offsetX", 0.0), 0.0)
+        # The lowest sole point touches the ground: this is what makes the body bob.
+        legs = self._side_legs(body0)
+        rest_y = max(py for pts in self.side["soles"].values() for _, py in pts)
+        low = max(legs[s]["foot"].map(QPointF(px, py)).y()
+                  for s in ("near", "far") for px, py in self.side["soles"][s])
+        dy = rest_y - low
+        body = body0 * _move(0.0, dy)
+        legs = self._side_legs(body)
+
+        # Arms swing against the leg on the same side.
+        cn = 1.6 * a * legs["near"]["fwd"]
+        cf = 1.1 * a * legs["far"]["fwd"]
+        arm_n = _about(*j["shoulder_near"], rot=cn) * body
+        fore_n = _about(*j["elbow_near"], rot=-(4.0 + 6.0 * max(0.0, -legs["near"]["fwd"]))) * arm_n
+        hand_n = _about(*j["wrist_near"], rot=-3.0 * legs["near"]["fwd"]) * fore_n
+        arm_f = _about(*j["shoulder_far"], rot=cf) * body
+        fore_f = _about(*j["elbow_far"], rot=-3.0 * max(0.0, -legs["far"]["fwd"])) * arm_f
+        hand_f = _about(*j["wrist_far"], rot=2.0 * legs["far"]["fwd"]) * fore_f
+
+        head = _about(*j["neck"], rot=0.4 * self.roll.x - 1.0 + 0.6 * math.sin(2.0 * self._walk_ph)) * body
+        t1 = _about(*j["tail_1"], rot=-self.tail.x * 0.6) * body
+        t2 = _about(*j["tail_2"], rot=-self.tail2.x * 0.7) * t1
+        t3 = _about(*j["tail_3"], rot=-self.tail3.x * 0.8) * t2
+        skirt = _about(455.0, 690.0, rot=0.5 * self.skirt.x - 0.6 * legs["near"]["fwd"]) * body
+
+        openness = min(self.blink, 1.0 - self.pat_amt, 1.0 - self.pose["closed"])
+        mouth_open = max(0.0, min(1.0, self.mouth))
+        expr = "happy" if self.pat_amt > 0.5 else (self.pose["expr"] or self.expression)
+        happy = expr == "happy"
+        half = expr in ("sleepy", "angry", "shy", "effort")
+        o_mouth = expr in ("surprised", "yawn")
+        blush = max(self.pat_amt, self.blush_level, EXPRESSIONS.get(expr, {}).get("blush", 0.0))
+        closed = openness < 0.35
+
+        tf = {
+            "tail_1": t1, "tail_2": t2, "tail_3": t3,
+            "back_hair": _about(*j["back_hair"], rot=self.hair.x) * head,
+            "ear_far": _about(*j["ear_far"], rot=self.ear_r.x) * head,
+            "ear_near": _about(*j["ear_near"], rot=self.ear_l.x) * head,
+            "arm_far": arm_f, "arm_far_lower": fore_f, "hand_far": hand_f,
+            "ahoge": _about(*j["ahoge"], rot=self.ahoge.x) * head,
+            "thigh_far": legs["far"]["thigh"], "shin_far": legs["far"]["shin"], "foot_far": legs["far"]["foot"],
+            "thigh_near": legs["near"]["thigh"], "shin_near": legs["near"]["shin"], "foot_near": legs["near"]["foot"],
+            "skirt_back": skirt, "skirt_front": skirt, "neck": body, "collar": body, "torso": body,
+            "arm_near_upper": arm_n, "arm_near_lower": fore_n, "hand_near": hand_n,
+            "bangs_front": _about(*j["neck"], rot=0.3 * self.bangs.x) * head,
+        }
+        for pid in self.side_order:
+            t = tf.get(pid, head)
+            op = 1.0
+            if pid in ("eye_near_sclera", "eye_near_iris", "eye_near_lashes"):
+                if closed or half:
+                    continue
+            elif pid == "eye_near_closed":
+                if not closed:
+                    continue
+            elif pid == "eye_near_half":
+                if closed or not half:
+                    continue
+            elif pid in ("eye_far_sclera", "eye_far_iris", "eye_far_lashes"):
+                if closed or half:
+                    continue
+            elif pid == "eye_far_closed":
+                if not closed:
+                    continue
+            elif pid == "eye_far_half":
+                if closed or not half:
+                    continue
+            elif pid == "blush":
+                if blush <= 0.01:
+                    continue
+                op = 0.9 * blush
+            elif pid == "mouth_closed":
+                if mouth_open > 0.04 or happy or o_mouth:
+                    continue
+            elif pid == "mouth_o":
+                if not o_mouth or mouth_open > 0.04:
+                    continue
+            elif pid == "mouth_a":
+                if mouth_open <= 0.04:
+                    continue
+                t = _about(581.0, 460.0, sx=0.85 + 0.15 * mouth_open, sy=0.45 + 0.55 * mouth_open) * head
+                op = min(1.0, mouth_open * 3.0)
+            elif pid == "mouth_happy":
+                if not happy or mouth_open > 0.04:
+                    continue
+            self._draw(painter, "S:" + pid, t * base, op)
+        painter.restore()
+
     def paint(self, painter: QPainter, base: QTransform):
         """Draw the character. `base` maps rig canvas px to painter device coords."""
         if not self._pix:
+            return
+        if self.pose["side"]:
+            self._paint_side(painter, base)
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -775,7 +943,7 @@ class HagemiRig:
                 self._draw(painter, pid, head_layer("back_hair", extra))
             elif pid in ("leg_L", "leg_R"):
                 ang = self.leg_l_angle if pid == "leg_L" else self.leg_r_angle
-                lift = pose["lift"][0 if pid == "leg_L" else 1]
+                lift = pose["lift"][0 if pid == "leg_L" else 1] - pose["plant"] * pose["hop"]
                 self._draw(painter, pid, _move(0, -lift) * _about(*piv(pid), rot=ang) * body)
             elif pid in ("skirt_front", "skirt_back"):
                 k = 1.0 if pid == "skirt_front" else 0.8
@@ -793,7 +961,7 @@ class HagemiRig:
             elif pid in ("charm_skirt_L", "charm_skirt_R"):
                 self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 3.0) * body)
             elif pid == "charm_thigh":
-                self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 4.0) * _move(0, -pose["lift"][1])
+                self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 4.0) * _move(0, pose["plant"] * pose["hop"] - pose["lift"][1])
                            * _about(*piv("leg_R"), rot=self.leg_r_angle) * body)
             elif pid == "whale_tail":
                 pv = self.parts[pid]["pivot"]
