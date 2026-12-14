@@ -40,7 +40,11 @@ ACTION_DEFS = {
     "sleep_wake": {"file": "睡眠醒来", "loop": False, "title": "睡醒起身"},
     "push_start": {"file": "推窗口开始", "loop": False, "title": "准备推窗口"},
     "push_loop": {"file": "推窗口循环", "loop": True, "title": "用力推窗口"},
-    "push_end": {"file": "推窗口结束", "loop": False, "title": "推完收手"}
+    "push_end": {"file": "推窗口结束", "loop": False, "title": "推完收手"},
+    # Sitting on a window edge: drawn by the real-time rig only; the idle pack just gives the frame size
+    "sit_enter": {"file": "待机呼吸休闲", "loop": False, "title": "坐下"},
+    "sit_loop": {"file": "待机呼吸休闲", "loop": True, "title": "抱腿坐着"},
+    "sit_exit": {"file": "待机呼吸休闲", "loop": False, "title": "站起来"},
 }
 
 # 待机动画风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
@@ -62,9 +66,11 @@ RIG_CENTER_X, RIG_TOP_Y, RIG_FEET_Y = 432.0, 34.0, 1120.0
 RIG_TO_LOGICAL = 301.0 / (RIG_FEET_Y - RIG_TOP_Y)
 RIG_HEAD_BOTTOM_Y = 560.0  # clicks above this canvas y count as a head pat
 # Actions the real-time rig plays instead of decoding their frame packs (config: live2d_rt_actions)
+SLEEP_KEYS = ("sleep_enter", "sleep_loop", "sleep_wake")
+SIT_KEYS = ("sit_enter", "sit_loop", "sit_exit")
 RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
                "walk", "walk_slow", "ninja_run", "sleep_enter", "sleep_loop", "sleep_wake",
-               "push_start", "push_loop", "push_end"}
+               "push_start", "push_loop", "push_end", "sit_enter", "sit_loop", "sit_exit"}
 
 
 def resolve_idle_style(raw) -> str:
@@ -136,6 +142,10 @@ class DynamicDesktopPetWidget(QWidget):
         self._action_queue = []
         self._is_peeking = False
         self._is_sleeping_anim = False
+        self._sleep_curled = False         # this nap uses the pre-rendered curled-up sleep
+        self._sit_state = None             # sitting on a window edge (see trigger_window_sit)
+        self._sit_nav = None               # heading to a window edge to sit there
+        self._sit_hook = 0                 # WinEvent hook that moves her with the window she sits on
         self._peek_restore_x = None
         self._peek_timer = QTimer(self)
         self._peek_timer.setSingleShot(True)
@@ -426,6 +436,10 @@ class DynamicDesktopPetWidget(QWidget):
             return False
         if key == "idle":
             return True
+        if key in SLEEP_KEYS and getattr(self, "_sleep_curled", False):
+            return False  # this nap uses the pre-rendered curled-up sleep
+        if key in SIT_KEYS:
+            return self._rig.side is not None
         return key in RIG_ACTIONS and bool(self.config_mgr.get("live2d_rt_actions", True))
 
     def _rig_active(self) -> bool:
@@ -457,7 +471,7 @@ class DynamicDesktopPetWidget(QWidget):
         if self._rig is not None:
             self._rig.talk_level = 0.0
 
-    def _cursor_gaze_active(self, cur: QPoint, idle_sec: float = 5.0) -> bool:
+    def _cursor_gaze_active(self, cur: QPoint, idle_sec: float = 3.5) -> bool:
         """Returns True if the cursor moved within `idle_sec` (with 2px jitter deadzone)."""
         now = time.perf_counter()
         last = getattr(self, "_last_gaze_cursor", None)
@@ -613,7 +627,18 @@ class DynamicDesktopPetWidget(QWidget):
         self.move(x, y)
 
     def set_action(self, key: str):
+        if self._sit_state is not None and key not in SIT_KEYS and key not in SLEEP_KEYS and key != "dangling":
+            # Sitting on a window edge: reactions show on her face instead of making her stand up
+            if self._rig is not None:
+                expr = {"thinking": "think", "happy": "happy", "shocked": "surprised"}.get(key)
+                if expr:
+                    self._rig.set_expression(expr, None if key == "thinking" else 2.0)
+                elif key == "idle":
+                    self._rig.set_expression(None)
+            return
         if key in self.actions and self.current_action_key != key:
+            if key not in SLEEP_KEYS:
+                self._sleep_curled = False
             self._ensure_action_loaded(key)
             self.current_action_key = key
             self.current_frame = 0
@@ -630,6 +655,9 @@ class DynamicDesktopPetWidget(QWidget):
 
     def enter_sleep_animation(self):
         """Play 3-stage sleep sequence: sleep_enter -> sleep_loop."""
+        self._sit_state = None
+        self._sit_nav = None
+        self._unwatch_sit_window()
         self._nav_state = None
         self._nav_target = None
         self._nav_focus_rect = None
@@ -639,6 +667,10 @@ class DynamicDesktopPetWidget(QWidget):
         self._peek_timer.stop()
         self.bubble.hide()
         self._is_sleeping_anim = True
+        # Half the naps (with the real-time rig) use the pre-rendered curled-up sleep instead of
+        # the rig's standing doze; the choice holds until she has woken up.
+        self._sleep_curled = (self._rig is not None and self.idle_style == "live2d_rt"
+                              and all(k in self.actions for k in SLEEP_KEYS) and random.random() < 0.5)
         self.tilt_angle = 0.0
         self.target_tilt = 0.0
         self.scale_x_ease = 1.0
@@ -758,6 +790,8 @@ class DynamicDesktopPetWidget(QWidget):
         else:
             self._thinking_safety_timer.stop()
             self._action_queue = [item for item in self._action_queue if item[0] != "thinking"]
+            if self._sit_state is not None and self._rig is not None and self._rig.expression == "think":
+                self._rig.set_expression(None)
             if self.current_action_key == "thinking":
                 if not self._flush_action_queue():
                     self.set_action("idle")
@@ -915,6 +949,10 @@ class DynamicDesktopPetWidget(QWidget):
         """Immediately stop any active window carry/push or perch state."""
         self._carry_state = None
         self._perched_hwnd = 0
+        self._sit_nav = None
+        if self._sit_state is not None:
+            self._sit_state["detached"] = True
+            self._sit_state["until"] = 0.0
         if self.current_action_key in ("walk", "walk_slow", "ninja_run", "jetpack_fly"):
             self.set_action("idle")
 
@@ -1021,7 +1059,10 @@ class DynamicDesktopPetWidget(QWidget):
 
             remember_window_origin(win["hwnd"], wl, wt)
             push_dir = 1 if space_right >= space_left else -1
-            body_pad = int(round(190 * self.scale_factor))
+            # How far the window edge sits inside the pet's frame. The rig pushes side-on with
+            # both arms straight out, so it stands closer for the palms to meet the edge.
+            side_push = self._rig is not None and self._rig.side is not None and self._rig_handles("push_loop")
+            body_pad = int(round((240 if side_push else 190) * self.scale_factor))
             lw_l, lw_t, lw_w, lw_h = wl / dpr, wt / dpr, ww / dpr, wh / dpr
             if push_dir > 0:
                 pet_x = int(round(max(geom.x(), lw_l - self.width() + body_pad)))
@@ -1066,9 +1107,235 @@ class DynamicDesktopPetWidget(QWidget):
         except Exception:
             return False
 
-    def move_to_focus(self, target_x: int, target_y: int, focus_rect=None):
-        """Navigates purposefully to (target_x, target_y) via jetpack flight (if Y changes) or walking, then emits focus_arrived."""
+    # ---- Sitting on a window edge (real-time rig, side pack) ----
+    SIT_FLOOR_CANVAS_Y = 1124.0  # rig canvas row the soles rest on when standing
+
+    def _sit_anchor(self):
+        """Widget-local (x, y) of the rig's centre line on what she sits on, at the sitting frame size.
+        Seated on a window edge her seat (not her soles) is on the edge: the rig reports that row."""
+        act = self.actions.get("sit_loop") or self.actions.get("idle")
+        sf = self.scale_factor
+        w = int(act["frame_w"] * sf) + 30 if act else self.width()
+        x = 15 + 320.0 * sf
+        if self._facing_left:
+            x = w - x
+        line = getattr(self._rig, "sit_line", self.SIT_FLOOR_CANVAS_Y) if self._rig is not None else self.SIT_FLOOR_CANVAS_Y
+        y = 15 + 323.0 * sf + RIG_TO_LOGICAL * sf * (line - RIG_FEET_Y)
+        return x, y
+
+    def _sit_target(self, rect: dict, edge: str, rel_x: float, dpr: float, geom):
+        """Pet top-left for sitting on `edge` of window `rect` (physical px) at `rel_x` logical px
+        from its left side, or None if that spot is off screen or too close to the window's ends."""
+        wl, wt = rect["left"] / dpr, rect["top"] / dpr
+        ww, wh = rect["width"] / dpr, rect["height"] / dpr
+        if not (40.0 <= rel_x <= ww - 40.0):
+            return None
+        ax, ay = self._sit_anchor()
+        edge_y = wt if edge == "top" else wt + wh
+        px, py = int(round(wl + rel_x - ax)), int(round(edge_y - ay))
+        # her head stays on screen, and below a bottom edge there is room for her legs to hang
+        if edge_y < geom.y() + 120 or edge_y > geom.y() + geom.height() - 40:
+            return None
+        if px + ax < geom.x() + 30 or px + ax > geom.x() + geom.width() - 30:
+            return None
+        return px, py
+
+    def trigger_window_sit(self, announce: bool = False) -> bool:
+        """Go and sit on the top or bottom edge of a window and ride along with it, like a cat."""
+        if (getattr(self, "_move_locked", False) or self.is_dragging or self._is_sleeping_anim
+                or self._is_peeking or self._carry_state or self._sit_state is not None):
+            return False
+        if not self._rig_handles("sit_loop"):
+            if announce:
+                self.show_critique("坐窗口边需要「实时 Live2D」立绘喵~", duration_ms=4000)
+            return False
+        dev_on = bool(self.config_mgr.get("dev_desktop_agent_enabled", False))
+        if not (dev_on and bool(self.config_mgr.get("window_interaction_enabled", False))):
+            return False
+        legacy = bool(self.config_mgr.get("wandering_enabled", False))
+        walk_on = bool(self.config_mgr.get("walk_enabled", legacy))
+        fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy))
+        try:
+            from perception.window_interaction import list_interactable_windows
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            geom = screen_obj.availableGeometry() if screen_obj else None
+            if not geom:
+                return False
+            dpr = max(1.0, float(screen_obj.devicePixelRatio()))
+            from perception.window_interaction import get_window_frame_rect
+            spots = []
+            for rank, win in enumerate(list_interactable_windows(geom, limit=6)):
+                rect = get_window_frame_rect(win["hwnd"])
+                if rect is None:
+                    continue
+                ww = rect["width"] / dpr
+                for edge in ("top", "bottom"):
+                    rel = random.uniform(0.2, 0.8) * ww
+                    tgt = self._sit_target(rect, edge, rel, dpr, geom)
+                    if not tgt or not self._sit_edge_clear(win["hwnd"], rect, edge, rel, dpr):
+                        continue        # a window in front hides that bit of the edge
+                    dx, dy = tgt[0] - self.x(), tgt[1] - self.y()
+                    if abs(dy) > 6 and not fly_on:
+                        continue           # only the jetpack gets her up or down to a window edge
+                    if abs(dy) <= 6 and abs(dx) > 12 and not walk_on:
+                        continue
+                    weight = (3.0 if rank == 0 else 1.0) * (1.6 if edge == "top" else 1.0)
+                    spots.append((weight / (1.0 + rank), win, edge, rel, tgt))
+            if not spots:
+                if announce:
+                    self.show_critique("附近没有能坐的窗口边喵~（窗口上沿或下沿要在屏幕里）", duration_ms=4000)
+                return False
+            total = sum(sp[0] for sp in spots)
+            pick = random.uniform(0.0, total)
+            for weight, win, edge, rel, tgt in spots:
+                pick -= weight
+                if pick <= 0.0:
+                    break
+            self._perched_hwnd = 0
+            self._sit_nav = {"hwnd": int(win["hwnd"]), "edge": edge, "rel": rel, "dpr": dpr, "tries": 0}
+            if abs(tgt[0] - self.x()) <= 12 and abs(tgt[1] - self.y()) <= 6:
+                self._arrive_to_sit()
+            else:
+                self.move_to_focus(tgt[0], tgt[1], focus_rect=None, fly=True)
+            return True
+        except Exception as e:
+            print(f"[DynamicPet] window sit failed: {e}")
+            self._sit_nav = None
+            return False
+
+    def trigger_floor_sit(self, announce: bool = False) -> bool:
+        """Sit down where she stands on the ground, legs stretched out in front, for a while."""
+        if (getattr(self, "_move_locked", False) or self.is_dragging or self._is_sleeping_anim or self._is_peeking
+                or self._carry_state or self._sit_state is not None or self._is_moving_nav()):
+            return False
+        if not self._rig_handles("sit_loop"):
+            if announce:
+                self.show_critique("坐下需要「实时 Live2D」立绘喵~", duration_ms=4000)
+            return False
+        self._sit_nav = None                # (a window perch keeps carrying her while she sits)
+        self._sit_state = {"hwnd": 0, "edge": "floor", "rel": 0.0, "dpr": 1.0,
+                           "until": time.perf_counter() + random.uniform(20.0, 60.0), "tick": 0, "detached": False}
+        self._wander_pause_ticks = random.randint(900, 2100)
+        self._rig.sit_style = "floor"
+        self.set_action("sit_enter")
+        return True
+
+    def _sit_edge_clear(self, hwnd: int, rect: dict, edge: str, rel: float, dpr: float) -> bool:
+        """The stretch of `edge` under her (+-60 px round her seat) is not hidden by another window."""
+        from perception.window_interaction import edge_is_uncovered
+        x = rect["left"] + rel * dpr
+        y = rect["top"] + 3 if edge == "top" else rect["top"] + rect["height"] - 4
+        return edge_is_uncovered(hwnd, int(x - 60 * dpr), int(x + 60 * dpr), int(y))
+
+    def _arrive_to_sit(self):
+        """Reached the window edge: snap onto it (re-aiming if the window moved meanwhile) and sit down."""
+        nav, self._sit_nav = self._sit_nav, None
+        from perception.window_interaction import get_window_frame_rect, watch_window_moves
+        screen_obj = self.screen() or QApplication.primaryScreen()
+        geom = screen_obj.availableGeometry() if screen_obj else None
+        rect = get_window_frame_rect(nav["hwnd"]) if geom else None
+        tgt = self._sit_target(rect, nav["edge"], nav["rel"], nav["dpr"], geom) if rect else None
+        if not tgt or not self._sit_edge_clear(nav["hwnd"], rect, nav["edge"], nav["rel"], nav["dpr"]):
+            self.set_action("idle")
+            return
+        if (abs(tgt[0] - self.x()) > 60 or abs(tgt[1] - self.y()) > 60) and nav["tries"] < 3:
+            nav["tries"] += 1
+            self._sit_nav = nav
+            self.move_to_focus(tgt[0], tgt[1], focus_rect=None, fly=True)
+            return
+        self.move(*tgt)
+        self._sit_state = {"hwnd": nav["hwnd"], "edge": nav["edge"], "rel": nav["rel"], "dpr": nav["dpr"],
+                           "until": time.perf_counter() + random.uniform(25.0, 75.0), "tick": 0, "detached": False}
+        self._wander_pause_ticks = random.randint(900, 2100)
+        self._rig.sit_style = "edge"
+        self.set_action("sit_enter")
+        # Move in the same instant the window does (not on our next frame), so the two travel as one
+        self._unwatch_sit_window()
+        self._sit_hook = watch_window_moves(nav["hwnd"], self._snap_to_sit_window)
+
+    def _unwatch_sit_window(self):
+        if self._sit_hook:
+            from perception.window_interaction import unwatch_window_moves
+            unwatch_window_moves(self._sit_hook)
+            self._sit_hook = 0
+
+    def _snap_to_sit_window(self):
+        """Put her back on her edge of the window; if it has gone, she gets up and leaves."""
+        st = self._sit_state
+        if st is None or st["detached"] or self.is_dragging or not st["hwnd"]:
+            return
+        from perception.window_interaction import get_window_frame_rect
+        screen_obj = self.screen() or QApplication.primaryScreen()
+        geom = screen_obj.availableGeometry() if screen_obj else None
+        rect = get_window_frame_rect(st["hwnd"]) if geom else None
+        tgt = self._sit_target(rect, st["edge"], st["rel"], st["dpr"], geom) if rect else None
+        if tgt is None:
+            # Window closed, minimised, maximised or its edge left the screen: get up and go
+            self._sit_leave()
+        elif tgt != (self.x(), self.y()):
+            self.move(*tgt)
+            if self.bubble.isVisible():
+                bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
+                self.bubble.move(bx, by)
+
+    def _sit_leave(self):
+        st = self._sit_state
+        st["detached"] = True
+        st["fall"] = True
+        st["until"] = 0.0
+        self._unwatch_sit_window()
+
+    def _follow_sit_window(self, fly_on: bool):
+        """While sitting: ride along with the window; stand up when time is up, the window goes,
+        or another window comes over her bit of the edge."""
+        st = self._sit_state
+        if not st["detached"] and st["hwnd"]:
+            st["tick"] += 1
+            self._snap_to_sit_window()          # backup for the move hook
+            if not st["detached"] and st["tick"] % 20 == 0:
+                from perception.window_interaction import get_window_frame_rect
+                rect = get_window_frame_rect(st["hwnd"])
+                if rect and not self._sit_edge_clear(st["hwnd"], rect, st["edge"], st["rel"], st["dpr"]):
+                    self._sit_leave()
+        if time.perf_counter() >= st["until"] and self.current_action_key == "sit_loop":
+            self.set_action("sit_exit")
+        elif st.get("fall") and self.current_action_key == "sit_enter":
+            self.set_action("sit_exit")
+
+    def _finish_sit(self):
+        """Stood up again: keep riding the window like a top perch, or come down if it went away."""
+        st, self._sit_state = self._sit_state, None
+        self._unwatch_sit_window()
+        self.set_action("idle")
+        if not st or not st["hwnd"]:
+            return
+        if st.get("fall"):
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            if screen_obj:
+                geom = screen_obj.availableGeometry()
+                bottom_y = geom.y() + geom.height() - self.height() - 5
+                legacy = bool(self.config_mgr.get("wandering_enabled", False))
+                if bool(self.config_mgr.get("jetpack_fly_enabled", legacy)):
+                    self.move_to_focus(self.x(), bottom_y, focus_rect=None)
+                else:
+                    self.move(self.x(), bottom_y)
+            return
+        from perception.window_interaction import get_window_rect
+        rect = get_window_rect(st["hwnd"])
+        if rect:
+            self._perched_hwnd = st["hwnd"]
+            self._perched_win_offset = (self.x() - rect["left"], self.y() - rect["top"])
+
+    def move_to_focus(self, target_x: int, target_y: int, focus_rect=None, fly: bool = False):
+        """Navigates purposefully to (target_x, target_y) via jetpack flight (if Y changes) or walking, then emits focus_arrived.
+
+        fly: take the jetpack for any height change (walking only moves sideways)."""
         if self.is_dragging:
+            return
+        if self._sit_state is not None:
+            # Sitting on a window edge: she stays put and looks from where she is
+            if focus_rect is not None:
+                QTimer.singleShot(0, lambda: self.focus_arrived.emit(focus_rect))
             return
         dx = target_x - self.x()
         dy = target_y - self.y()
@@ -1079,7 +1346,7 @@ class DynamicDesktopPetWidget(QWidget):
         if abs(dx) > 4:
             self._facing_left = dx < 0
 
-        if abs(dy) >= 140:
+        if abs(dy) >= 140 or (fly and abs(dy) > 6):
             self._nav_state = "jetpack_start"
             self.set_action("jetpack_start")
         elif abs(dx) > 12:
@@ -1105,7 +1372,7 @@ class DynamicDesktopPetWidget(QWidget):
             cursor_pos = QCursor.pos()
             center = self.mapToGlobal(QPoint(self.width() // 2, self.height() // 3))
             dx = cursor_pos.x() - center.x()
-            if abs(dx) > 100:
+            if abs(dx) > 100 and self._sit_state is None:
                 self._facing_left = dx < 0
 
         # Purposeful focus navigation (jetpack 2D flight or targeted walk)
@@ -1115,6 +1382,11 @@ class DynamicDesktopPetWidget(QWidget):
         dev_on = bool(self.config_mgr.get("dev_desktop_agent_enabled", False))
         win_interact_on = dev_on and bool(self.config_mgr.get("window_interaction_enabled", False))
         win_carry_on = dev_on and bool(self.config_mgr.get("window_carry_enabled", False))
+
+        if self._sit_state is not None and not self.is_dragging:
+            self._follow_sit_window(fly_on)
+        elif self._sit_state is None and self._sit_hook:
+            self._unwatch_sit_window()           # sit ended elsewhere (picked up, fell asleep)
 
         # Fun interaction: push/carry active window
         if self._carry_state and not self.is_dragging:
@@ -1129,13 +1401,24 @@ class DynamicDesktopPetWidget(QWidget):
                 from perception.window_interaction import move_window_pos
                 is_carry = (cs.get("mode") == "carry")
                 dpr = max(1.0, float(cs.get("dpr", 1.0)))
-                step_px = (3.2 if is_carry else 2.4) * cs["dir"] * dpr
-                new_wx = cs["win_fx"] + step_px
                 min_wx = cs.get("vx", 0)
                 max_wx = cs.get("vx", 0) + cs.get("vw", 1920) - cs["win_w"]
-                if new_wx < min_wx or new_wx > max_wx:
+                # Speed eases in at the start and out at the end, and slows down before the
+                # window reaches the screen edge, so it glides to a stop instead of halting dead.
+                base_px = (3.2 if is_carry else 2.4) * dpr
+                room = (max_wx - cs["win_fx"]) if cs["dir"] > 0 else (cs["win_fx"] - min_wx)
+                cs["moved"] = cs.get("moved", 0) + 1
+                ease = min(1.0, 0.2 + cs["moved"] / 22.0, cs["ticks_left"] / 22.0, room / (base_px * 24.0))
+                step_abs = base_px * max(0.15, ease)
+                if room <= 0.5:
                     cs["ticks_left"] = 0
-                else:
+                    step_abs = 0.0
+                elif step_abs >= room:
+                    step_abs = room
+                    cs["ticks_left"] = 1          # this is the last step: it lands on the edge
+                step_px = step_abs * cs["dir"]
+                new_wx = cs["win_fx"] + step_px
+                if step_abs > 0.0:
                     new_wy = cs["win_y"]
                     if is_carry:
                         cs["phase"] = cs.get("phase", 0.0) + 0.22
@@ -1222,6 +1505,9 @@ class DynamicDesktopPetWidget(QWidget):
                     self._nav_state = None
                     self._nav_target = None
                     self._nav_focus_rect = None
+                    if self._sit_nav is not None:
+                        self._arrive_to_sit()
+                        return
                     screen_obj = self.screen() or QApplication.primaryScreen()
                     body_pad = int(round(200 * self.scale_factor))
                     near_left = bool(screen_obj and (tx + body_pad) <= screen_obj.availableGeometry().x() + 8)
@@ -1252,8 +1538,14 @@ class DynamicDesktopPetWidget(QWidget):
                     if screen_obj:
                         geom = screen_obj.availableGeometry()
                         bottom_y = geom.y() + geom.height() - self.height() - 5
+                        # Now and then go and sit on a window's top or bottom edge, like a cat
+                        if win_interact_on and random.random() < 0.2 and self.trigger_window_sit():
+                            pass
+                        # ...or just sit down on the ground for a bit, legs out in front
+                        elif self.y() >= bottom_y - 8 and random.random() < 0.15 and self.trigger_floor_sit():
+                            pass
                         # Occasionally push/nudge active window if opt-in window_carry_enabled is on
-                        if win_interact_on and win_carry_on and random.random() < 0.18 and self.trigger_window_push():
+                        elif win_interact_on and win_carry_on and random.random() < 0.18 and self.trigger_window_push():
                             pass
                         # If perched high up and flying is enabled, fly back down to bottom rest area
                         elif fly_on and self.y() < bottom_y - 140 and random.random() < 0.65:
@@ -1315,11 +1607,18 @@ class DynamicDesktopPetWidget(QWidget):
                             if not self._flush_action_queue():
                                 self.set_action("idle")
                             return
+                        if self.current_action_key == "sit_enter":
+                            self.set_action("sit_loop")
+                            return
+                        elif self.current_action_key == "sit_exit":
+                            self._finish_sit()
+                            return
                         if self.current_action_key == "sleep_enter":
                             self.set_action("sleep_loop")
                             return
                         elif self.current_action_key == "sleep_wake":
                             self._is_sleeping_anim = False
+                            self._sleep_curled = False
                             if not self._flush_action_queue():
                                 self.set_action("idle")
                             return
@@ -1338,6 +1637,9 @@ class DynamicDesktopPetWidget(QWidget):
                             self._nav_state = None
                             self._nav_target = None
                             self._nav_focus_rect = None
+                            if self._sit_nav is not None:
+                                self._arrive_to_sit()
+                                return
                             if not self._flush_action_queue():
                                 self.set_action("idle")
                             self._wander_pause_ticks = random.randint(900, 2100)
@@ -1402,12 +1704,15 @@ class DynamicDesktopPetWidget(QWidget):
             self._nav_focus_rect = None
             self._perched_hwnd = 0
             self._carry_state = None
+            self._sit_nav = None
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             self.last_global_pos = event.globalPosition().toPoint()
             self.velocity_x = 0.0
             self._press_rig_idle = self._rig_active()
-            # Real-time idle: only start dangling once the mouse actually drags, so a click can be a head pat
-            if not getattr(self, "_is_peeking", False) and not self._press_rig_idle:
+            # Real-time idle: only start dangling once the mouse actually drags, so a click can be a head pat.
+            # Asleep: being picked up does not wake her (a click still does, on release).
+            if (not getattr(self, "_is_peeking", False) and not self._press_rig_idle
+                    and not getattr(self, "_is_sleeping_anim", False)):
                 self.set_action("dangling")
             event.accept()
         elif event.button() == Qt.MouseButton.MiddleButton:
@@ -1425,11 +1730,12 @@ class DynamicDesktopPetWidget(QWidget):
                 press_pos = getattr(self, "_press_global_pos", curr_pos)
                 if (curr_pos - press_pos).manhattanLength() > 6:
                     self._moved_while_pressed = True
-                    if getattr(self, "_press_rig_idle", False) and not getattr(self, "_is_peeking", False):
-                        self.set_action("dangling")
+                    self._sit_state = None          # picked up off the window edge
                     if getattr(self, "_is_sleeping_anim", False):
-                        self._is_sleeping_anim = False
-                        self.wake_from_sleep.emit()
+                        # Dragged while asleep: she sleeps on; the rig lets her limbs dangle
+                        if self._rig is not None and self.current_action_key in ("sleep_enter", "sleep_loop"):
+                            self._rig.carried = True
+                    elif getattr(self, "_press_rig_idle", False) and not getattr(self, "_is_peeking", False):
                         self.set_action("dangling")
                     if getattr(self, "_is_peeking", False):
                         self._is_peeking = False
@@ -1457,6 +1763,8 @@ class DynamicDesktopPetWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             self.is_dragging = False
             self.velocity_x = 0.0
+            if self._rig is not None:
+                self._rig.carried = False
             if getattr(self, "_is_sleeping_anim", False):
                 if not getattr(self, "_moved_while_pressed", False):
                     self.wake_from_sleep_animation()
@@ -1598,6 +1906,14 @@ class DynamicDesktopPetWidget(QWidget):
             act_push = QAction("推一下当前窗口", self)
             act_push.triggered.connect(self.trigger_window_push)
             dev_menu.addAction(act_push)
+
+            act_sit = QAction("去窗口边上坐着", self)
+            act_sit.triggered.connect(lambda: self.trigger_window_sit(announce=True))
+            dev_menu.addAction(act_sit)
+
+            act_floor_sit = QAction("原地坐下", self)
+            act_floor_sit.triggered.connect(lambda: self.trigger_floor_sit(announce=True))
+            dev_menu.addAction(act_floor_sit)
 
             act_restore = QAction("恢复被移动的窗口原位", self)
             act_restore.triggered.connect(lambda: self.dev_action_requested.emit("restore_windows"))

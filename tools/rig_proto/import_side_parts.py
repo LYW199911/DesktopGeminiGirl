@@ -58,6 +58,13 @@ FAR_SHADE = {"thigh_far": (0.975, 0.965, 0.985), "shin_far": (0.975, 0.965, 0.98
 # The far leg is drawn a little darker and cooler (multiplied per RGB channel), so when it passes behind the near leg it reads as being behind
 # it, not as a second heel sticking out of the same shoe.
 FAR_EYE_SQUASH = 0.42                      # far eye width / near eye width
+# Open mouths were drawn front-on; in 3/4 view the far half (toward the far cheek) is
+# foreshortened. Each column is squeezed horizontally from scale 1 at the near end to
+# MOUTH_FAR at the far end (the top edge stays level), and the bottom of the far end rises by
+# MOUTH_RISE of the height, following the jaw. The result is clipped to the face.
+MOUTH_3Q = ("mouth_a", "mouth_happy")
+MOUTH_FAR = 0.45
+MOUTH_RISE = 0.12
 FADE = 16.0
 OFFSET_X = -24.0  # centre the feet on the front view's centre line (x 432)
 
@@ -248,6 +255,31 @@ def far_from_near(img: np.ndarray, iris_near: np.ndarray, iris_far: np.ndarray) 
     return np.array(out)
 
 
+def mouth_3q(img: np.ndarray, face_alpha: np.ndarray) -> np.ndarray:
+    """Front-view mouth -> 3/4 mouth: the near (left) end keeps its size, the far end narrows."""
+    ys, xs = np.nonzero(img[..., 3] > 8)
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+    w, h = float(x1 - x0), float(y1 - y0)
+    k = (1.0 - MOUTH_FAR) / 2.0           # g(u) = u - k u^2: slope 1 at u=0, MOUTH_FAR at u=1
+    out_w = int(np.ceil(w * (1.0 - k)))
+    ox = np.arange(out_w, dtype=np.float32)
+    u = (1.0 - np.sqrt(np.maximum(0.0, 1.0 - 4.0 * k * ox / w))) / (2.0 * k)   # source position 0..1
+    yy = np.arange(y0, y1, dtype=np.float32)[:, None]
+    bot = y1 - MOUTH_RISE * h * u[None, :]                                   # per-column bottom
+    sy = y0 + (yy - y0) * (h / (bot - y0))
+    sx = np.broadcast_to(x0 + u[None, :] * (w - 1.0), sy.shape)
+    valid = sy <= y1 - 1
+    src = img.astype(np.float32)
+    xi, yi = np.clip(sx.astype(int), 0, W - 2), np.clip(sy.astype(int), 0, H - 2)
+    fx, fy = (sx - xi)[..., None], (sy - yi)[..., None]
+    col = (src[yi, xi] * (1 - fx) * (1 - fy) + src[yi, xi + 1] * fx * (1 - fy)
+           + src[yi + 1, xi] * (1 - fx) * fy + src[yi + 1, xi + 1] * fx * fy)
+    out = np.zeros_like(img)
+    out[y0:y1, x0:x0 + out_w] = np.clip(np.where(valid[..., None], col, 0.0), 0, 255).astype(np.uint8)
+    out[..., 3] = (out[..., 3].astype(np.float32) * face_alpha / 255.0).astype(np.uint8)
+    return out
+
+
 def sole_points(img: np.ndarray) -> list:
     """Bottom outline of a shoe layer: the rig pins the lowest of these points to the floor."""
     m = img[..., 3] > 128
@@ -310,6 +342,9 @@ def main():
             img = np.roll(img, SHIFT[pid], axis=(1, 0))
         if pid in ("eye_far_sclera", "eye_far_lashes"):
             img = far_from_near(img, iris_near, iris_far)
+        if pid in MOUTH_3Q:  # foreshortened toward the far cheek, never past the cheek line
+            face = Image.fromarray(load("face_base", a.src)[..., 3]).filter(ImageFilter.MinFilter(7))
+            img = mouth_3q(img, np.asarray(face, np.float32))
         if pid == "eye_far_sclera":  # the eye white must not show past the cheek line
             face = Image.fromarray(load("face_base", a.src)[..., 3]).filter(ImageFilter.MinFilter(9))
             img[..., 3] = (img[..., 3].astype(np.float32) * np.asarray(face, np.float32) / 255.0).astype(np.uint8)

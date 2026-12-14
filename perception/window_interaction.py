@@ -30,6 +30,22 @@ if IS_WIN:
     _DWMWA_CLOAKED = 14
     _GWL_EXSTYLE = -20
     _WS_EX_TOOLWINDOW = 0x00000080
+    _DWMWA_EXTENDED_FRAME_BOUNDS = 9
+    _WS_EX_TRANSPARENT = 0x00000020
+    _WS_EX_NOACTIVATE = 0x08000000
+    _EVENT_OBJECT_LOCATIONCHANGE = 0x800B
+    _OBJID_WINDOW = 0
+    _WINEVENT_OUTOFCONTEXT = 0x0000
+    _WinEventProc = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND,
+                                       wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+    try:
+        _user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, _WinEventProc,
+                                            wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+        _user32.SetWinEventHook.restype = wintypes.HANDLE
+        _user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+        _user32.UnhookWinEvent.restype = wintypes.BOOL
+    except Exception:
+        pass
     try:
         _user32.SetWindowPos.argtypes = [
             wintypes.HWND, wintypes.HWND,
@@ -182,6 +198,118 @@ def get_window_rect(hwnd: int) -> Optional[Dict[str, int]]:
         return {"left": int(rect.left), "top": int(rect.top), "width": int(w), "height": int(h)}
     except Exception:
         return None
+
+
+def get_window_frame_rect(hwnd: int) -> Optional[Dict[str, int]]:
+    """Like get_window_rect, but the frame you can see: Windows 10/11 windows carry invisible
+    resize borders (about 7 px on the sides and bottom) that GetWindowRect includes."""
+    rect = get_window_rect(hwnd)
+    if rect is None or _dwmapi is None:
+        return rect
+    try:
+        r = wintypes.RECT()
+        if _dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), _DWMWA_EXTENDED_FRAME_BOUNDS,
+                                         ctypes.byref(r), ctypes.sizeof(r)) == 0:
+            w, h = r.right - r.left, r.bottom - r.top
+            if w > 0 and h > 0:
+                return {"left": int(r.left), "top": int(r.top), "width": int(w), "height": int(h)}
+    except Exception:
+        pass
+    return rect
+
+
+def edge_is_uncovered(hwnd: int, x0: int, x1: int, y: int) -> bool:
+    """True if no other visible window (except this app's own) lies over the screen points
+    (x0..x1, y), which should be just inside `hwnd`. Physical pixels."""
+    if not IS_WIN or not _user32:
+        return True
+    xs = [x0 + (x1 - x0) * i / 6.0 for i in range(7)]
+    covered = [False]
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(h, _lparam):
+        h = int(h or 0)
+        if h == int(hwnd):
+            return False                       # everything after this is underneath it
+        try:
+            if not _user32.IsWindowVisible(h) or _user32.IsIconic(h):
+                return True
+            if _dwmapi is not None:
+                cloaked = wintypes.DWORD(0)
+                if _dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), _DWMWA_CLOAKED, ctypes.byref(cloaked),
+                                                 ctypes.sizeof(cloaked)) == 0 and cloaked.value != 0:
+                    return True
+            # Click-through overlays (the shell's handwriting canvas covers the whole screen),
+            # tool palettes and no-activate popups are not windows you can see sitting on top
+            if _user32.GetWindowLongW(h, _GWL_EXSTYLE) & (_WS_EX_TRANSPARENT | _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE):
+                return True
+            pid = wintypes.DWORD()
+            _user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if pid.value == CURRENT_PID:
+                return True
+            r = wintypes.RECT()
+            got = False
+            if _dwmapi is not None:
+                got = _dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), _DWMWA_EXTENDED_FRAME_BOUNDS,
+                                                    ctypes.byref(r), ctypes.sizeof(r)) == 0
+            if not got and not _user32.GetWindowRect(h, ctypes.byref(r)):
+                return True
+            if r.right - r.left < 2 or r.bottom - r.top < 2:
+                return True
+            if r.top <= y < r.bottom and any(r.left <= x < r.right for x in xs):
+                covered[0] = True
+                return False
+        except Exception:
+            pass
+        return True
+
+    try:
+        _user32.EnumWindows(EnumWindowsProc(_cb), 0)
+    except Exception:
+        return True
+    return not covered[0]
+
+
+_MOVE_HOOKS: Dict[int, Any] = {}
+
+
+def watch_window_moves(hwnd: int, callback) -> int:
+    """Call `callback()` as soon as window `hwnd` moves or resizes (a WinEvent hook, delivered
+    on this thread's message loop). Returns a handle for unwatch_window_moves, or 0."""
+    if not IS_WIN or not _user32 or not hwnd:
+        return 0
+    try:
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+        target = int(hwnd)
+
+        def _proc(_hook, _event, h, id_object, _id_child, _thread, _time):
+            if id_object == _OBJID_WINDOW and int(h or 0) == target:
+                try:
+                    callback()
+                except Exception as e:
+                    print(f"[window_interaction] move callback failed: {e}")
+
+        cfunc = _WinEventProc(_proc)
+        handle = _user32.SetWinEventHook(_EVENT_OBJECT_LOCATIONCHANGE, _EVENT_OBJECT_LOCATIONCHANGE, None,
+                                         cfunc, pid.value, 0, _WINEVENT_OUTOFCONTEXT)
+        if not handle:
+            return 0
+        _MOVE_HOOKS[int(handle)] = cfunc       # the C callback must stay alive while hooked
+        return int(handle)
+    except Exception as e:
+        print(f"[window_interaction] watch failed: {e}")
+        return 0
+
+
+def unwatch_window_moves(handle: int) -> None:
+    if not handle or not IS_WIN or not _user32:
+        return
+    try:
+        _user32.UnhookWinEvent(wintypes.HANDLE(handle))
+    except Exception:
+        pass
+    _MOVE_HOOKS.pop(int(handle), None)
 
 
 def move_window_pos(hwnd: int, x: int, y: int) -> bool:

@@ -150,6 +150,13 @@ class EdgeSpeaker:
             self.stop()
         return self.enabled
 
+    def _close_mci(self):
+        try:
+            winmm.mciSendStringW(f"close {self._current_alias}", None, 0, None)
+        except Exception:
+            pass
+        self._playing = False
+
     def clear_queue(self):
         while not self._speech_queue.empty():
             try:
@@ -159,13 +166,17 @@ class EdgeSpeaker:
                 break
 
     def stop(self):
-        """Immediately stop any currently playing speech."""
+        """Immediately stop any currently playing speech (callable from any thread)."""
         self._stop_event.set()
+        self._halt_current()
+
+    def _halt_current(self):
+        """Stop the current clip without signalling the worker to give up on what comes next."""
         if IS_WIN and winmm:
-            try:
-                winmm.mciSendStringW(f"close {self._current_alias}", None, 0, None)
-            except Exception:
-                pass
+            # The MCI alias belongs to the worker thread that opened it; from any other thread
+            # "close" fails, so there the worker closes it when it sees the stop event.
+            if threading.current_thread() is self._worker_thread:
+                self._close_mci()
         elif self._current_process:
             try:
                 if self._current_process.poll() is None:
@@ -226,7 +237,11 @@ class EdgeSpeaker:
                     pass
             elif self._current_process is not None and self._current_process.poll() is not None:
                 break
-            time.sleep(0.08)
+            time.sleep(0.03)
+        # Stopped from another thread (stop(), TTS switched off): close the clip here, in the
+        # thread that opened it.
+        if IS_WIN and winmm and (self._stop_event.is_set() or not self.enabled):
+            self._close_mci()
 
     def _clean_text_for_speech(self, text: str) -> str:
         # Filter markdown symbols and emotion tags like [confident], [shocked]
@@ -238,8 +253,9 @@ class EdgeSpeaker:
     def _run_tts_and_play(self, text: str):
         with self._lock:
             try:
-                # Stop existing playback before starting new one
-                self.stop()
+                # End the previous clip before starting a new one. Not stop(): that sets the stop
+                # event, and the wait loop would then close this new clip as soon as it starts.
+                self._halt_current()
 
                 # Unique filename every time to prevent file-locking
                 unique_id = uuid.uuid4().hex[:10]
