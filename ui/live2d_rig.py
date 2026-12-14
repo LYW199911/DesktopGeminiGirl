@@ -58,10 +58,10 @@ SIT_STYLES = {
 # 3/4 face (side pack): the near eye is narrowed toward its outer corner so it reads as turned,
 # the irises follow the gaze inside the eye whites (the far one barely moves sideways), and the
 # closed "w" mouth is foreshortened: near lobe full size, far lobe narrowed to SIDE_MOUTH_FAR.
-SIDE_NEAR_EYE_SX = 0.9
+SIDE_NEAR_EYE_SX = 1.0
 SIDE_NEAR_EYE_PIVOT = (540.0, 412.0)   # inner corner of the near eye (toward the nose)
 SIDE_GAZE = {"near": (1.0, 0.9), "far": (0.25, 0.8)}   # x, y share of the front gaze travel
-SIDE_MOUTH_FAR = 0.62
+SIDE_MOUTH_FAR = 1.0
 # The star hair clip is on her left. Facing right (the side art) that is her far side, where the
 # art shows it peeking past the head. Facing left her left side is the near one: the side art's
 # clip is hidden and the front clip is drawn on the near temple instead (canvas x, y of its
@@ -399,7 +399,7 @@ class HagemiRig:
             self._pix[pid] = QPixmap.fromImage(scaled)
             if pid in IRIS_SWAP:
                 iris_img[pid] = scaled
-        if "S:mouth_closed" in self._pix:
+        if "S:mouth_closed" in self._pix and SIDE_MOUTH_FAR < 0.99:
             try:
                 self._pix["S:mouth_closed"] = QPixmap.fromImage(_foreshorten_x(self._pix["S:mouth_closed"].toImage(), SIDE_MOUTH_FAR))
             except Exception as e:

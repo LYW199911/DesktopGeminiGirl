@@ -62,7 +62,7 @@ FAR_EYE_SQUASH = 0.42                      # far eye width / near eye width
 # foreshortened. Each column is squeezed horizontally from scale 1 at the near end to
 # MOUTH_FAR at the far end (the top edge stays level), and the bottom of the far end rises by
 # MOUTH_RISE of the height, following the jaw. The result is clipped to the face.
-MOUTH_3Q = ("mouth_a", "mouth_happy")
+MOUTH_3Q = ()
 MOUTH_FAR = 0.45
 MOUTH_RISE = 0.12
 FADE = 16.0
