@@ -880,7 +880,12 @@ class HagemiRig:
         p.drawImage(0, 0, base)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        ox, oy = gx * 11.0, -gy * 7.5
+        r = math.hypot(gx, gy)
+        if r > 1.0:
+            gx /= r
+            gy /= r
+        ox = gx * 9.5
+        oy = -gy * (5.2 if gy > 0.0 else 6.8)
         iris = iris or "eye_%s_iris" % side
         for pid, par in ((iris, 1.0), ("eye_%s_highlight_main" % side, 1.0)):
             if pid not in self._pix:
