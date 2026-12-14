@@ -181,7 +181,14 @@ def _move(dx: float, dy: float) -> QTransform:
 # side irises differ in shape, so the side ones are repainted in the partner's colours.
 IRIS_SWAP = {"eye_R_iris": "eye_L_iris", "eye_L_iris": "eye_R_iris",
              "iris_R_small": "iris_L_small", "iris_L_small": "iris_R_small",
+             # whole-eye drawings with the iris painted in (half-open, shocked)
+             "eye_R_half": "eye_L_half", "eye_L_half": "eye_R_half",
+             "eye_R_shock": "eye_L_shock", "eye_L_shock": "eye_R_shock",
              "S:eye_near_iris": "S:eye_far_iris", "S:eye_far_iris": "S:eye_near_iris"}
+# Side half-open eyes have the iris painted in and differ in shape from each other: only their
+# iris pixels are recoloured, from (own iris, partner iris).
+SIDE_IRIS_TINT = {"S:eye_near_half": ("S:eye_near_iris", "S:eye_far_iris"),
+                  "S:eye_far_half": ("S:eye_far_iris", "S:eye_near_iris")}
 
 
 def _recolor_like(img: QImage, ref: QImage) -> QImage:
@@ -216,6 +223,58 @@ def _recolor_like(img: QImage, ref: QImage) -> QImage:
     out = a.copy()
     out[..., :3] = lut[lo] * (1 - f) + lut[hi] * f
     out[~ma] = a[~ma]
+    buf = np.ascontiguousarray(np.clip(out, 0, 255).astype(np.uint8))
+    q = QImage(buf.data, buf.shape[1], buf.shape[0], buf.shape[1] * 4, QImage.Format.Format_ARGB32)
+    return q.copy().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+
+def _recolor_iris_pixels(img: QImage, own_iris: QImage, ref_iris: QImage) -> QImage:
+    """Recolour only the iris inside a whole-eye drawing (lashes, lids and eye white untouched):
+    pixels near `own_iris`'s hue take `ref_iris`'s colours, shade for shade."""
+    import numpy as np
+
+    def arr(q):
+        q = q.convertToFormat(QImage.Format.Format_ARGB32)
+        a = np.frombuffer(q.constBits().asstring(q.sizeInBytes()), np.uint8).reshape(q.height(), q.bytesPerLine() // 4, 4)
+        return a[:, :q.width()].astype(float)              # B, G, R, A
+
+    def hsv(a):
+        r, g, b = a[..., 2] / 255.0, a[..., 1] / 255.0, a[..., 0] / 255.0
+        mx, mn = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
+        d = mx - mn
+        dd = np.where(d == 0, 1.0, d)
+        h = np.where(mx == r, ((g - b) / dd) % 6.0, np.where(mx == g, (b - r) / dd + 2.0, (r - g) / dd + 4.0)) / 6.0
+        return np.where(d == 0, 0.0, h) % 1.0, np.where(mx == 0, 0.0, d / np.where(mx == 0, 1.0, mx)), mx
+
+    a, own = arr(img), arr(own_iris)
+    m_own = own[..., 3] > 128
+    h_own, s_own, _ = hsv(own[m_own])
+    hue0 = math.atan2(np.sin(2 * math.pi * h_own[s_own > 0.25]).mean(), np.cos(2 * math.pi * h_own[s_own > 0.25]).mean()) / (2 * math.pi) % 1.0
+    h, sat, val = hsv(a)
+    dh = np.abs(((h - hue0 + 0.5) % 1.0) - 0.5)
+    # soft mask: iris-coloured (hue within ~40 deg), saturated, not the near-black lash line
+    w = (np.clip((0.11 - dh) / 0.04, 0, 1) * np.clip((sat - 0.2) / 0.12, 0, 1)
+         * np.clip((val - 0.18) / 0.12, 0, 1) * (a[..., 3] > 0))
+    if not w.any():
+        return img
+    # brightness rank measured against the own iris, colour taken at that rank in the partner iris
+    def luma(x):
+        return 0.114 * x[..., 0] + 0.587 * x[..., 1] + 0.299 * x[..., 2]
+    ref = arr(ref_iris)
+    ref_px = ref[ref[..., 3] > 128][:, :3]
+    ref_px = ref_px[np.argsort(luma(ref_px))]
+    bins = 64
+    edges = np.linspace(0, len(ref_px), bins + 1).astype(int)
+    lut = np.array([ref_px[edges[k]:max(edges[k] + 1, edges[k + 1])].mean(0) for k in range(bins)])
+    vals = np.sort(luma(own[m_own][:, :3]))
+    rank = np.searchsorted(vals, luma(a)) / max(1, len(vals))
+    pos = np.clip(rank * bins - 0.5, 0, bins - 1)
+    lo = np.floor(pos).astype(int)
+    hi = np.minimum(lo + 1, bins - 1)
+    f = (pos - lo)[..., None]
+    tinted = lut[lo] * (1 - f) + lut[hi] * f
+    out = a.copy()
+    out[..., :3] = a[..., :3] * (1.0 - w[..., None]) + tinted * w[..., None]
     buf = np.ascontiguousarray(np.clip(out, 0, 255).astype(np.uint8))
     q = QImage(buf.data, buf.shape[1], buf.shape[0], buf.shape[1] * 4, QImage.Format.Format_ARGB32)
     return q.copy().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
@@ -397,7 +456,7 @@ class HagemiRig:
             scaled = src.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
                                 Qt.TransformationMode.SmoothTransformation)
             self._pix[pid] = QPixmap.fromImage(scaled)
-            if pid in IRIS_SWAP:
+            if pid in IRIS_SWAP or pid in SIDE_IRIS_TINT:
                 iris_img[pid] = scaled
         if "S:mouth_closed" in self._pix and SIDE_MOUTH_FAR < 0.99:
             try:
@@ -414,6 +473,12 @@ class HagemiRig:
                         img = iris_img[ref].mirrored(True, False)
                     self._pix_swap[pid] = QPixmap.fromImage(img)
                 except Exception as e:  # recolouring is cosmetic; never let it break the rig
+                    print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
+        for pid, (own, ref) in SIDE_IRIS_TINT.items():
+            if pid in iris_img and own in iris_img and ref in iris_img:
+                try:
+                    self._pix_swap[pid] = QPixmap.fromImage(_recolor_iris_pixels(iris_img[pid], iris_img[own], iris_img[ref]))
+                except Exception as e:
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
         self._src.clear()  # keep only the display-sized copies in memory
         self._eye_buf.clear()
