@@ -55,6 +55,19 @@ SIT_STYLES = {
               "hand_f": 40.0, "tail": 52.0, "skirt": -44.0, "skirt_sy": 0.7, "hair": 4.0,
               "drop": 306.0, "line": 0.0},
 }
+# 3/4 face (side pack): the near eye is narrowed toward its outer corner so it reads as turned,
+# the irises follow the gaze inside the eye whites (the far one barely moves sideways), and the
+# closed "w" mouth is foreshortened: near lobe full size, far lobe narrowed to SIDE_MOUTH_FAR.
+SIDE_NEAR_EYE_SX = 0.9
+SIDE_NEAR_EYE_PIVOT = (540.0, 412.0)   # inner corner of the near eye (toward the nose)
+SIDE_GAZE = {"near": (1.0, 0.9), "far": (0.25, 0.8)}   # x, y share of the front gaze travel
+SIDE_MOUTH_FAR = 0.62
+# The star hair clip is on her left. Facing right (the side art) that is her far side, where the
+# art shows it peeking past the head. Facing left her left side is the near one: the side art's
+# clip is hidden and the front clip is drawn on the near temple instead (canvas x, y of its
+# pivot, its scale, and its 3/4 horizontal squeeze).
+SIDE_NEAR_CLIP = (392.0, 352.0, 0.8, 0.85)
+MIRROR_X = QTransform(-1.0, 0.0, 0.0, 1.0, 864.0, 0.0)   # canvas mirror about x = 432
 # Sprint flight hop (canvas px) and its phase offset from the legs' widest spread
 SPRINT_HOP = 16.0
 SPRINT_HOP_PHASE = -0.6
@@ -206,6 +219,29 @@ def _recolor_like(img: QImage, ref: QImage) -> QImage:
     buf = np.ascontiguousarray(np.clip(out, 0, 255).astype(np.uint8))
     q = QImage(buf.data, buf.shape[1], buf.shape[0], buf.shape[1] * 4, QImage.Format.Format_ARGB32)
     return q.copy().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+
+def _foreshorten_x(img: QImage, far: float) -> QImage:
+    """Squeeze `img` toward its left (near) edge: the left keeps its scale, the right end is
+    drawn at `far` of it (smoothly in between). Same size out; the freed right part is empty."""
+    import numpy as np
+    q = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    w, h = q.width(), q.height()
+    a = np.frombuffer(q.constBits().asstring(q.sizeInBytes()), np.uint8).reshape(h, q.bytesPerLine() // 4, 4)[:, :w].astype(np.float32)
+    k = (1.0 - far) / 2.0                     # g(u) = u - k u^2: slope 1 at u=0, `far` at u=1
+    out_w = w * (1.0 - k)
+    ox = np.arange(w, dtype=np.float32) + 0.5
+    inside = ox < out_w
+    u = (1.0 - np.sqrt(np.maximum(0.0, 1.0 - 4.0 * k * np.minimum(ox, out_w) / w))) / (2.0 * k)
+    sx = np.clip(u * w - 0.5, 0.0, w - 1.0)
+    x0 = np.floor(sx).astype(int)
+    x1 = np.minimum(x0 + 1, w - 1)
+    f = (sx - x0)[None, :, None]
+    out = a[:, x0] * (1.0 - f) + a[:, x1] * f
+    out[:, ~inside] = 0.0
+    buf = np.ascontiguousarray(np.clip(out, 0, 255).astype(np.uint8))
+    res = QImage(buf.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied)
+    return res.copy()
 
 
 def _with_halo(img: QImage, r: int) -> QImage:
@@ -363,6 +399,11 @@ class HagemiRig:
             self._pix[pid] = QPixmap.fromImage(scaled)
             if pid in IRIS_SWAP:
                 iris_img[pid] = scaled
+        if "S:mouth_closed" in self._pix:
+            try:
+                self._pix["S:mouth_closed"] = QPixmap.fromImage(_foreshorten_x(self._pix["S:mouth_closed"].toImage(), SIDE_MOUTH_FAR))
+            except Exception as e:
+                print(f"[Live2DRig] mouth foreshortening failed: {e}")
         self._pix_swap = {}
         for pid, ref in IRIS_SWAP.items():
             if pid in iris_img and ref in iris_img:
@@ -822,9 +863,17 @@ class HagemiRig:
         if opacity < 1.0:
             painter.setOpacity(1.0)
 
+    @staticmethod
+    def _eye_ids(side: str):
+        """(eye white, iris, highlight) part ids: front sides "L"/"R", side-pack sides "S:near"/"S:far"."""
+        if side.startswith("S:"):
+            return "S:eye_%s_sclera" % side[2:], "S:eye_%s_iris" % side[2:], None
+        return "eye_%s_sclera" % side, "eye_%s_iris" % side, "eye_%s_highlight_main" % side
+
     def _eye_rect(self, side: str) -> QRectF:
         """Canvas rect of the eye buffer: the eye white plus the iris at rest."""
-        return self._part_rect("eye_%s_sclera" % side).united(self._part_rect("eye_%s_iris" % side))
+        sclera, iris, _ = self._eye_ids(side)
+        return self._part_rect(sclera).united(self._part_rect(iris))
 
     def _eye_base(self, side: str) -> QImage:
         """Eye-shaped backdrop: the eye white, extended to the resting iris outline.
@@ -847,7 +896,7 @@ class HagemiRig:
             r = self._part_rect(pid).translated(-er.x(), -er.y())
             return QRectF(r.x() * k, r.y() * k, r.width() * k, r.height() * k)
 
-        iris = "eye_%s_iris" % side
+        sclera, iris, _ = self._eye_ids(side)
         sil = QImage(img.size(), QImage.Format.Format_ARGB32_Premultiplied)
         sil.fill(0)
         p = QPainter(sil)
@@ -857,7 +906,6 @@ class HagemiRig:
         p.fillRect(sil.rect(), QColor(255, 251, 253))
         p.end()
 
-        sclera = "eye_%s_sclera" % side
         p = QPainter(img)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.drawPixmap(at(sclera), self._pix[sclera], QRectF(self._pix[sclera].rect()))
@@ -886,9 +934,10 @@ class HagemiRig:
             gy /= r
         ox = gx * 9.5
         oy = -gy * (5.2 if gy > 0.0 else 6.8)
-        iris = iris or "eye_%s_iris" % side
-        for pid, par in ((iris, 1.0), ("eye_%s_highlight_main" % side, 1.0)):
-            if pid not in self._pix:
+        _, iris0, highlight = self._eye_ids(side)
+        iris = iris or iris0
+        for pid, par in ((iris, 1.0), (highlight, 1.0)):
+            if pid is None or pid not in self._pix:
                 continue  # v2 irises have the highlight painted in
             r = self._part_rect(pid).translated(ox * par - er.x(), oy * par - er.y())
             if scale != 1.0:
@@ -1154,9 +1203,31 @@ class HagemiRig:
             "arm_near_upper": arm_n, "arm_near_lower": fore_n, "hand_near": hand_n,
             "bangs_front": _about(*j["neck"], rot=0.3 * self.bangs.x) * head,
         }
+        sign = -1.0 if self.facing_left else 1.0
+        near_eye = _about(*SIDE_NEAR_EYE_PIVOT, sx=SIDE_NEAR_EYE_SX)
         for pid in order:
             t = tf.get(pid, head)
             op = 1.0
+            if pid.startswith("eye_near_"):
+                t = near_eye * t
+            if pid in ("eye_near_sclera", "eye_far_sclera") and not (closed or half):
+                # Eye white with the iris clipped inside it, following the gaze
+                side_ = "S:" + pid[4:-7]
+                fx, fy = SIDE_GAZE[pid[4:-7]]
+                img = self._eye_image(side_, self.gx * sign * fx, self.gy * fy)
+                painter.setTransform(t * base)
+                painter.drawImage(self._eye_rect(side_), img, QRectF(img.rect()))
+                continue
+            if pid in ("eye_near_iris", "eye_far_iris"):
+                continue                          # drawn inside the eye white above
+            if pid == "hair_clip_star" and self.facing_left:
+                if "hair_clip_star" in self._pix:
+                    cx, cy, k_, sq = SIDE_NEAR_CLIP
+                    pv = self.parts["hair_clip_star"]["pivot"]
+                    # pre-flipped, so after the mirror it reads like the front view's clip
+                    local = _about(pv[0], pv[1], sx=-k_ * sq, sy=k_) * _move(cx - pv[0], cy - pv[1])
+                    self._draw(painter, "hair_clip_star", local * t * base)
+                continue
             if pid in ("eye_near_sclera", "eye_near_iris", "eye_near_lashes"):
                 if closed or half:
                     continue
@@ -1341,8 +1412,12 @@ class HagemiRig:
             elif pid in ("hair_side_L", "hair_side_R"):
                 spring = self.hair_l if pid == "hair_side_L" else self.hair_r
                 self._draw(painter, pid, head_layer("hair_side", _about(*piv(pid), rot=0.8 * spring.x)))
-            elif pid in ("hair_bun_L", "hair_bun_R", "hair_clip_star"):
+            elif pid in ("hair_bun_L", "hair_bun_R"):
                 self._draw(painter, pid, head_layer("bun"))
+            elif pid == "hair_clip_star":
+                # The star clip sits on her left (the gold-eye side, viewer's right). Mirrored to face
+                # left, flip it back across the centre line so it stays there.
+                self._draw(painter, pid, head_layer("bun", MIRROR_X if self.facing_left else None))
             elif pid == "ahoge":
                 self._draw(painter, pid, head_layer("ahoge", _about(*piv(pid), rot=self.ahoge.x)))
             elif pid == "bangs_front":
