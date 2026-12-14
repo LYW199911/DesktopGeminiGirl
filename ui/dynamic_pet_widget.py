@@ -1986,6 +1986,9 @@ class DynamicDesktopPetWidget(QWidget):
                 painter.setClipRect(QRectF(0, 0, 15 + 640.0 * self.scale_factor, self.height()))
             rig_tf = self._rig_transform()
             self._rig.prepare(RIG_TO_LOGICAL * self.scale_factor * (self.devicePixelRatioF() or 1.0))
+            # The mirror below and the rig's left/right eye colours must come from the same flag:
+            # _facing_left can change between the 60 fps step and this paint (mouse, navigation)
+            self._rig.facing_left = self._facing_left
             self._rig.paint(painter, rig_tf * transform)
             painter.resetTransform()
             self._paint_overlays(painter)
