@@ -860,6 +860,7 @@ class DynamicDesktopPetWidget(QWidget):
         bx_right = (head_cx + 8) - 14
         by = head_top_y - bh + 14
 
+        below = False
         screen = self.screen() or QApplication.primaryScreen()
         if screen:
             geom = screen.availableGeometry()
@@ -875,11 +876,12 @@ class DynamicDesktopPetWidget(QWidget):
             if bx < geom.x() + 10:
                 bx = geom.x() + 10
             if by < geom.y() + 10:
-                by = self.y() + self.height() - 20
+                by = self.y() + self.height() - 20     # no room over her head: hang below, tail up
+                below = True
         else:
             bx = bx_right if self._bubble_mirrored_right else bx_left
 
-        self.bubble.set_tail_side("left" if self._bubble_mirrored_right else "right")
+        self.bubble.set_tail_side("left" if self._bubble_mirrored_right else "right", up=below)
         return bx, by
 
     def set_move_locked(self, locked: bool):
