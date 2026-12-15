@@ -1753,6 +1753,7 @@ class SettingsWindow(QMainWindow):
             self.input_vertex_creds.setText(file_path)
             if not self.input_vertex_project.text().strip():
                 try:
+                    import json
                     with open(file_path, "r", encoding="utf-8") as f:
                         d = json.load(f)
                         pid = d.get("project_id", "")
