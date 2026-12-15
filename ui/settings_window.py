@@ -898,9 +898,21 @@ class SettingsWindow(QMainWindow):
         self.chk_low_mem.setChecked(bool(self.config_mgr.get("dynamic_low_memory_mode", True)))
         box_voice_l.addWidget(self.chk_low_mem, 16, 1, 1, 2)
 
+        box_voice_l.addWidget(QLabel("待机动画风格:"), 17, 0)
+        self.combo_idle_style = QComboBox()
+        self.combo_idle_style.addItem("原版动态立绘（默认）", "classic")
+        self.combo_idle_style.addItem("Live2D 待机（预渲染 · 呼吸/眨眼/摇尾/眼神）", "live2d")
+        self.combo_idle_style.addItem("Live2D 实时（实验性 · 转头/摸头/口型/物理）", "live2d_rt")
+        self._select_idle_style(self.config_mgr.get("dynamic_idle_style", "classic"))
+        box_voice_l.addWidget(self.combo_idle_style, 17, 1, 1, 2)
+
         layout.addWidget(box_voice)
         layout.addWidget(self._create_asr_box())
         layout.addStretch()
+
+    def _select_idle_style(self, style):
+        idx = self.combo_idle_style.findData(str(style or "classic").strip().lower())
+        self.combo_idle_style.setCurrentIndex(idx if idx >= 0 else 0)
 
     def _show_dev_disclaimer_readonly(self):
         from perception.desktop_actor import DEV_DISCLAIMER_TEXT
@@ -1544,6 +1556,9 @@ class SettingsWindow(QMainWindow):
             if hasattr(self, 'chk_low_mem'):
                 self.chk_low_mem.setChecked(bool(cfg.get("dynamic_low_memory_mode", True)))
 
+            if hasattr(self, 'combo_idle_style'):
+                self._select_idle_style(cfg.get("dynamic_idle_style", "classic"))
+
             # 2. Avatar Outfits
             if hasattr(self, 'outfit_cards') and self.outfit_cards:
                 outfits = cfg.get("outfits", {})
@@ -1738,6 +1753,7 @@ class SettingsWindow(QMainWindow):
             self.input_vertex_creds.setText(file_path)
             if not self.input_vertex_project.text().strip():
                 try:
+                    import json
                     with open(file_path, "r", encoding="utf-8") as f:
                         d = json.load(f)
                         pid = d.get("project_id", "")
@@ -2193,6 +2209,8 @@ class SettingsWindow(QMainWindow):
         )
         if ok:
             QMessageBox.information(self, "连接成功", msg)
+        elif "暂时繁忙" in msg:
+            QMessageBox.warning(self, "模型繁忙", msg)   # Google-side overload, nothing wrong here
         else:
             QMessageBox.critical(self, "连接失败", msg)
 
@@ -2465,6 +2483,7 @@ class SettingsWindow(QMainWindow):
             "bubble_font_size": self.slider_bubble_font.value(),
             "dynamic_fps": self.slider_fps.value() if hasattr(self, 'slider_fps') else int(self.config_mgr.get("dynamic_fps", 15)),
             "dynamic_low_memory_mode": self.chk_low_mem.isChecked() if hasattr(self, 'chk_low_mem') else bool(self.config_mgr.get("dynamic_low_memory_mode", True)),
+            "dynamic_idle_style": self.combo_idle_style.currentData() if hasattr(self, 'combo_idle_style') else self.config_mgr.get("dynamic_idle_style", "classic"),
             "pet_name": pet_name,
             "catchphrases": catchphrases,
             "persona_style": persona_style,

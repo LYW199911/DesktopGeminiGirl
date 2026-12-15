@@ -63,8 +63,45 @@ class EdgeSpeaker:
         self._stop_event = threading.Event()
         self._current_process: Optional[subprocess.Popen] = None
         self.on_start = None  # Callback signature: Callable[[int], None] -> duration_ms
+        self.last_speech_active_ms: int = 0
+        # Set by the worker thread while a clip plays. MCI aliases belong to the thread that
+        # opened them, so other threads cannot ask MCI for the status themselves.
+        self._playing = False
         self._worker_thread = threading.Thread(target=self._tts_worker_loop, daemon=True)
         self._worker_thread.start()
+
+    def is_playing(self) -> bool:
+        """True while a TTS clip is playing (safe to call from any thread)."""
+        return self._playing
+
+    def _estimate_active_speech_ms(self, filepath: str, duration_ms: int) -> int:
+        """Estimates active speech length excluding trailing silence so lip-sync stops on time."""
+        dur = max(0, int(duration_ms))
+        if dur <= 0:
+            return 0
+        try:
+            with open(filepath, "rb") as f:
+                sig = f.read(4)
+            if sig == b"RIFF":
+                import wave
+                import numpy as np
+                with wave.open(filepath, "rb") as wf:
+                    rate = wf.getframerate()
+                    channels = wf.getnchannels()
+                    sampwidth = wf.getsampwidth()
+                    if rate > 0 and sampwidth == 2:
+                        raw = wf.readframes(wf.getnframes())
+                        arr = np.frombuffer(raw, dtype=np.int16)
+                        if channels > 1:
+                            arr = arr.reshape(-1, channels).max(axis=1)
+                        loud = np.where(np.abs(arr) > 400)[0]
+                        if len(loud):
+                            last_ms = int(loud[-1] * 1000 / rate)
+                            return min(dur, last_ms + 80)
+        except Exception:
+            pass
+        # MP3 / Edge-TTS typically appends ~650-850ms of trailing silence
+        return max(min(dur, 300), dur - 650)
 
     def update_config(
         self,
@@ -113,6 +150,13 @@ class EdgeSpeaker:
             self.stop()
         return self.enabled
 
+    def _close_mci(self):
+        try:
+            winmm.mciSendStringW(f"close {self._current_alias}", None, 0, None)
+        except Exception:
+            pass
+        self._playing = False
+
     def clear_queue(self):
         while not self._speech_queue.empty():
             try:
@@ -122,13 +166,17 @@ class EdgeSpeaker:
                 break
 
     def stop(self):
-        """Immediately stop any currently playing speech."""
+        """Immediately stop any currently playing speech (callable from any thread)."""
         self._stop_event.set()
+        self._halt_current()
+
+    def _halt_current(self):
+        """Stop the current clip without signalling the worker to give up on what comes next."""
         if IS_WIN and winmm:
-            try:
-                winmm.mciSendStringW(f"close {self._current_alias}", None, 0, None)
-            except Exception:
-                pass
+            # The MCI alias belongs to the worker thread that opened it; from any other thread
+            # "close" fails, so there the worker closes it when it sees the stop event.
+            if threading.current_thread() is self._worker_thread:
+                self._close_mci()
         elif self._current_process:
             try:
                 if self._current_process.poll() is None:
@@ -159,11 +207,12 @@ class EdgeSpeaker:
                 if self.enabled and text:
                     self._stop_event.clear()
                     duration_ms = self._run_tts_and_play(text)
-                    if duration_ms > 0:
+                    if duration_ms and duration_ms > 0:
                         self._wait_playback_or_cutoff(duration_ms)
             except Exception as e:
                 print(f"[TTS] Worker error: {e}", flush=True)
             finally:
+                self._playing = False
                 self._speech_queue.task_done()
 
     def _wait_playback_or_cutoff(self, duration_ms: int):
@@ -188,7 +237,11 @@ class EdgeSpeaker:
                     pass
             elif self._current_process is not None and self._current_process.poll() is not None:
                 break
-            time.sleep(0.08)
+            time.sleep(0.03)
+        # Stopped from another thread (stop(), TTS switched off): close the clip here, in the
+        # thread that opened it.
+        if IS_WIN and winmm and (self._stop_event.is_set() or not self.enabled):
+            self._close_mci()
 
     def _clean_text_for_speech(self, text: str) -> str:
         # Filter markdown symbols and emotion tags like [confident], [shocked]
@@ -200,8 +253,9 @@ class EdgeSpeaker:
     def _run_tts_and_play(self, text: str):
         with self._lock:
             try:
-                # Stop existing playback before starting new one
-                self.stop()
+                # End the previous clip before starting a new one. Not stop(): that sets the stop
+                # event, and the wait loop would then close this new clip as soon as it starts.
+                self._halt_current()
 
                 # Unique filename every time to prevent file-locking
                 unique_id = uuid.uuid4().hex[:10]
@@ -388,6 +442,7 @@ class EdgeSpeaker:
         duration_ms = 0
         if self.volume <= 0:
             duration_ms = self._get_audio_duration_ms(filepath, text=text)
+            self.last_speech_active_ms = self._estimate_active_speech_ms(filepath, duration_ms)
             if self.on_start:
                 self.on_start(duration_ms)
             return
@@ -473,6 +528,8 @@ class EdgeSpeaker:
                     print(f"[TTS] Linux {player} Error: {e}", flush=True)
 
         # Notify callback that playback has started with the detected audio duration
+        self.last_speech_active_ms = self._estimate_active_speech_ms(filepath, duration_ms)
+        self._playing = duration_ms > 0
         if callable(self.on_start):
             try:
                 self.on_start(duration_ms)

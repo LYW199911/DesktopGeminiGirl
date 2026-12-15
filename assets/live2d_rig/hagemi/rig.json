@@ -1,0 +1,558 @@
+{
+  "schema": 2,
+  "modelName": "hagemi-gemini-catgirl-rgba",
+  "version": "1.0.0-nb3-rgba",
+  "canvasWidth": 864,
+  "canvasHeight": 1152,
+  "headPivot": [
+    432.0,
+    524.0
+  ],
+  "neckPivot": [
+    432.0,
+    548.0
+  ],
+  "eyeLCenter": [
+    508.0,
+    428.0
+  ],
+  "eyeRCenter": [
+    356.0,
+    432.0
+  ],
+  "mouthCenter": [
+    430.0,
+    482.0
+  ],
+  "bust": false,
+  "parts": [
+    {
+      "id": "whale_tail",
+      "name": "Cat Tail",
+      "nameZh": "星空猫尾",
+      "group": "accessory",
+      "zIndex": 0,
+      "pivot": [
+        582.0,
+        845.0
+      ],
+      "meshCols": 14,
+      "meshRows": 12,
+      "src": "./characters/hagemi/parts/whale_tail.png",
+      "bounds": {
+        "x": 525,
+        "y": 788,
+        "w": 283,
+        "h": 181
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "back_hair",
+      "name": "Back Hair",
+      "nameZh": "波浪后发",
+      "group": "hair",
+      "zIndex": 1,
+      "pivot": [
+        432.0,
+        250.0
+      ],
+      "meshCols": 16,
+      "meshRows": 14,
+      "src": "./characters/hagemi/parts/back_hair.png",
+      "bounds": {
+        "x": 50,
+        "y": 121,
+        "w": 781,
+        "h": 748
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "arm_R",
+      "name": "Right Arm & Sleeve",
+      "nameZh": "右手臂与宽袖",
+      "group": "body",
+      "zIndex": 2,
+      "pivot": [
+        332.0,
+        594.0
+      ],
+      "meshCols": 10,
+      "meshRows": 14,
+      "src": "./characters/hagemi/parts/arm_R.png",
+      "bounds": {
+        "x": 171,
+        "y": 580,
+        "w": 193,
+        "h": 217
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "arm_L",
+      "name": "Left Arm & Sleeve",
+      "nameZh": "左手臂与宽袖",
+      "group": "body",
+      "zIndex": 3,
+      "pivot": [
+        532.0,
+        594.0
+      ],
+      "meshCols": 10,
+      "meshRows": 14,
+      "src": "./characters/hagemi/parts/arm_L.png",
+      "bounds": {
+        "x": 500,
+        "y": 580,
+        "w": 193,
+        "h": 217
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "body_inner",
+      "name": "Body & Dress",
+      "nameZh": "裙身与双腿",
+      "group": "body",
+      "zIndex": 4,
+      "pivot": [
+        432.0,
+        565.0
+      ],
+      "meshCols": 16,
+      "meshRows": 36,
+      "src": "./characters/hagemi/parts/body_inner.png",
+      "bounds": {
+        "x": 190,
+        "y": 510,
+        "w": 482,
+        "h": 614
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "head_fin_R",
+      "name": "Right Cat Ear",
+      "nameZh": "右猫耳",
+      "group": "accessory",
+      "zIndex": 5,
+      "pivot": [
+        290.0,
+        260.0
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "src": "./characters/hagemi/parts/head_fin_R.png",
+      "bounds": {
+        "x": 187,
+        "y": 95,
+        "w": 177,
+        "h": 226
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "head_fin_L",
+      "name": "Left Cat Ear",
+      "nameZh": "左猫耳",
+      "group": "accessory",
+      "zIndex": 6,
+      "pivot": [
+        574.0,
+        260.0
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "src": "./characters/hagemi/parts/head_fin_L.png",
+      "bounds": {
+        "x": 498,
+        "y": 94,
+        "w": 179,
+        "h": 230
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "face_base",
+      "name": "Face Base",
+      "nameZh": "无耳纯脸底",
+      "group": "head",
+      "zIndex": 7,
+      "pivot": [
+        432.0,
+        440.0
+      ],
+      "meshCols": 14,
+      "meshRows": 14,
+      "src": "./characters/hagemi/parts/face_base.png",
+      "bounds": {
+        "x": 256,
+        "y": 160,
+        "w": 349,
+        "h": 376
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_R_sclera",
+      "name": "Right Eye Sclera",
+      "nameZh": "右眼白(蒙版)",
+      "group": "face",
+      "zIndex": 8,
+      "pivot": [
+        356.0,
+        432.0
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_R_sclera.png",
+      "bounds": {
+        "x": 310,
+        "y": 400,
+        "w": 93,
+        "h": 69
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_L_sclera",
+      "name": "Left Eye Sclera",
+      "nameZh": "左眼白(蒙版)",
+      "group": "face",
+      "zIndex": 9,
+      "pivot": [
+        508.0,
+        428.0
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_L_sclera.png",
+      "bounds": {
+        "x": 462,
+        "y": 396,
+        "w": 93,
+        "h": 69
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_R_iris",
+      "name": "Right Eye Iris (Ruby)",
+      "nameZh": "右眼红瞳",
+      "group": "face",
+      "zIndex": 10,
+      "pivot": [
+        356.0,
+        432.0
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "src": "./characters/hagemi/parts/eye_R_iris.png",
+      "bounds": {
+        "x": 322,
+        "y": 395,
+        "w": 69,
+        "h": 75
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_L_iris",
+      "name": "Left Eye Iris (Gold)",
+      "nameZh": "左眼金瞳",
+      "group": "face",
+      "zIndex": 11,
+      "pivot": [
+        508.0,
+        428.0
+      ],
+      "meshCols": 6,
+      "meshRows": 6,
+      "src": "./characters/hagemi/parts/eye_L_iris.png",
+      "bounds": {
+        "x": 474,
+        "y": 391,
+        "w": 69,
+        "h": 75
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_R_highlight_main",
+      "name": "Right Eye Highlight",
+      "nameZh": "右眼主高光",
+      "group": "face",
+      "zIndex": 12,
+      "pivot": [
+        356.0,
+        412.0
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_R_highlight_main.png",
+      "bounds": {
+        "x": 323,
+        "y": 404,
+        "w": 67,
+        "h": 26
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_L_highlight_main",
+      "name": "Left Eye Highlight",
+      "nameZh": "左眼主高光",
+      "group": "face",
+      "zIndex": 13,
+      "pivot": [
+        505.0,
+        408.0
+      ],
+      "meshCols": 4,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_L_highlight_main.png",
+      "bounds": {
+        "x": 475,
+        "y": 400,
+        "w": 39,
+        "h": 26
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_R_lashes_upper",
+      "name": "Right Upper Lash",
+      "nameZh": "右眼上睫毛",
+      "group": "face",
+      "zIndex": 14,
+      "pivot": [
+        352.0,
+        398.0
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_R_lashes_upper.png",
+      "bounds": {
+        "x": 282,
+        "y": 386,
+        "w": 106,
+        "h": 59
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_L_lashes_upper",
+      "name": "Left Upper Lash",
+      "nameZh": "左眼上睫毛",
+      "group": "face",
+      "zIndex": 15,
+      "pivot": [
+        512.0,
+        394.0
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_L_lashes_upper.png",
+      "bounds": {
+        "x": 472,
+        "y": 378,
+        "w": 110,
+        "h": 63
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_R_closed",
+      "name": "Right Closed Eye",
+      "nameZh": "右眼微笑闭眼",
+      "group": "face",
+      "zIndex": 16,
+      "pivot": [
+        352.0,
+        438.0
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_R_closed.png",
+      "bounds": {
+        "x": 301,
+        "y": 424,
+        "w": 98,
+        "h": 36
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "eye_L_closed",
+      "name": "Left Closed Eye",
+      "nameZh": "左眼微笑闭眼",
+      "group": "face",
+      "zIndex": 17,
+      "pivot": [
+        512.0,
+        434.0
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/eye_L_closed.png",
+      "bounds": {
+        "x": 465,
+        "y": 420,
+        "w": 99,
+        "h": 36
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "mouth_cavity",
+      "name": "Mouth Cavity",
+      "nameZh": "口腔(蒙版)",
+      "group": "face",
+      "zIndex": 18,
+      "pivot": [
+        430.0,
+        482.0
+      ],
+      "meshCols": 8,
+      "meshRows": 6,
+      "src": "./characters/hagemi/parts/mouth_cavity.png",
+      "bounds": {
+        "x": 410,
+        "y": 470,
+        "w": 41,
+        "h": 31
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "mouth_tongue",
+      "name": "Mouth Tongue",
+      "nameZh": "舌头",
+      "group": "face",
+      "zIndex": 19,
+      "pivot": [
+        430.0,
+        488.0
+      ],
+      "meshCols": 6,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/mouth_tongue.png",
+      "bounds": {
+        "x": 414,
+        "y": 479,
+        "w": 33,
+        "h": 24
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "mouth_closed",
+      "name": "Mouth Closed (Cat Smile)",
+      "nameZh": "猫嘴微笑",
+      "group": "face",
+      "zIndex": 20,
+      "pivot": [
+        430.0,
+        482.0
+      ],
+      "meshCols": 8,
+      "meshRows": 4,
+      "src": "./characters/hagemi/parts/mouth_closed.png",
+      "bounds": {
+        "x": 409,
+        "y": 477,
+        "w": 42,
+        "h": 13
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "brow_R",
+      "name": "Right Eyebrow",
+      "nameZh": "右眉(透眉)",
+      "group": "face",
+      "zIndex": 21,
+      "pivot": [
+        352.0,
+        338.0
+      ],
+      "meshCols": 8,
+      "meshRows": 2,
+      "src": "./characters/hagemi/parts/brow_R.png",
+      "bounds": {
+        "x": 327,
+        "y": 327,
+        "w": 59,
+        "h": 20
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "brow_L",
+      "name": "Left Eyebrow",
+      "nameZh": "左眉(透眉)",
+      "group": "face",
+      "zIndex": 22,
+      "pivot": [
+        508.0,
+        336.0
+      ],
+      "meshCols": 8,
+      "meshRows": 2,
+      "src": "./characters/hagemi/parts/brow_L.png",
+      "bounds": {
+        "x": 479,
+        "y": 323,
+        "w": 59,
+        "h": 20
+      },
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "hair_bangs",
+      "name": "Front Hair & Star Clip",
+      "nameZh": "前刘海/双丸子/发卡",
+      "group": "hair",
+      "zIndex": 23,
+      "pivot": [
+        432.0,
+        230.0
+      ],
+      "meshCols": 14,
+      "meshRows": 12,
+      "src": "./characters/hagemi/parts/hair_bangs.png",
+      "bounds": {
+        "x": 112,
+        "y": 30,
+        "w": 641,
+        "h": 645
+      },
+      "visible": true,
+      "opacity": 1.0
+    }
+  ]
+}

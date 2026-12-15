@@ -34,7 +34,8 @@ class DynamicSpeechBubble(QWidget):
 
         # Outer layout
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(6, 6, 6, 12)  # 12px bottom for tail
+        main_layout.setContentsMargins(6, 6, 6, 12)  # 12px bottom for tail (top when tail_flipped)
+        self._main_layout = main_layout
 
         # Inner comic card
         self.card = QFrame(self)
@@ -140,9 +141,15 @@ class DynamicSpeechBubble(QWidget):
 
         self._tail_side = "right"
 
-    def set_tail_side(self, side: str):
+    def set_tail_side(self, side: str, up: bool = False):
+        """side: which end of the bubble the tail sits at. up: the pet is above the bubble (no room
+        over her head), so the tail goes on the top edge and points up."""
         if side in ("left", "right") and self._tail_side != side:
             self._tail_side = side
+            self.update()
+        if bool(up) != self.tail_flipped:
+            self.tail_flipped = bool(up)
+            self._main_layout.setContentsMargins(6, 12, 6, 6) if up else self._main_layout.setContentsMargins(6, 6, 6, 12)
             self.update()
 
     def paintEvent(self, event):
@@ -156,11 +163,14 @@ class DynamicSpeechBubble(QWidget):
         else:
             tail_start_x = cr.right() - 28
             tail_tip_x = cr.right() - 14
-        tail_tip_y = cr.bottom() + 10
+        if self.tail_flipped:
+            base_y, tail_tip_y, edge_y = cr.top() + 2, cr.top() - 10, cr.top() + 1
+        else:
+            base_y, tail_tip_y, edge_y = cr.bottom() - 2, cr.bottom() + 10, cr.bottom() - 1
 
         tail_poly = QPolygon([
-            QPoint(tail_start_x, cr.bottom() - 2),
-            QPoint(tail_start_x + 14, cr.bottom() - 2),
+            QPoint(tail_start_x, base_y),
+            QPoint(tail_start_x + 14, base_y),
             QPoint(tail_tip_x, tail_tip_y)
         ])
 
@@ -169,8 +179,8 @@ class DynamicSpeechBubble(QWidget):
         painter.drawPolygon(tail_poly)
 
         painter.setPen(QPen(QColor("#2d2645"), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawLine(tail_start_x, cr.bottom() - 1, tail_tip_x, tail_tip_y)
-        painter.drawLine(tail_tip_x, tail_tip_y, tail_start_x + 14, cr.bottom() - 1)
+        painter.drawLine(tail_start_x, edge_y, tail_tip_x, tail_tip_y)
+        painter.drawLine(tail_tip_x, tail_tip_y, tail_start_x + 14, edge_y)
 
     def apply_style_settings(self, bubble_scale: Optional[int] = None, bubble_font_size: Optional[int] = None):
         if bubble_scale is not None and bubble_font_size is not None:

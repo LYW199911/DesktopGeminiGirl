@@ -1,0 +1,683 @@
+{
+ "schema": "hagemi-side-1",
+ "canvasWidth": 864,
+ "canvasHeight": 1152,
+ "offsetX": -24.0,
+ "joints": {
+  "hip_near": [
+   414.0,
+   775.0
+  ],
+  "knee_near": [
+   404.0,
+   935.0
+  ],
+  "ankle_near": [
+   385.0,
+   1050.0
+  ],
+  "hip_far": [
+   505.0,
+   790.0
+  ],
+  "knee_far": [
+   525.0,
+   945.0
+  ],
+  "ankle_far": [
+   525.0,
+   1050.0
+  ],
+  "shoulder_near": [
+   414.0,
+   565.0
+  ],
+  "elbow_near": [
+   404.0,
+   690.0
+  ],
+  "wrist_near": [
+   400.0,
+   770.0
+  ],
+  "shoulder_far": [
+   495.0,
+   570.0
+  ],
+  "elbow_far": [
+   566.0,
+   660.0
+  ],
+  "wrist_far": [
+   625.0,
+   730.0
+  ],
+  "neck": [
+   497.0,
+   545.0
+  ],
+  "back_hair": [
+   430.0,
+   210.0
+  ],
+  "ahoge": [
+   530.0,
+   148.0
+  ],
+  "ear_near": [
+   380.0,
+   285.0
+  ],
+  "ear_far": [
+   560.0,
+   295.0
+  ],
+  "tail_1": [
+   368.0,
+   772.0
+  ],
+  "tail_2": [
+   272.0,
+   822.0
+  ],
+  "tail_3": [
+   150.0,
+   912.0
+  ],
+  "far_eye": [
+   610.0,
+   415.0
+  ]
+ },
+ "soles": {
+  "far": [
+   [
+    478.0,
+    1055.0
+   ],
+   [
+    490.0,
+    1100.0
+   ],
+   [
+    502.0,
+    1104.0
+   ],
+   [
+    514.0,
+    1102.0
+   ],
+   [
+    526.0,
+    1109.0
+   ],
+   [
+    538.0,
+    1113.0
+   ],
+   [
+    550.0,
+    1115.0
+   ],
+   [
+    562.0,
+    1115.0
+   ],
+   [
+    574.0,
+    1115.0
+   ],
+   [
+    586.0,
+    1113.0
+   ],
+   [
+    598.0,
+    1109.0
+   ]
+  ],
+  "near": [
+   [
+    330.0,
+    1102.0
+   ],
+   [
+    342.0,
+    1109.0
+   ],
+   [
+    354.0,
+    1110.0
+   ],
+   [
+    366.0,
+    1115.0
+   ],
+   [
+    378.0,
+    1121.0
+   ],
+   [
+    390.0,
+    1124.0
+   ],
+   [
+    402.0,
+    1125.0
+   ],
+   [
+    414.0,
+    1126.0
+   ],
+   [
+    426.0,
+    1125.0
+   ],
+   [
+    438.0,
+    1124.0
+   ],
+   [
+    450.0,
+    1119.0
+   ]
+  ]
+ },
+ "parts": [
+  {
+   "id": "tail_3",
+   "zIndex": 0,
+   "overlay": false,
+   "bounds": {
+    "x": 0,
+    "y": 837,
+    "w": 176,
+    "h": 143
+   }
+  },
+  {
+   "id": "tail_2",
+   "zIndex": 1,
+   "overlay": false,
+   "bounds": {
+    "x": 125,
+    "y": 759,
+    "w": 166,
+    "h": 220
+   }
+  },
+  {
+   "id": "tail_1",
+   "zIndex": 2,
+   "overlay": false,
+   "bounds": {
+    "x": 240,
+    "y": 733,
+    "w": 137,
+    "h": 206
+   }
+  },
+  {
+   "id": "back_hair",
+   "zIndex": 3,
+   "overlay": false,
+   "bounds": {
+    "x": 52,
+    "y": 119,
+    "w": 615,
+    "h": 732
+   }
+  },
+  {
+   "id": "ear_far",
+   "zIndex": 4,
+   "overlay": false,
+   "bounds": {
+    "x": 494,
+    "y": 92,
+    "w": 155,
+    "h": 215
+   }
+  },
+  {
+   "id": "arm_far",
+   "zIndex": 5,
+   "overlay": false,
+   "bounds": {
+    "x": 465,
+    "y": 544,
+    "w": 184,
+    "h": 148
+   }
+  },
+  {
+   "id": "arm_far_lower",
+   "zIndex": 6,
+   "overlay": false,
+   "bounds": {
+    "x": 542,
+    "y": 637,
+    "w": 126,
+    "h": 124
+   }
+  },
+  {
+   "id": "hand_far",
+   "zIndex": 7,
+   "overlay": false,
+   "bounds": {
+    "x": 606,
+    "y": 701,
+    "w": 100,
+    "h": 64
+   }
+  },
+  {
+   "id": "foot_far",
+   "zIndex": 8,
+   "overlay": false,
+   "bounds": {
+    "x": 472,
+    "y": 1026,
+    "w": 137,
+    "h": 92
+   }
+  },
+  {
+   "id": "thigh_far",
+   "zIndex": 9,
+   "overlay": false,
+   "bounds": {
+    "x": 472,
+    "y": 749,
+    "w": 117,
+    "h": 236
+   }
+  },
+  {
+   "id": "shin_far",
+   "zIndex": 10,
+   "overlay": false,
+   "bounds": {
+    "x": 473,
+    "y": 914,
+    "w": 126,
+    "h": 146
+   }
+  },
+  {
+   "id": "foot_near",
+   "zIndex": 11,
+   "overlay": false,
+   "bounds": {
+    "x": 324,
+    "y": 1034,
+    "w": 135,
+    "h": 94
+   }
+  },
+  {
+   "id": "thigh_near",
+   "zIndex": 12,
+   "overlay": false,
+   "bounds": {
+    "x": 353,
+    "y": 743,
+    "w": 128,
+    "h": 234
+   }
+  },
+  {
+   "id": "shin_near",
+   "zIndex": 13,
+   "overlay": false,
+   "bounds": {
+    "x": 305,
+    "y": 905,
+    "w": 147,
+    "h": 165
+   }
+  },
+  {
+   "id": "skirt_back",
+   "zIndex": 14,
+   "overlay": false,
+   "bounds": {
+    "x": 258,
+    "y": 675,
+    "w": 394,
+    "h": 291
+   }
+  },
+  {
+   "id": "neck",
+   "zIndex": 15,
+   "overlay": false,
+   "bounds": {
+    "x": 419,
+    "y": 490,
+    "w": 113,
+    "h": 90
+   }
+  },
+  {
+   "id": "torso",
+   "zIndex": 16,
+   "overlay": false,
+   "bounds": {
+    "x": 363,
+    "y": 515,
+    "w": 220,
+    "h": 332
+   }
+  },
+  {
+   "id": "skirt_front",
+   "zIndex": 17,
+   "overlay": false,
+   "bounds": {
+    "x": 258,
+    "y": 676,
+    "w": 394,
+    "h": 289
+   }
+  },
+  {
+   "id": "face_base",
+   "zIndex": 18,
+   "overlay": false,
+   "bounds": {
+    "x": 278,
+    "y": 256,
+    "w": 367,
+    "h": 342
+   }
+  },
+  {
+   "id": "collar",
+   "zIndex": 19,
+   "overlay": false,
+   "bounds": {
+    "x": 447,
+    "y": 520,
+    "w": 102,
+    "h": 87
+   }
+  },
+  {
+   "id": "blush",
+   "zIndex": 20,
+   "overlay": true,
+   "bounds": {
+    "x": 449,
+    "y": 436,
+    "w": 188,
+    "h": 46
+   }
+  },
+  {
+   "id": "eye_far_sclera",
+   "zIndex": 21,
+   "overlay": false,
+   "bounds": {
+    "x": 597,
+    "y": 391,
+    "w": 27,
+    "h": 61
+   }
+  },
+  {
+   "id": "eye_far_iris",
+   "zIndex": 22,
+   "overlay": false,
+   "bounds": {
+    "x": 598,
+    "y": 386,
+    "w": 25,
+    "h": 59
+   }
+  },
+  {
+   "id": "eye_far_lashes",
+   "zIndex": 23,
+   "overlay": false,
+   "bounds": {
+    "x": 595,
+    "y": 372,
+    "w": 44,
+    "h": 66
+   }
+  },
+  {
+   "id": "eye_far_half",
+   "zIndex": 24,
+   "overlay": true,
+   "bounds": {
+    "x": 595,
+    "y": 373,
+    "w": 46,
+    "h": 67
+   }
+  },
+  {
+   "id": "eye_far_closed",
+   "zIndex": 25,
+   "overlay": true,
+   "bounds": {
+    "x": 588,
+    "y": 428,
+    "w": 47,
+    "h": 17
+   }
+  },
+  {
+   "id": "eye_near_sclera",
+   "zIndex": 26,
+   "overlay": false,
+   "bounds": {
+    "x": 476,
+    "y": 388,
+    "w": 63,
+    "h": 61
+   }
+  },
+  {
+   "id": "eye_near_iris",
+   "zIndex": 27,
+   "overlay": false,
+   "bounds": {
+    "x": 492,
+    "y": 383,
+    "w": 50,
+    "h": 62
+   }
+  },
+  {
+   "id": "eye_near_lashes",
+   "zIndex": 28,
+   "overlay": false,
+   "bounds": {
+    "x": 456,
+    "y": 368,
+    "w": 88,
+    "h": 68
+   }
+  },
+  {
+   "id": "eye_near_closed",
+   "zIndex": 29,
+   "overlay": true,
+   "bounds": {
+    "x": 458,
+    "y": 416,
+    "w": 89,
+    "h": 31
+   }
+  },
+  {
+   "id": "eye_near_half",
+   "zIndex": 30,
+   "overlay": true,
+   "bounds": {
+    "x": 448,
+    "y": 376,
+    "w": 98,
+    "h": 65
+   }
+  },
+  {
+   "id": "brow_far",
+   "zIndex": 31,
+   "overlay": false,
+   "bounds": {
+    "x": 588,
+    "y": 330,
+    "w": 73,
+    "h": 21
+   }
+  },
+  {
+   "id": "brow_near",
+   "zIndex": 32,
+   "overlay": false,
+   "bounds": {
+    "x": 466,
+    "y": 326,
+    "w": 73,
+    "h": 23
+   }
+  },
+  {
+   "id": "mouth_closed",
+   "zIndex": 33,
+   "overlay": false,
+   "bounds": {
+    "x": 563,
+    "y": 469,
+    "w": 29,
+    "h": 7
+   }
+  },
+  {
+   "id": "mouth_a",
+   "zIndex": 34,
+   "overlay": true,
+   "bounds": {
+    "x": 556,
+    "y": 459,
+    "w": 33,
+    "h": 46
+   }
+  },
+  {
+   "id": "mouth_happy",
+   "zIndex": 35,
+   "overlay": true,
+   "bounds": {
+    "x": 551,
+    "y": 460,
+    "w": 41,
+    "h": 39
+   }
+  },
+  {
+   "id": "mouth_o",
+   "zIndex": 36,
+   "overlay": true,
+   "bounds": {
+    "x": 565,
+    "y": 462,
+    "w": 23,
+    "h": 32
+   }
+  },
+  {
+   "id": "ear_near",
+   "zIndex": 37,
+   "overlay": false,
+   "bounds": {
+    "x": 270,
+    "y": 65,
+    "w": 194,
+    "h": 257
+   }
+  },
+  {
+   "id": "ahoge",
+   "zIndex": 38,
+   "overlay": false,
+   "bounds": {
+    "x": 454,
+    "y": 42,
+    "w": 114,
+    "h": 108
+   }
+  },
+  {
+   "id": "bangs_front",
+   "zIndex": 39,
+   "overlay": false,
+   "bounds": {
+    "x": 255,
+    "y": 132,
+    "w": 439,
+    "h": 525
+   }
+  },
+  {
+   "id": "hair_bun_near",
+   "zIndex": 40,
+   "overlay": false,
+   "bounds": {
+    "x": 166,
+    "y": 196,
+    "w": 176,
+    "h": 198
+   }
+  },
+  {
+   "id": "hair_clip_star",
+   "zIndex": 41,
+   "overlay": false,
+   "bounds": {
+    "x": 618,
+    "y": 192,
+    "w": 81,
+    "h": 199
+   }
+  },
+  {
+   "id": "arm_near_lower",
+   "zIndex": 42,
+   "overlay": false,
+   "bounds": {
+    "x": 342,
+    "y": 667,
+    "w": 133,
+    "h": 132
+   }
+  },
+  {
+   "id": "arm_near_upper",
+   "zIndex": 43,
+   "overlay": false,
+   "bounds": {
+    "x": 345,
+    "y": 541,
+    "w": 123,
+    "h": 173
+   }
+  },
+  {
+   "id": "hand_near",
+   "zIndex": 44,
+   "overlay": false,
+   "bounds": {
+    "x": 366,
+    "y": 755,
+    "w": 68,
+    "h": 81
+   }
+  }
+ ]
+}
