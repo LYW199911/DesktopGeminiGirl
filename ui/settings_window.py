@@ -2208,6 +2208,8 @@ class SettingsWindow(QMainWindow):
         )
         if ok:
             QMessageBox.information(self, "连接成功", msg)
+        elif "暂时繁忙" in msg:
+            QMessageBox.warning(self, "模型繁忙", msg)   # Google-side overload, nothing wrong here
         else:
             QMessageBox.critical(self, "连接失败", msg)
 

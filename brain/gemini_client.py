@@ -14,6 +14,25 @@ try:
     import requests
 except ImportError:
     requests = None
+
+# Google answers 5xx when the model is overloaded ("This model is currently experiencing high
+# demand", 503) or briefly unwell. That passes in seconds, so wait and try again before giving up.
+BUSY_STATUS = (500, 502, 503, 504)
+
+
+def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
+    """requests.post, retried after each wait in `waits` while the server answers BUSY_STATUS."""
+    for wait in (*waits, None):
+        r = requests.post(url, **kwargs)
+        if r.status_code not in BUSY_STATUS or wait is None:
+            return r
+        print(f"[GeminiEngine] server busy ({r.status_code}), retrying in {wait:.0f}s", flush=True)
+        time.sleep(wait)
+
+
+def _busy_test_message(service: str, model: str, r) -> str:
+    return (f"{service} 暂时繁忙 ({r.status_code})：这是 Google 那边该模型 ({model}) 的临时高峰，"
+            f"不是 API Key 或网络的问题。稍等一两分钟再测试，或先换一个模型。\n详情: {r.text[:140]}")
 from typing import Optional, Tuple, Dict, Any
 from config_manager import ConfigManager
 from log_manager import get_log_manager
@@ -602,7 +621,7 @@ class GeminiCritiqueEngine:
                 "generationConfig": {"maxOutputTokens": 10}
             }
             try:
-                r = requests.post(url, json=payload, headers=headers, timeout=req_timeout)
+                r = _post_busy_retry(url, waits=(2.0,), json=payload, headers=headers, timeout=req_timeout)
                 if r.status_code == 200:
                     return True, f"连接成功！Google Cloud Vertex AI ({test_model}) [项目: {resolved_proj}, 区域: {loc}] 响应正常！"
                 else:
@@ -611,6 +630,8 @@ class GeminiCritiqueEngine:
                         return False, f"Vertex AI 权限受限 (403): 请检查该服务账号是否具备 roles/aiplatform.user 权限并已关联有效结算账户。\n详情: {err_text}"
                     elif r.status_code == 404:
                         return False, f"Vertex AI 资源未找到 (404): 模型 {test_model} 可能在该区域暂未上线，推荐将区域调整为 global。\n详情: {err_text}"
+                    elif r.status_code in BUSY_STATUS:
+                        return False, _busy_test_message("Vertex AI", test_model, r)
                     return False, f"Vertex AI 返回错误 ({r.status_code}): {err_text}"
             except Exception as e:
                 return False, f"Vertex AI 网络连接超时或错误: {e}"
@@ -639,7 +660,7 @@ class GeminiCritiqueEngine:
                 ]
             }
             try:
-                r = requests.post(url, json=payload, headers=headers, timeout=req_timeout)
+                r = _post_busy_retry(url, waits=(2.0,), json=payload, headers=headers, timeout=req_timeout)
                 if r.status_code == 200:
                     return True, f"连接成功！Google Gemini ({test_model}) 算力响应正常。"
                 elif r.status_code == 404:
@@ -650,6 +671,8 @@ class GeminiCritiqueEngine:
                     return False, f"参数或密钥错误 (400): 请检查 API Key 是否准确无误。\n详情: {r.text[:140]}"
                 elif r.status_code == 403:
                     return False, f"权限或地区受限 (403): 请检查该 API Key 是否启用，或当前网络节点是否支持 Google AI Studio。\n详情: {r.text[:140]}"
+                elif r.status_code in BUSY_STATUS:
+                    return False, _busy_test_message("Gemini", test_model, r)
                 else:
                     return False, f"Gemini API 返回错误 ({r.status_code}): {r.text[:140]}"
             except Exception as e:
@@ -849,7 +872,7 @@ class GeminiCritiqueEngine:
         }
 
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = _post_busy_retry(url, json=payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
                 result = resp.json()
                 candidates = result.get("candidates", [])
@@ -873,6 +896,8 @@ class GeminiCritiqueEngine:
                 return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
             else:
                 print(f"[GeminiEngine] API Error {resp.status_code}: {resp.text}", flush=True)
+                if resp.status_code in BUSY_STATUS:
+                    return "[relieved] 喵呜~Gemini 那边现在太多人在用了，等一会儿再来找我聊喵~"
                 return "[relieved] 喵呜！网络信号刚才抖了一下，算力连接稍有延迟喵~"
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, model, "gemini")
@@ -934,7 +959,7 @@ class GeminiCritiqueEngine:
             headers["x-goog-api-key"] = auth_key
 
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = _post_busy_retry(url, json=payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
                 result = resp.json()
                 candidates = result.get("candidates", [])
@@ -963,6 +988,8 @@ class GeminiCritiqueEngine:
                     return f"[relieved] 喵呜！Vertex AI 权限受限 (403)，请确认服务账号有 roles/aiplatform.user 权限并已激活结算喵！"
                 elif resp.status_code == 404:
                     return f"[relieved] 喵呜！模型 {self.model} 在区域 {loc} 未找到 (404)，推荐将区域设为 global 试试喵~"
+                elif resp.status_code in BUSY_STATUS:
+                    return "[relieved] 喵呜~Gemini 那边现在太多人在用了，等一会儿再来找我聊喵~"
                 return f"[relieved] 喵呜！Vertex API 返回了错误 ({resp.status_code})，快去日志查看详情喵~"
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "vertex")
