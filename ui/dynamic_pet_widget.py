@@ -1326,6 +1326,32 @@ class DynamicDesktopPetWidget(QWidget):
             self._perched_hwnd = st["hwnd"]
             self._perched_win_offset = (self.x() - rect["left"], self.y() - rect["top"])
 
+    def _repin_perch(self) -> bool:
+        """Walked while standing on a window: stay on it from the new spot, or come down if she
+        walked off its end. True when she came down (the walk's other endings are skipped)."""
+        from perception.window_interaction import get_window_rect
+        rect = get_window_rect(self._perched_hwnd)
+        screen_obj = self.screen() or QApplication.primaryScreen()
+        dpr = screen_obj.devicePixelRatio() if screen_obj else 1.0
+        cx = self.x() + self.width() / 2               # Qt logical; the window rect is physical
+        if rect and rect["left"] / dpr <= cx <= (rect["left"] + rect["width"]) / dpr:
+            self._perched_win_offset = (self.x() - rect["left"], self.y() - rect["top"])
+            return False
+        self._perched_hwnd = 0
+        if not screen_obj:
+            return False
+        geom = screen_obj.availableGeometry()
+        bottom_y = geom.y() + geom.height() - self.height() - 5
+        if self.y() >= bottom_y - 8:
+            return False
+        legacy = bool(self.config_mgr.get("wandering_enabled", False))
+        if bool(self.config_mgr.get("jetpack_fly_enabled", legacy)):
+            self.move_to_focus(self.x(), bottom_y, focus_rect=None)
+        else:
+            self.move(self.x(), bottom_y)
+            self.set_action("idle")
+        return True
+
     def move_to_focus(self, target_x: int, target_y: int, focus_rect=None, fly: bool = False):
         """Navigates purposefully to (target_x, target_y) via jetpack flight (if Y changes) or walking, then emits focus_arrived.
 
@@ -1347,6 +1373,7 @@ class DynamicDesktopPetWidget(QWidget):
             self._facing_left = dx < 0
 
         if abs(dy) >= 140 or (fly and abs(dy) > 6):
+            self._perched_hwnd = 0              # flying off the window she was standing on
             self._nav_state = "jetpack_start"
             self.set_action("jetpack_start")
         elif abs(dx) > 12:
@@ -1507,6 +1534,8 @@ class DynamicDesktopPetWidget(QWidget):
                     self._nav_focus_rect = None
                     if self._sit_nav is not None:
                         self._arrive_to_sit()
+                        return
+                    if self._perched_hwnd and self._repin_perch():
                         return
                     screen_obj = self.screen() or QApplication.primaryScreen()
                     body_pad = int(round(200 * self.scale_factor))
