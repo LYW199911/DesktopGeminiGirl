@@ -568,7 +568,7 @@ class HagemiRig:
         self._rps = "rock"             # what she will show this round
         self.palette = {}              # colour group -> "#rrggbb" or "rgb" (see rig_palette)
         self._tints = {}               # (texture key, mirrored) -> rig_palette.Tint
-        self._rgb_left = 0             # rainbow repaints still allowed in this frame
+        self._frame = 0                # frames painted (the rainbow repaints half the parts in each)
         self._fx_src = {}
         self._fx_pix = {}
         self._load_images()
@@ -671,25 +671,24 @@ class HagemiRig:
                         r = self._part_rect(pid)
                         tint = Tint(table[pid], group, "iris" in pid, r.y(), r.height())
                         self._tints[(pid, mirrored)] = tint
-                    table[pid] = tint.rainbow(self._rgb_step()) if colour == RGB else tint.solid(colour)
+                    table[pid] = tint.rainbow(self._rgb_phase()) if colour == RGB else tint.solid(colour)
         except Exception as e:  # colours are cosmetic; never let them break the rig
             print(f"[Live2DRig] recolouring failed: {e}")
 
-    def _rgb_step(self) -> int:
-        from ui.rig_palette import RGB_PERIOD, RGB_STEPS
-        return int(self.t / RGB_PERIOD * RGB_STEPS)
+    def _rgb_phase(self) -> float:
+        from ui.rig_palette import RGB_PERIOD
+        return self.t / RGB_PERIOD
 
     def _texture(self, pid: str) -> QPixmap:
         """Texture to draw now: mirrored eye colours, and the rainbow moved on if it is due."""
         mirrored = self.facing_left and pid in self._pix_swap
         table = self._pix_swap if mirrored else self._pix
         tint = self._tints.get((pid, mirrored)) if self._tints else None
-        if tint is not None and tint.step is not None:
-            late = abs(self._rgb_step() - tint.step)
-            # A few parts per frame: neighbours one step apart look the same, and no frame is slow
-            if late > 2 or (late and self._rgb_left > 0):
-                self._rgb_left -= 1
-                table[pid] = tint.rainbow(self._rgb_step())
+        if tint is not None and tint.phase is not None:
+            phase = self._rgb_phase()
+            # Every other frame, half the parts each: one frame apart is far too little to see
+            if phase != tint.phase and ((self._frame + len(pid)) % 2 == 0 or abs(phase - tint.phase) > 0.006):
+                table[pid] = tint.rainbow(phase)
         return table[pid]
 
     def texture_bytes(self) -> int:
@@ -2062,7 +2061,7 @@ class HagemiRig:
         """Draw the character. `base` maps rig canvas px to painter device coords."""
         if not self._pix:
             return
-        self._rgb_left = 3
+        self._frame += 1
         u = self._turn_u
         if u >= 1.0:
             self._paint_view(painter, base, self._view)

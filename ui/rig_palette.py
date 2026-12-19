@@ -16,9 +16,14 @@ GROUPS = ("hair", "eye_R", "eye_L", "clothes")
 BASE = {"hair": (0.665, 0.50, 0.90), "eye_R": (0.95, 0.70, 0.75), "eye_L": (0.105, 0.80, 0.90),
         "clothes": (0.69, 0.62, 0.42)}
 GRADIENT = 0.35              # share of the drawn hue gradient kept (hair tips differ from the roots)
-RGB_STEPS = 60               # hue steps per turn of the rainbow
-RGB_PERIOD = 8.0             # seconds per turn
+RGB_PERIOD = 9.0             # seconds per turn of the rainbow
 RGB_SPREAD = 0.45 / 1152.0   # hue offset per canvas px downwards: the rainbow flows down her
+
+# How much of (b, g, r) a hue takes away. Cosines instead of the usual hexagon: that one lingers at
+# red, green and blue and rushes through the colours between, which looks like stuttering.
+_LUT_N = 4096
+_LUT = np.stack([0.5 - 0.5 * np.cos(2 * np.pi * (np.arange(_LUT_N) / _LUT_N - c)) for c in (2 / 3, 1 / 3, 0.0)],
+                axis=1).astype(np.float32)
 
 _HAIR = re.compile(r"^(tail_|back_hair|head_fin|hair_side|hair_bun|bangs|ahoge|ear_|brow_)")
 _CLOTHES = re.compile(r"^(torso|skirt_|collar|neck|leg_|arm_|hand_|foot_|thigh_|shin_|body_|wave_|cheer_|hip_|heart$"
@@ -63,7 +68,7 @@ class Tint:
     """One texture, taken apart once so it can be repainted cheaply."""
 
     def __init__(self, pix: QPixmap, group: str, whole: bool, top: float, height: float):
-        self.original, self.group, self.step = pix, group, None
+        self.original, self.group, self.phase, self._rgb = pix, group, None, None
         q = pix.toImage().convertToFormat(QImage.Format.Format_ARGB32)
         self.h_px, self.w_px = q.height(), q.width()
         a = np.frombuffer(q.constBits().asstring(q.sizeInBytes()), np.uint8).reshape(self.h_px, -1, 4)[:, :self.w_px]
@@ -101,10 +106,10 @@ class Tint:
         out = self.rgb0 + (out - self.rgb0) * self.w
         self.buf[self.idx[0], self.idx[1], :3] = (out * 255.0 + 0.5).astype(np.uint8)
         q = QImage(self.buf.data, self.w_px, self.h_px, self.w_px * 4, QImage.Format.Format_ARGB32)
-        return QPixmap.fromImage(q)
+        return QPixmap.fromImage(q.copy())
 
     def solid(self, colour: str) -> QPixmap:
-        self.step = None
+        self.phase = None
         if not len(self.w):
             return self.original
         ht, st, vt = colorsys.rgb_to_hsv(*(int(colour[i:i + 2], 16) / 255.0 for i in (1, 3, 5)))
@@ -119,11 +124,28 @@ class Tint:
             v = self.v ** max(0.3, math.log(min(0.99, vt)) / math.log(vb))
         return self._paint(ht + self.dh, s, v)
 
-    def rainbow(self, step: int) -> QPixmap:
-        self.step = step
+    def rainbow(self, phase: float) -> QPixmap:
+        """Repainted with the rainbow `phase` turns on (any fraction: the colours move continuously)."""
+        self.phase = phase
         if not len(self.w):
             return self.original
-        s, v = self.s ** 0.8, self.v
-        if self.group == "clothes":                   # the dark dress needs some light to show colour
-            v = v ** 0.65
-        return self._paint(step / RGB_STEPS + self.dh - self.y * RGB_SPREAD, s, v)
+        if self._rgb is None:                         # everything but the hue, worked out once
+            s, v = self.s ** 0.8, self.v
+            if self.group == "clothes":               # the dark dress needs some light to show colour
+                v = v ** 0.65
+            buf = self.buf.copy()
+            alpha = buf[..., 3:].astype(np.uint16)    # premultiplied: no conversion on every repaint
+            buf[..., :3] = (buf[..., :3] * alpha + 127) // 255
+            flat = self.idx[0] * self.w_px + self.idx[1]
+            a = buf.reshape(-1, 4)[flat, 3:].astype(np.float32)
+            lit = v[:, None] * self.w * a
+            base = self.rgb0 * (1.0 - self.w) * a + lit + 0.5
+            turn = (self.dh - self.y * RGB_SPREAD) % 1.0 * _LUT_N
+            self._rgb = (buf, flat, base.astype(np.float32), (lit * s[:, None]).astype(np.float32), turn.astype(np.int32),
+                         np.empty((len(flat), 4), np.uint8))
+            self._rgb[5][:, 3] = buf.reshape(-1, 4)[flat, 3]
+        buf, flat, base, depth, turn, px = self._rgb
+        px[:, :3] = base - depth * _LUT[(turn + int(phase % 1.0 * _LUT_N)) & (_LUT_N - 1)]
+        buf.reshape(-1).view(np.uint32)[flat] = px.reshape(-1).view(np.uint32)
+        q = QImage(buf.data, self.w_px, self.h_px, self.w_px * 4, QImage.Format.Format_ARGB32_Premultiplied)
+        return QPixmap.fromImage(q.copy())            # its own copy: `buf` is reused and may go first
