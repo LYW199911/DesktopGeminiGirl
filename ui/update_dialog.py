@@ -13,13 +13,13 @@ from PyQt6.QtGui import QFont, QIcon
 try:
     from update_checker import (
         UpdateChecker, GITHUB_REPO_OWNER, GITHUB_REPO_NAME,
-        extract_update_zip, launch_auto_installer
+        extract_update_zip, launch_auto_installer, pick_platform_asset, this_machine_label
     )
     from version import VERSION
 except ImportError:
     from gemini_desktop_pet.update_checker import (
         UpdateChecker, GITHUB_REPO_OWNER, GITHUB_REPO_NAME,
-        extract_update_zip, launch_auto_installer
+        extract_update_zip, launch_auto_installer, pick_platform_asset, this_machine_label
     )
     from gemini_desktop_pet.version import VERSION
 
@@ -222,33 +222,18 @@ class UpdateDialog(QDialog):
         body = data.get("body") or "暂无详细说明。"
         self.release_url = data.get("html_url", f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases")
 
-        # Find matching unified asset for download based on platform
-        self.target_asset = None
-        target_platform = "windows" if sys.platform == "win32" else "macos"
-        assets = data.get("assets", [])
-
-        # 1. Prefer unified platform asset (not tagged legacy classic-only/dynamic-only)
-        for asset in assets:
-            name_lower = asset.get("name", "").lower()
-            if target_platform in name_lower and "classic" not in name_lower and "dynamic" not in name_lower:
-                self.target_asset = asset
-                break
-
-        # 2. Otherwise match any asset for this platform
-        if not self.target_asset:
-            for asset in assets:
-                if target_platform in asset.get("name", "").lower():
-                    self.target_asset = asset
-                    break
-
-        if not self.target_asset and assets:
-            self.target_asset = assets[0]
+        # Only this machine's own package (platform, and chip on macOS); never another one's
+        self.target_asset = pick_platform_asset(data.get("assets", []))
 
         self._is_newer = is_newer
         target_display = "统一版"
         size_str = f" ({self.target_asset['size']/(1024*1024):.1f}MB)" if self.target_asset and 'size' in self.target_asset else ""
 
-        if is_newer:
+        if is_newer and not self.target_asset:
+            self.lbl_status.setText(f"🎉 发现新版本: {remote_tag}！不过 {this_machine_label()} 版安装包还在上传中，过几分钟再点「重新检查」就能更新啦喵~")
+            self.btn_auto_update.setEnabled(False)
+            self.btn_download.setEnabled(False)
+        elif is_newer:
             self.lbl_status.setText(f"🎉 发现新版本: {remote_tag}！建议及时更新体验新特性~")
             self.btn_auto_update.setEnabled(self.target_asset is not None)
             self.btn_download.setEnabled(self.target_asset is not None)

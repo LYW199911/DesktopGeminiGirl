@@ -14,6 +14,58 @@ GITHUB_REPO_OWNER = "LYW199911"
 GITHUB_REPO_NAME = "DesktopGeminiGirl"
 API_LATEST_RELEASE = f"https://api.github.com/repos/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
 
+# Release package names: Ha-Gemi_vX.Y.Z_Windows_x64.zip, Ha-Gemi_vX.Y.Z_macOS_AppleSilicon.zip,
+# Ha-Gemi_vX.Y.Z_macOS_Intel.zip (older releases also had Classic / Dynamic / Portable_Bundle).
+_MAC_ARCH_TOKENS = {"arm": ("applesilicon", "arm64", "aarch64"), "intel": ("intel", "x86_64", "x64")}
+
+
+def this_machine_label(platform_name: str = None, machine: str = None) -> str:
+    """Human label for the package this machine needs, e.g. 'Windows' or 'macOS Intel'."""
+    import platform as _pf
+    platform_name = platform_name or sys.platform
+    if platform_name == "win32":
+        return "Windows"
+    if platform_name == "darwin":
+        m = (machine or _pf.machine() or "").lower()
+        return "macOS Apple 芯片" if m in ("arm64", "aarch64") else "macOS Intel"
+    return platform_name
+
+
+def pick_platform_asset(assets, platform_name: str = None, machine: str = None):
+    """The release package for this machine, or None if the release has none (yet).
+
+    Never falls back to another platform's or another chip's package: a Windows install fed a
+    macOS zip, or an Intel Mac fed the Apple Silicon build, is broken. During a release the
+    macOS builds can be published minutes before the Windows zip is uploaded, so "none yet" is
+    a normal answer and the caller should say so.
+
+    On macOS the chip is matched from platform.machine(): an Intel build running under Rosetta
+    reports x86_64, so it keeps getting the Intel build it can already run."""
+    import platform as _pf
+    platform_name = platform_name or sys.platform
+    if platform_name == "win32":
+        token = "windows"
+    elif platform_name == "darwin":
+        token = "macos"
+    else:
+        return None                           # no packages for other systems
+    mine = [a for a in (assets or []) if token in str(a.get("name", "")).lower()
+            and str(a.get("name", "")).lower().endswith(".zip")]
+    if token == "macos":
+        m = (machine or _pf.machine() or "").lower()
+        want = "arm" if m in ("arm64", "aarch64") else "intel"
+        def arch_of(a):
+            n = str(a.get("name", "")).lower()
+            for k, toks in _MAC_ARCH_TOKENS.items():
+                if any(t in n for t in toks):
+                    return k
+            return None                       # an old package with no chip in its name: universal
+        mine = [a for a in mine if arch_of(a) in (want, None)]
+        mine.sort(key=lambda a: arch_of(a) is None)   # a chip-specific build before a universal one
+    # the unified package before the legacy Classic-only / Dynamic-only ones
+    unified = [a for a in mine if "classic" not in a["name"].lower() and "dynamic" not in a["name"].lower()]
+    return (unified or mine or [None])[0]
+
 def parse_version_tuple(v_str: str) -> tuple:
     """Parses version strings like 'v1.5.0', '1.5.0-dynamic', 'v1.4.2' into comparable integer tuples."""
     if not v_str:
