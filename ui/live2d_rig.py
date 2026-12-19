@@ -566,6 +566,9 @@ class HagemiRig:
         self._scarf = _Swap()
         self.sign_text = ""            # what the sign says (empty: one of SIGN_TEXTS)
         self._rps = "rock"             # what she will show this round
+        self.palette = {}              # colour group -> "#rrggbb" or "rgb" (see rig_palette)
+        self._tints = {}               # (texture key, mirrored) -> rig_palette.Tint
+        self._rgb_left = 0             # rainbow repaints still allowed in this frame
         self._fx_src = {}
         self._fx_pix = {}
         self._load_images()
@@ -628,6 +631,9 @@ class HagemiRig:
                     self._pix_swap[pid] = QPixmap.fromImage(_recolor_iris_pixels(iris_img[pid], iris_img[own], iris_img[ref]))
                 except Exception as e:
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
+        self._tints.clear()
+        if self.palette:
+            self._apply_palette()
         self._src.clear()  # keep only the display-sized copies in memory
         self._eye_buf.clear()
         self._fx_pix.clear()
@@ -637,6 +643,54 @@ class HagemiRig:
             if name in FX_HALO:
                 img = _with_halo(img, max(2, round(fx_px * 0.05)))
             self._fx_pix[name] = QPixmap.fromImage(img)
+
+    # ------------------------------------------------------------------ colours
+    def set_palette(self, palette):
+        """{"hair" | "eye_R" | "eye_L" | "clothes": "#rrggbb" or "rgb"}; left out: as drawn."""
+        from ui.rig_palette import clean
+        new = clean(palette)
+        if new != self.palette:
+            self.palette = new
+            if self._pix:
+                self._apply_palette()
+
+    def _apply_palette(self):
+        from ui.rig_palette import RGB, Tint, group_of, other_eye
+        try:
+            for mirrored, table in ((False, self._pix), (True, self._pix_swap)):
+                for pid in table:
+                    own = group_of(pid)
+                    group = other_eye(own) if mirrored else own
+                    colour, tint = self.palette.get(group), self._tints.get((pid, mirrored))
+                    if colour is None:
+                        if tint is not None:
+                            table[pid] = tint.original
+                            del self._tints[(pid, mirrored)]
+                        continue
+                    if tint is None:
+                        r = self._part_rect(pid)
+                        tint = Tint(table[pid], group, "iris" in pid, r.y(), r.height())
+                        self._tints[(pid, mirrored)] = tint
+                    table[pid] = tint.rainbow(self._rgb_step()) if colour == RGB else tint.solid(colour)
+        except Exception as e:  # colours are cosmetic; never let them break the rig
+            print(f"[Live2DRig] recolouring failed: {e}")
+
+    def _rgb_step(self) -> int:
+        from ui.rig_palette import RGB_PERIOD, RGB_STEPS
+        return int(self.t / RGB_PERIOD * RGB_STEPS)
+
+    def _texture(self, pid: str) -> QPixmap:
+        """Texture to draw now: mirrored eye colours, and the rainbow moved on if it is due."""
+        mirrored = self.facing_left and pid in self._pix_swap
+        table = self._pix_swap if mirrored else self._pix
+        tint = self._tints.get((pid, mirrored)) if self._tints else None
+        if tint is not None and tint.step is not None:
+            late = abs(self._rgb_step() - tint.step)
+            # A few parts per frame: neighbours one step apart look the same, and no frame is slow
+            if late > 2 or (late and self._rgb_left > 0):
+                self._rgb_left -= 1
+                table[pid] = tint.rainbow(self._rgb_step())
+        return table[pid]
 
     def texture_bytes(self) -> int:
         return sum(p.width() * p.height() * 4 for p in list(self._pix.values()) + list(self._fx_pix.values()))
@@ -1285,7 +1339,7 @@ class HagemiRig:
     def _draw(self, painter: QPainter, pid: str, tf: QTransform, opacity: float = 1.0):
         if opacity <= 0.003:
             return
-        pix = (self._pix_swap.get(pid) if self.facing_left else None) or self._pix[pid]
+        pix = self._texture(pid)
         painter.setTransform(tf)
         if opacity < 1.0:
             painter.setOpacity(opacity)
@@ -1648,7 +1702,7 @@ class HagemiRig:
             if scale != 1.0:
                 c = r.center()
                 r = QRectF(c.x() - r.width() * scale / 2.0, c.y() - r.height() * scale / 2.0, r.width() * scale, r.height() * scale)
-            pix = (self._pix_swap.get(pid) if self.facing_left else None) or self._pix[pid]
+            pix = self._texture(pid)
             p.drawPixmap(QRectF(r.x() * k, r.y() * k, r.width() * k, r.height() * k), pix, QRectF(pix.rect()))
         p.end()
         return buf
@@ -2008,6 +2062,7 @@ class HagemiRig:
         """Draw the character. `base` maps rig canvas px to painter device coords."""
         if not self._pix:
             return
+        self._rgb_left = 3
         u = self._turn_u
         if u >= 1.0:
             self._paint_view(painter, base, self._view)

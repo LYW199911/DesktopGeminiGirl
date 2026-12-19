@@ -74,6 +74,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dynamic_idle_style": "classic",
     "pet_headwear": "",
     "pet_scarf": False,
+    "pet_palette": {},
     "live2d_gaze_follow": True,
     "auto_mode": True,
     "target_height": 250,

@@ -463,6 +463,7 @@ class DynamicDesktopPetWidget(QWidget):
         if self._rig is not None:
             self._rig.headwear = str(self.config_mgr.get("pet_headwear", "") or "") or None
             self._rig.scarf = bool(self.config_mgr.get("pet_scarf", False))
+            self._rig.set_palette(self.config_mgr.get("pet_palette", {}))
 
     def set_outfit(self, headwear: Optional[str] = None, scarf: Optional[bool] = None):
         """Change what she wears (None: leave as it is) and remember it."""
@@ -474,6 +475,27 @@ class DynamicDesktopPetWidget(QWidget):
         if new:
             self.config_mgr.save(new)
             self._apply_outfit()
+
+    def preview_palette(self, palette: dict):
+        if self._rig is not None:
+            self._rig.set_palette(palette)
+            self.update()
+
+    def set_palette(self, palette: dict):
+        """Recolour hair, eyes and clothes (see ui/rig_palette.py) and remember it."""
+        self.config_mgr.save({"pet_palette": dict(palette)})
+        self.preview_palette(palette)
+
+    def open_palette(self):
+        from ui.palette_dialog import PaletteDialog
+        old = getattr(self, "_palette_dialog", None)
+        if old is not None:
+            old.close()
+        dlg = PaletteDialog(self.config_mgr.get("pet_palette", {}), self.preview_palette, self.set_palette)
+        self._palette_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _rig_handles(self, key: str) -> bool:
         if self._rig is None:
@@ -2220,6 +2242,10 @@ class DynamicDesktopPetWidget(QWidget):
             a.setCheckable(True)
             a.setChecked(bool(self.config_mgr.get("pet_scarf", False)))
             a.triggered.connect(lambda checked=False: self.set_outfit(scarf=checked))
+            wear_menu.addAction(a)
+            wear_menu.addSeparator()
+            a = QAction("调色盘（瞳色 / 头发 / 衣服 / RGB）…", self)
+            a.triggered.connect(lambda _checked=False: self.open_palette())
             wear_menu.addAction(a)
 
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
