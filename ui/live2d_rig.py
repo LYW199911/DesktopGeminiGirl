@@ -1093,7 +1093,9 @@ class HagemiRig:
             )
             # Ankle roll: flat stance + gentle push-off; mild trail in swing
             if swing <= 0.0:
-                foot = -(hip + knee) + 4.0 * (max(0.0, -fwd) ** 2.0)
+                # Push-off fades with the stride: standing or seated (stride 0) it would otherwise
+                # snap 4 deg -> 0 every cycle, and the sole grounding bounces the whole body with it
+                foot = -(hip + knee) + 4.0 * stride_scale * (max(0.0, -fwd) ** 2.0)
             else:
                 foot = -(hip + knee) * 0.45
             foot = max(-20.0, min(20.0, foot))
