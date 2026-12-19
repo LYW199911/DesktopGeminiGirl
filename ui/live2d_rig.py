@@ -330,6 +330,30 @@ def _smooth(cur: float, target: float, rate: float, dt: float) -> float:
     return cur + (target - cur) * (1.0 - math.exp(-rate * dt))
 
 
+# Changing action eases from the pose she was in (as shown, so an interrupted blend carries on
+# smoothly) to the new action's pose over this long (s). Startles stay snappy.
+POSE_BLEND = {"shocked": 0.08, "dangling": 0.12, "happy": 0.16, "sleep_enter": 0.45, "sleep_wake": 0.3}
+POSE_BLEND_DEFAULT = 0.3
+_BLEND_SCALARS = ("hop", "squash", "lean", "tilt", "plant", "tail_amp", "tail_freq", "ear", "closed")
+_BLEND_PAIRS = ("legs", "lift")
+# Turning between the front and the side view: both views squeeze toward the body's centre
+# line and cross-fade around the midpoint, with a small dip, like a quick turn on the spot.
+TURN_DUR = 0.3
+TURN_SQUEEZE = 0.42
+TURN_DIP = 0.018
+
+
+def _blend_pose(src: dict, dst: dict, w: float) -> dict:
+    """dst with its continuous joint values moved back toward src by (1 - w)."""
+    out = dict(dst)
+    for k in _BLEND_SCALARS:
+        out[k] = src[k] + (dst[k] - src[k]) * w
+    for k in _BLEND_PAIRS:
+        out[k] = tuple(a + (b - a) * w for a, b in zip(src[k], dst[k]))
+    out["arm"] = {s: tuple(a + (b - a) * w for a, b in zip(src["arm"][s], dst["arm"][s])) for s in ("L", "R")}
+    return out
+
+
 class HagemiRig:
     def __init__(self, pack_dir: str = PACK_DIR_DEFAULT):
         with open(os.path.join(pack_dir, "rig.json"), encoding="utf-8") as f:
@@ -419,6 +443,12 @@ class HagemiRig:
         self._side_settle_dur = 0.44
         self._side_settle_from_ninja = False
         self.pose = self._rest_pose()
+        self._blend_from = None        # pose shown when the action last changed
+        self._blend_t = 0.0
+        self._blend_dur = POSE_BLEND_DEFAULT
+        self._view = "front"           # view being turned to (or shown)
+        self._turn_u = 1.0             # 0..1 progress of the turn into _view; 1 = not turning
+        self._side_still = False       # draw the side view standing still (turning away from it)
         self._fx_src = {}
         self._fx_pix = {}
         self._load_images()
@@ -511,6 +541,9 @@ class HagemiRig:
             elif name in SIDE_ACTIONS:
                 self._side_settle_t = 0.0
             # otherwise a settle already under way (idle -> thinking mid-brake) carries on
+            self._blend_from = self.pose
+            self._blend_t = 0.0
+            self._blend_dur = POSE_BLEND.get(name, POSE_BLEND_DEFAULT)
             self.action = name
             self.action_t = 0.0
 
@@ -769,7 +802,14 @@ class HagemiRig:
         # Action pose for this frame
         self.action_t += dt
         self._carry_k = _smooth(self._carry_k, 1.0 if self.carried else 0.0, 5.0, dt)
-        pz = self.pose = self._action_pose()
+        pz = self._action_pose()
+        if self._blend_from is not None:
+            self._blend_t += dt
+            if self._blend_t < self._blend_dur:
+                pz = _blend_pose(self._blend_from, pz, _ease(self._blend_t / self._blend_dur))
+            else:
+                self._blend_from = None
+        self.pose = pz
         # Pupils snap small fast and widen again more slowly; whole-eye overrides cross-fade
         ex = EXPRESSIONS.get(pz["expr"] or self.expression, {})
         tgt = 1.0 if ex.get("iris") == "small" else 0.0
@@ -805,6 +845,13 @@ class HagemiRig:
                 self._walk_ph += dt * 2 * math.pi * self._walk_freq() * 0.35
         else:
             self._walk_speed = 0.0
+        # Front <-> side turn
+        view = "side" if (self.side is not None and (pz["side"] or self._side_settle_t > 0.0)) else "front"
+        if view != self._view:
+            self._view = view
+            self._turn_u = 1.0 - self._turn_u if self._turn_u < 1.0 else 0.0  # reverse a turn mid-way
+        elif self._turn_u < 1.0:
+            self._turn_u = min(1.0, self._turn_u + dt / TURN_DUR)
 
         # Gaze: irises lead, head follows more slowly with a smaller range.
         if pz["gaze_c"] is not None:  # canvas-space look direction (toward where she faces)
@@ -1066,8 +1113,8 @@ class HagemiRig:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         j = self.side["joints"]
-        settling = (not self.pose["side"]) and (self._side_settle_t > 0.0)
-        rem = (self._side_settle_t / max(1e-3, self._side_settle_dur)) if settling else 1.0
+        settling = (not self.pose["side"]) and (self._side_settle_t > 0.0 or self._side_still)
+        rem = 0.0 if self._side_still else (self._side_settle_t / max(1e-3, self._side_settle_dur)) if settling else 1.0
         # First ~68% of settle smoothly brakes to upright side-standing; remaining ~32% holds cleanly
         move_k = _ease((rem - 0.32) / 0.68) if settling else 1.0
         ninja = (self.action == "ninja_run") or (settling and self._side_settle_from_ninja)
@@ -1336,9 +1383,62 @@ class HagemiRig:
         """Draw the character. `base` maps rig canvas px to painter device coords."""
         if not self._pix:
             return
-        if self.pose["side"] or self._side_settle_t > 0.0:
-            self._paint_side(painter, base)
+        u = self._turn_u
+        if u >= 1.0:
+            self._paint_view(painter, base, self._view)
             return
+        # Mid-turn: the old view squeezes away and fades out, the new one grows in
+        old = "front" if self._view == "side" else "side"
+        e = _ease(u)
+        dip = 1.0 - TURN_DIP * math.sin(math.pi * u)
+        cx = 432.0 + (self.side.get("offsetX", 0.0) * 0.5 if self.side else 0.0)
+        fade = _ease((u - 0.35) / 0.3)
+        # Only the view on top is ever see-through, so where both overlap she stays solid
+        # (two half-faded layers would let the background show through mid-turn).
+        layers = [(old, 1.0 - TURN_SQUEEZE * e), (self._view, 1.0 - TURN_SQUEEZE * (1.0 - e))]
+        if fade < 0.5:
+            order = [(layers[0], 1.0), (layers[1], 2.0 * fade)]
+        else:
+            order = [(layers[1], 1.0), (layers[0], 2.0 * (1.0 - fade))]
+        for (v, sx), op in order:
+            if op <= 0.003:
+                continue
+            tf = _about(cx, FEET_Y, sx=sx, sy=dip) * base
+            if op >= 0.997:
+                self._paint_view(painter, tf, v)
+            else:
+                self._paint_layer(painter, tf, v, op)
+
+    def _paint_view(self, painter: QPainter, base: QTransform, view: str):
+        if view == "side":
+            # Turning away from the side view: she has already stopped, so draw her standing
+            self._side_still = not (self.pose["side"] or self._side_settle_t > 0.0)
+            try:
+                self._paint_side(painter, base)
+            finally:
+                self._side_still = False
+        else:
+            self._paint_front(painter, base)
+
+    def _paint_layer(self, painter: QPainter, base: QTransform, view: str, opacity: float):
+        """Draw a view through an offscreen layer so it fades as one picture, not part by part."""
+        dev = painter.device()
+        dpr = dev.devicePixelRatioF() or 1.0
+        img = QImage(max(1, int(dev.width() * dpr + 0.5)), max(1, int(dev.height() * dpr + 0.5)),
+                     QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(Qt.GlobalColor.transparent)
+        lp = QPainter(img)
+        lp.setClipRect(QRectF(0, 0, dev.width(), dev.height()))
+        self._paint_view(lp, base, view)
+        lp.end()
+        painter.save()
+        painter.resetTransform()
+        painter.setOpacity(opacity)
+        painter.drawImage(QPointF(0, 0), img)
+        painter.restore()
+
+    def _paint_front(self, painter: QPainter, base: QTransform):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
