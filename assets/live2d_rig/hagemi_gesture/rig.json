@@ -1,0 +1,329 @@
+{
+ "schema": "hagemi-gesture/1",
+ "canvasWidth": 864,
+ "canvasHeight": 1152,
+ "parts": [
+  {
+   "id": "wave_L",
+   "file": "wave_L",
+   "pivot": [
+    530.0,
+    592.0
+   ],
+   "bounds": {
+    "x": 500,
+    "y": 521,
+    "w": 178,
+    "h": 150
+   }
+  },
+  {
+   "id": "cheer_R",
+   "file": "cheer_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 124,
+    "y": 332,
+    "w": 250,
+    "h": 272
+   }
+  },
+  {
+   "id": "hip_R",
+   "file": "hip_R",
+   "pivot": [
+    350.0,
+    592.0
+   ],
+   "bounds": {
+    "x": 245,
+    "y": 569,
+    "w": 127,
+    "h": 171
+   }
+  },
+  {
+   "id": "heart",
+   "file": "heart",
+   "pivot": [
+    432.0,
+    600.0
+   ],
+   "bounds": {
+    "x": 268,
+    "y": 555,
+    "w": 328,
+    "h": 167
+   }
+  },
+  {
+   "id": "chin_R",
+   "file": "chin_R",
+   "pivot": [
+    345.0,
+    600.0
+   ],
+   "bounds": {
+    "x": 279,
+    "y": 487,
+    "w": 118,
+    "h": 206
+   }
+  },
+  {
+   "id": "shy_R",
+   "file": "shy_R",
+   "pivot": [
+    345.0,
+    600.0
+   ],
+   "bounds": {
+    "x": 272,
+    "y": 442,
+    "w": 106,
+    "h": 244
+   }
+  },
+  {
+   "id": "point_R",
+   "file": "point_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 82,
+    "y": 533,
+    "w": 294,
+    "h": 116
+   }
+  },
+  {
+   "id": "ear_droop_R",
+   "file": "ear_droop_R",
+   "pivot": [
+    290.0,
+    235.0
+   ],
+   "bounds": {
+    "x": 142,
+    "y": 141,
+    "w": 221,
+    "h": 147
+   }
+  },
+  {
+   "id": "ear_flat_R",
+   "file": "ear_flat_R",
+   "pivot": [
+    290.0,
+    235.0
+   ],
+   "bounds": {
+    "x": 152,
+    "y": 146,
+    "w": 211,
+    "h": 132
+   }
+  },
+  {
+   "id": "tail_puff",
+   "file": "tail_puff",
+   "pivot": [
+    582.0,
+    845.0
+   ],
+   "bounds": {
+    "x": 572,
+    "y": 798,
+    "w": 241,
+    "h": 174
+   }
+  },
+  {
+   "id": "S:ear_flat_near",
+   "file": "side_ear_flat_near",
+   "pivot": [
+    385.0,
+    215.0
+   ],
+   "bounds": {
+    "x": 240,
+    "y": 119,
+    "w": 243,
+    "h": 146
+   }
+  },
+  {
+   "id": "S:ear_flat_far",
+   "file": "side_ear_flat_far",
+   "pivot": [
+    600.0,
+    200.0
+   ],
+   "bounds": {
+    "x": 573,
+    "y": 140,
+    "w": 114,
+    "h": 103
+   }
+  },
+  {
+   "id": "S:tail_puff",
+   "file": "side_tail_puff",
+   "pivot": [
+    330.0,
+    850.0
+   ],
+   "bounds": {
+    "x": 9,
+    "y": 769,
+    "w": 294,
+    "h": 225
+   }
+  },
+  {
+   "id": "S:body_hug",
+   "file": "side_body_hug",
+   "pivot": [
+    395.0,
+    1000.0
+   ],
+   "bounds": {
+    "x": 326,
+    "y": 819,
+    "w": 403,
+    "h": 333
+   }
+  },
+  {
+   "id": "S:body_laptop",
+   "file": "side_body_laptop",
+   "pivot": [
+    395.0,
+    1000.0
+   ],
+   "bounds": {
+    "x": 320,
+    "y": 816,
+    "w": 494,
+    "h": 336
+   }
+  },
+  {
+   "id": "wave_hand_L",
+   "file": "wave_hand_L",
+   "pivot": [
+    650.0,
+    541.0
+   ],
+   "bounds": {
+    "x": 612,
+    "y": 468,
+    "w": 96,
+    "h": 83
+   }
+  },
+  {
+   "id": "S:hand_type_near",
+   "file": "side_hand_type_near",
+   "pivot": [
+    488.0,
+    1002.0
+   ],
+   "bounds": {
+    "x": 480,
+    "y": 974,
+    "w": 85,
+    "h": 55
+   }
+  },
+  {
+   "id": "S:hand_type_far",
+   "file": "side_hand_type_far",
+   "pivot": [
+    558.0,
+    980.0
+   ],
+   "bounds": {
+    "x": 548,
+    "y": 954,
+    "w": 67,
+    "h": 47
+   }
+  },
+  {
+   "id": "cheer_L",
+   "file": "cheer_L",
+   "pivot": [
+    512.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 491,
+    "y": 332,
+    "w": 250,
+    "h": 272
+   }
+  },
+  {
+   "id": "hip_L",
+   "file": "hip_L",
+   "pivot": [
+    514.0,
+    592.0
+   ],
+   "bounds": {
+    "x": 493,
+    "y": 569,
+    "w": 127,
+    "h": 171
+   }
+  },
+  {
+   "id": "shy_L",
+   "file": "shy_L",
+   "pivot": [
+    519.0,
+    600.0
+   ],
+   "bounds": {
+    "x": 487,
+    "y": 442,
+    "w": 106,
+    "h": 244
+   }
+  },
+  {
+   "id": "ear_droop_L",
+   "file": "ear_droop_L",
+   "pivot": [
+    574.0,
+    235.0
+   ],
+   "bounds": {
+    "x": 502,
+    "y": 141,
+    "w": 221,
+    "h": 147
+   }
+  },
+  {
+   "id": "ear_flat_L",
+   "file": "ear_flat_L",
+   "pivot": [
+    574.0,
+    235.0
+   ],
+   "bounds": {
+    "x": 502,
+    "y": 146,
+    "w": 211,
+    "h": 132
+   }
+  }
+ ]
+}

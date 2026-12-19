@@ -30,7 +30,14 @@ ACTIONS = {
     "push": "调皮地推一下前台窗口",
     "happy": "开心地蹦跳",
     "shocked": "吓一跳",
-    "think": "歪头思考",
+    "think": "托腮思考",
+    "wave": "挥手打招呼或道别",
+    "hips": "双手叉腰，得意或数落主人",
+    "heart": "比心，表达喜欢或鼓励",
+    "shy": "双手捂脸害羞（被夸、说了肉麻话）",
+    "point": "伸手指向 look 的位置（最好同时给 look）",
+    "work": "坐在地上抱着笔记本电脑敲键盘，陪主人一起工作",
+    "hug": "抱膝坐在地上，委屈、寂寞或安静陪着",
 }
 
 _TAG = re.compile(r"\[\s*INTENT\s*[:：]?\s*([^\]]*)\]", re.IGNORECASE)
@@ -73,7 +80,9 @@ def intent_prompt(with_screenshot: bool, can_walk: bool, can_fly: bool, window_f
         spots += ["near", "floor", "left", "right", "closer", "away"]
         if window_fun:
             spots.insert(2, "window")
-    acts = ["none", "sit", "peek", "happy", "shocked", "think"]
+    acts = ["none", "sit", "peek", "happy", "shocked", "think", "wave", "hips", "heart", "shy", "work", "hug"]
+    if with_screenshot:
+        acts.insert(acts.index("shy") + 1, "point")
     if can_push:
         acts.insert(4, "push")
     lines = [

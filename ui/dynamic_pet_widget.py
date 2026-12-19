@@ -45,6 +45,12 @@ ACTION_DEFS = {
     "sit_enter": {"file": "待机呼吸休闲", "loop": False, "title": "坐下"},
     "sit_loop": {"file": "待机呼吸休闲", "loop": True, "title": "抱腿坐着"},
     "sit_exit": {"file": "待机呼吸休闲", "loop": False, "title": "站起来"},
+    # Gestures with drawn arms: real-time rig only as well
+    "wave": {"file": "待机呼吸休闲", "loop": False, "title": "挥挥手"},
+    "hips": {"file": "待机呼吸休闲", "loop": False, "title": "得意叉腰"},
+    "heart": {"file": "待机呼吸休闲", "loop": False, "title": "比心"},
+    "shy": {"file": "待机呼吸休闲", "loop": False, "title": "害羞捂脸"},
+    "point": {"file": "待机呼吸休闲", "loop": False, "title": "指给你看"},
 }
 
 # 待机动画风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
@@ -68,9 +74,12 @@ RIG_HEAD_BOTTOM_Y = 560.0  # clicks above this canvas y count as a head pat
 # Actions the real-time rig plays instead of decoding their frame packs (config: live2d_rt_actions)
 SLEEP_KEYS = ("sleep_enter", "sleep_loop", "sleep_wake")
 SIT_KEYS = ("sit_enter", "sit_loop", "sit_exit")
+GESTURE_KEYS = ("wave", "hips", "heart", "shy", "point")
+# Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
+FLOOR_SITS = {"floor": 0.4, "floor_laptop": 0.35, "floor_hug": 0.25}
 RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
                "walk", "walk_slow", "ninja_run", "sleep_enter", "sleep_loop", "sleep_wake",
-               "push_start", "push_loop", "push_end", "sit_enter", "sit_loop", "sit_exit"}
+               "push_start", "push_loop", "push_end", "sit_enter", "sit_loop", "sit_exit", *GESTURE_KEYS}
 
 
 def resolve_idle_style(raw) -> str:
@@ -441,6 +450,8 @@ class DynamicDesktopPetWidget(QWidget):
             return False  # this nap uses the pre-rendered curled-up sleep
         if key in SIT_KEYS:
             return self._rig.side is not None
+        if key in GESTURE_KEYS and not self._rig.gest:
+            return False                       # the drawn arms are missing
         return key in RIG_ACTIONS and bool(self.config_mgr.get("live2d_rt_actions", True))
 
     def _rig_active(self) -> bool:
@@ -643,7 +654,8 @@ class DynamicDesktopPetWidget(QWidget):
         if self._sit_state is not None and key not in SIT_KEYS and key not in SLEEP_KEYS and key != "dangling":
             # Sitting on a window edge: reactions show on her face instead of making her stand up
             if self._rig is not None:
-                expr = {"thinking": "think", "happy": "happy", "shocked": "surprised"}.get(key)
+                expr = {"thinking": "think", "happy": "happy", "shocked": "surprised",
+                        "wave": "happy", "heart": "happy", "hips": "happy", "shy": "shy"}.get(key)
                 if expr:
                     self._rig.set_expression(expr, None if key == "thinking" else 2.0)
                 elif key == "idle":
@@ -789,6 +801,8 @@ class DynamicDesktopPetWidget(QWidget):
         if kind == "action":
             self.set_action(payload)
             return True
+        if kind == "pose":
+            return self.request_pose(payload) or self._flush_action_queue()
         if kind == "intent_do":
             return self._do_intent_action(payload) or self._flush_action_queue()
         return False
@@ -829,13 +843,16 @@ class DynamicDesktopPetWidget(QWidget):
             self._curious_reset_timer.start(4000)
         elif em in ["confident", "relieved"]:
             self._curious_reset_timer.stop()
-            self.trigger_happy_reaction()
+            # Smug remarks sometimes get hands on hips, kind ones a heart, instead of always hopping
+            alt = "hips" if em == "confident" else "heart"
+            if random.random() >= 0.45 or not self.trigger_gesture(alt):
+                self.trigger_happy_reaction()
         else:
             self._curious_reset_timer.stop()
             self.set_action("idle")
 
     def cycle_next_outfit(self):
-        keys = list(ACTION_DEFS.keys())
+        keys = [k for k in ACTION_DEFS if k not in GESTURE_KEYS or self._rig_handles(k)]
         try:
             curr_idx = keys.index(self.current_action_key)
             next_idx = (curr_idx + 1) % len(keys)
@@ -863,6 +880,48 @@ class DynamicDesktopPetWidget(QWidget):
         for _ in range(7):
             self.particles.append(FloatingParticle(x, y))
         self.set_action("happy")
+
+    def trigger_gesture(self, key: str, toward_x: Optional[int] = None) -> bool:
+        """Play a drawn gesture (GESTURE_KEYS). `toward_x`: global x that "point" should aim at."""
+        if not self._rig_handles(key) or self.is_dragging or self._is_sleeping_anim or self._is_peeking:
+            return False
+        if key == "point" and self._sit_state is not None:
+            return False
+        if key == "point" and toward_x is not None:
+            # She points to the drawing's left, so she is mirrored to point right
+            self._facing_left = toward_x > self.x() + self.width() / 2.0
+        if key == "heart":
+            for _ in range(5):
+                self.particles.append(FloatingParticle(self.width() / 2.0, self.height() / 3.0))
+        self.set_action(key)
+        return True
+
+    def request_pose(self, key: str) -> bool:
+        """A pose the user picked from the menu (GESTURE_KEYS or FLOOR_SITS). If she is sitting,
+        asleep, peeking or on her way somewhere, she finishes that first and then does it."""
+        sitting = self._sit_state is not None
+        if sitting and self._sit_state["edge"] == "floor" and key == self._rig.sit_style:
+            self._sit_state["until"] = time.perf_counter() + random.uniform(20.0, 60.0)  # already doing it
+            return True
+        if sitting or self._is_sleeping_anim or self._is_peeking or self._is_moving_nav() or self._carry_state:
+            self._action_queue = [it for it in self._action_queue if it[0] != "pose"]
+            self._action_queue.insert(0, ("pose", key))
+            if self._is_sleeping_anim:
+                if self.current_action_key != "sleep_wake":
+                    self.wake_from_sleep_animation()
+                    self.wake_from_sleep.emit()
+            elif self._is_peeking:
+                if self.current_action_key != "peek_exit":
+                    self._exit_peek_mode()
+            elif sitting:
+                self._sit_state["until"] = 0.0  # gets up as soon as she is down
+            return True
+        if key in FLOOR_SITS:
+            if getattr(self, "_move_locked", False):
+                self.show_critique("现在是「禁止移动」，先解锁才能坐下喵~", duration_ms=4000)
+                return False
+            return self.trigger_floor_sit(announce=True, style=key)
+        return self.trigger_gesture(key)
 
     def _calc_bubble_pos(self, bw: int, bh: int) -> tuple[int, int]:
         """Calculates exact bubble position so comic tail tip points directly at the cat ear, mirroring smoothly near left edge."""
@@ -1220,8 +1279,9 @@ class DynamicDesktopPetWidget(QWidget):
             self._sit_nav = None
             return False
 
-    def trigger_floor_sit(self, announce: bool = False) -> bool:
-        """Sit down where she stands on the ground, legs stretched out in front, for a while."""
+    def trigger_floor_sit(self, announce: bool = False, style: Optional[str] = None) -> bool:
+        """Sit down where she stands on the ground for a while. `style`: a FLOOR_SITS key (legs
+        stretched out, typing on a laptop, hugging her knees), or None to pick one."""
         if (getattr(self, "_move_locked", False) or self.is_dragging or self._is_sleeping_anim or self._is_peeking
                 or self._carry_state or self._sit_state is not None or self._is_moving_nav()):
             return False
@@ -1233,7 +1293,9 @@ class DynamicDesktopPetWidget(QWidget):
         self._sit_state = {"hwnd": 0, "edge": "floor", "rel": 0.0, "dpr": 1.0,
                            "until": time.perf_counter() + random.uniform(20.0, 60.0), "tick": 0, "detached": False}
         self._wander_pause_ticks = random.randint(900, 2100)
-        self._rig.sit_style = "floor"
+        if style not in FLOOR_SITS:
+            style = random.choices(list(FLOOR_SITS), list(FLOOR_SITS.values()))[0]
+        self._rig.sit_style = style             # (the rig shows plain "floor" if the drawing is missing)
         self.set_action("sit_enter")
         return True
 
@@ -1325,6 +1387,7 @@ class DynamicDesktopPetWidget(QWidget):
         self._unwatch_sit_window()
         self.set_action("idle")
         if not st or not st["hwnd"]:
+            self._flush_action_queue()
             return
         if st.get("fall"):
             screen_obj = self.screen() or QApplication.primaryScreen()
@@ -1336,12 +1399,14 @@ class DynamicDesktopPetWidget(QWidget):
                     self.move_to_focus(self.x(), bottom_y, focus_rect=None)
                 else:
                     self.move(self.x(), bottom_y)
+            self._flush_action_queue()              # (waits for the landing if she flies down)
             return
         from perception.window_interaction import get_window_rect
         rect = get_window_rect(st["hwnd"])
         if rect:
             self._perched_hwnd = st["hwnd"]
             self._perched_win_offset = (self.x() - rect["left"], self.y() - rect["top"])
+        self._flush_action_queue()
 
     def _repin_perch(self) -> bool:
         """Walked while standing on a window: stay on it from the new spot, or come down if she
@@ -1460,22 +1525,34 @@ class DynamicDesktopPetWidget(QWidget):
                 tx = self.x() if abs(ty - self.y()) < 6 else tx
             if abs(tx - self.x()) > 12 or abs(ty - self.y()) > 6:
                 if do:
-                    self._enqueue_action("intent_do", do)
+                    self._enqueue_action("intent_do", (do, look))
                 self.move_to_focus(tx, ty, focus_rect=None, fly=fly_on and abs(ty - self.y()) > 6)
                 self._wander_pause_ticks = random.randint(900, 2100)
                 return
         if do:
-            self._do_intent_action(do)
+            self._do_intent_action((do, look))
 
-    def _do_intent_action(self, do) -> bool:
+    def _do_intent_action(self, what) -> bool:
+        """what = (action, global point she was told to look at or None)"""
         if self._intent_blocked():
             return False
+        do, look = what
         if do == "happy":
             self.trigger_happy_reaction()
         elif do == "shocked":
             self.set_emotion("shocked")
         elif do == "think":
             self.set_emotion("curious")
+        elif do in GESTURE_KEYS:
+            if not self.trigger_gesture(do, look.x() if look is not None else None):
+                if do not in ("wave", "heart", "hips"):
+                    return False
+                self.trigger_happy_reaction()
+        elif do in ("work", "hug"):
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            on_floor = bool(screen_obj) and self.y() >= screen_obj.availableGeometry().bottom() - self.height() - 12
+            if not on_floor or not self.trigger_floor_sit(style="floor_laptop" if do == "work" else "floor_hug"):
+                return False
         elif do == "sit":
             if self._sit_state is not None:
                 return False
@@ -2068,6 +2145,19 @@ class DynamicDesktopPetWidget(QWidget):
                 a.setChecked(st == cur_style)
                 a.triggered.connect(lambda _checked=False, st=st: self.set_idle_style(st))
                 idle_menu.addAction(a)
+
+        if self._rig_handles("wave"):
+            pose_menu = menu.addMenu("摆个动作")
+            for k in GESTURE_KEYS:
+                a = QAction(ACTION_DEFS[k]["title"], self)
+                a.triggered.connect(lambda _checked=False, k=k: self.request_pose(k))
+                pose_menu.addAction(a)
+            if self._rig_handles("sit_loop"):
+                pose_menu.addSeparator()
+                for st, title in (("floor", "伸腿坐下"), ("floor_laptop", "坐下玩电脑"), ("floor_hug", "抱膝坐下")):
+                    a = QAction(title, self)
+                    a.triggered.connect(lambda _checked=False, st=st: self.request_pose(st))
+                    pose_menu.addAction(a)
 
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             dev_menu = menu.addMenu("🧪 Dev 互动测试")
