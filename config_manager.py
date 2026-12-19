@@ -43,6 +43,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
     "window_interaction_enabled": False,
     "window_carry_enabled": False,
+    "ai_intent_enabled": True,        # the model chooses where she looks / goes / what she does
+    "ai_idle_think_enabled": False,   # now and then she decides on her own (extra text-only calls)
+    "ai_idle_think_minutes": 8,
     "api_timeout": 35,
     "token_price_mode": "auto",
     "token_price_currency": "USD",

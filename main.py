@@ -32,7 +32,8 @@ from brain.gemini_client import GeminiCritiqueEngine
 from brain.rate_limiter import CritiqueRateLimiter
 from tts.edge_speaker import EdgeSpeaker
 from perception.window_tracker import get_foreground_window_info
-from perception.screen_capture import capture_screen_jpeg
+from perception.screen_capture import capture_screen_jpeg, last_capture_region
+from brain.intent import parse_intent
 from perception.hotkey_listener import GlobalHotkeyManager
 from perception.voice_controller import VoiceInputMixin
 
@@ -68,6 +69,7 @@ def create_pet_widget(mode: str, cfg_mgr: ConfigManager):
 
 class DesktopPetController(QObject, VoiceInputMixin):
     critique_ready = pyqtSignal(str)
+    idle_thought_ready = pyqtSignal(str)
     speech_started = pyqtSignal(int)
     voice_toggle_requested = pyqtSignal()
     voice_result_ready = pyqtSignal(bool, str)
@@ -109,6 +111,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._analyze_watchdog.timeout.connect(self._on_analyze_watchdog_timeout)
 
         self._pending_focus_ctx = None
+        self._intent_region = None          # desktop rect (physical px) the latest screenshot showed
+        self._last_ai_at = time.time()      # last critique / reply / idle thought
+        self._idle_thinking = False
         self._auto_pause = None             # why auto-observation is being skipped (see _note_auto_pause)
         self._is_sleeping = False
         self._move_locked = False
@@ -118,6 +123,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Connect controller signals
         self.critique_ready.connect(self._on_critique_ready)
+        self.idle_thought_ready.connect(self._on_idle_thought_ready)
         self.speech_started.connect(self._on_speech_started)
         self._init_voice_input()
 
@@ -154,6 +160,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._check_desktop_state)
         self.monitor_timer.start(2500)
+
+        # Her own free time: now and then she decides by herself what to do (config: ai_idle_think_enabled)
+        self.idle_think_timer = QTimer(self)
+        self.idle_think_timer.timeout.connect(self._maybe_idle_think)
+        self.idle_think_timer.start(30000)
 
         # Startup Log & Greet
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
@@ -582,6 +593,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 max_w = 1440 if scene == "video" else 1280
                 cap = capture_screen_jpeg(max_width=max_w, quality=80, crop_rect=rect)
                 image_b64 = cap[1] if cap else None
+                self._intent_region = last_capture_region() if cap else None
 
                 text = self.engine.generate_critique(scene, title, proc, image_b64)
                 if seq != self._analyze_seq:
@@ -612,6 +624,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if info.get("is_self", False):
             info["scene"] = "general"
         self.logger.info(f"主人回复互动: \"{user_comment}\"")
+        self._intent_region = None          # replies have no screenshot
 
         def worker():
             try:
@@ -649,10 +662,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
             clean_text = m.group(2).strip()
 
         clean_text = self._dispatch_dev_tags(clean_text)
+        clean_text, intent = parse_intent(clean_text)
+        self._last_ai_at = time.time()
 
-        self.logger.critique(f"[{emotion.upper()}] {clean_text}")
-
-        self.pet.set_emotion(emotion)
+        if clean_text:
+            self.logger.critique(f"[{emotion.upper()}] {clean_text}")
+            self.pet.set_emotion(emotion)
+        self._apply_intent(intent)
+        if not clean_text:
+            return
         if self.config_mgr.get("enable_pet_sprite", True):
             if not self.pet.isVisible():
                 self.pet.show()
@@ -675,6 +693,124 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if hasattr(self.pet, "set_speaking"):
             active_ms = getattr(self.speaker, "last_speech_active_ms", 0) or max(0, duration_ms - 650)
             self.pet.set_speaking(active_ms)  # lip flaps trimmed to active speech length
+
+    def _apply_intent(self, intent):
+        """Hands the model's chosen look / go / do to the pet (dynamic mode, config: ai_intent_enabled)."""
+        if not intent or self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent"):
+            return
+        if not bool(self.config_mgr.get("ai_intent_enabled", True)) or self._is_sleeping:
+            return
+        look = None
+        region = self._intent_region
+        if intent.get("look") and region:
+            look = (region["left"] + intent["look"][0] * region["width"],
+                    region["top"] + intent["look"][1] * region["height"])
+        parts = []
+        if look:
+            parts.append(f"看 ({int(look[0])}, {int(look[1])})")
+        if intent.get("go"):
+            parts.append(f"去 {intent['go']}")
+        if intent.get("do"):
+            parts.append(f"做 {intent['do']}")
+        if parts:
+            self.logger.scene("AI 行动意图：" + "，".join(parts))
+        self.pet.apply_intent(intent, look)
+
+    # ---- Idle thoughts: what she wants to do on her own ----
+    IDLE_THINK_MIN_GAP = 60.0   # never closer than this after any other AI call (s)
+
+    @staticmethod
+    def _user_idle_seconds():
+        if sys.platform != "win32":
+            return None
+        try:
+            class LASTINPUTINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+            li = LASTINPUTINFO()
+            li.cbSize = ctypes.sizeof(LASTINPUTINFO)
+            if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+                return None
+            return max(0.0, (ctypes.windll.kernel32.GetTickCount() - li.dwTime) / 1000.0)
+        except Exception:
+            return None
+
+    def _pet_state_text(self):
+        pet = self.pet
+        if getattr(pet, "_is_peeking", False):
+            state = "躲在屏幕边上偷看"
+        elif getattr(pet, "_sit_state", None) is not None:
+            state = "坐着" if (pet._sit_state or {}).get("edge") == "floor" else "坐在窗口边上"
+        elif getattr(pet, "_perched_hwnd", 0):
+            state = "站在一个窗口顶上"
+        else:
+            state = "站着"
+        where = "中间"
+        scr = pet.screen() or QGuiApplication.primaryScreen()
+        if scr:
+            g = scr.availableGeometry()
+            cx = pet.x() + pet.width() / 2.0
+            where = "左边" if cx < g.x() + g.width() / 3 else ("右边" if cx > g.x() + g.width() * 2 / 3 else "中间")
+            where += "底部" if pet.y() >= g.y() + g.height() - pet.height() - 20 else "高处"
+        return state, where
+
+    def _maybe_idle_think(self):
+        cfg = self.config_mgr
+        if not bool(cfg.get("ai_idle_think_enabled", False)) or not bool(cfg.get("ai_intent_enabled", True)):
+            return
+        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode:
+            return
+        if (self._is_sleeping or self._is_analyzing or self._idle_thinking or self._pending_focus_ctx
+                or getattr(self, "_voice_recording", False) or getattr(self, "_voice_transcribing", False)):
+            return
+        pet = self.pet
+        if (not pet.isVisible() or getattr(pet, "is_dragging", False) or getattr(pet, "_carry_state", None)
+                or (hasattr(pet, "_is_moving_nav") and pet._is_moving_nav())):
+            return
+        try:
+            minutes = max(2.0, float(cfg.get("ai_idle_think_minutes", 8)))
+        except (TypeError, ValueError):
+            minutes = 8.0
+        since = time.time() - self._last_ai_at
+        if since < max(minutes * 60.0, self.IDLE_THINK_MIN_GAP):
+            return
+        info = get_foreground_window_info()
+        idle = self._user_idle_seconds()
+        state, where = self._pet_state_text()
+        recent = [h.get("text", "") for h in self.engine.context_memory.history[-3:]]
+        ctx = {"title": "" if info.get("is_self") else info.get("title", ""),
+               "process": "" if info.get("is_self") else info.get("process", ""),
+               "user_idle_min": int(idle // 60) if idle is not None else None,
+               "state": state, "where": where, "recent": recent}
+        self._idle_thinking = True
+        self._last_ai_at = time.time()
+        self.logger.info(f"自由活动：问问她接下来想做什么（{state}，{where}）")
+
+        def worker():
+            try:
+                text = self.engine.generate_idle_thought(ctx)
+                self.idle_thought_ready.emit(str(text or ""))
+            except Exception as e:
+                self.logger.error(f"自由活动请求出错: {e}")
+                self.idle_thought_ready.emit("")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_idle_thought_ready(self, raw_text: str):
+        self._idle_thinking = False
+        if not raw_text.strip() or self._is_sleeping or self._is_analyzing:
+            return
+        if raw_text.startswith("[relieved] 喵呜"):
+            return                                  # an error/busy line, not her own idea
+        self._intent_region = None                  # no screenshot this time: ignore any look
+        clean, intent = parse_intent(re.sub(r'^\s*\[[a-zA-Z]+\]\s*', '', raw_text))
+        if clean:
+            self.engine.context_memory.record_critique("general", "自由活动", clean,
+                                                       pet_name=self.config_mgr.get("pet_name", "哈Gemi"))
+            self.critique_ready.emit(raw_text)      # speaks, shows the bubble and applies the intent
+        elif intent:
+            self._apply_intent(intent)
+        else:
+            self.logger.info("自由活动：她这次没想好做什么。")
 
     def toggle_tts(self):
         status = self.speaker.toggle()

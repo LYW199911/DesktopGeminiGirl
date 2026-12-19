@@ -5,6 +5,13 @@ from PIL import Image
 import mss
 from config_manager import ConfigManager
 
+_last_region: Optional[Dict[str, int]] = None
+
+
+def last_capture_region() -> Optional[Dict[str, int]]:
+    """Physical-pixel desktop rect of the latest capture (what the screenshot shows)."""
+    return dict(_last_region) if _last_region else None
+
 
 def capture_screen_jpeg(
     max_width: int = 1440,
@@ -66,6 +73,9 @@ def capture_screen_jpeg(
                 else:
                     sct_img = sct.grab(monitor)
 
+            global _last_region
+            _last_region = {"left": int(sct_img.left), "top": int(sct_img.top),
+                            "width": int(sct_img.width), "height": int(sct_img.height)}
             img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
 
             # Downscale if wider than max_width to control latency

@@ -140,6 +140,7 @@ class DynamicDesktopPetWidget(QWidget):
         self._bubble_mirrored_right = False
         self._nav_state = None  # None, "jetpack_start", "jetpack_fly", "jetpack_end", "walking"
         self._action_queue = []
+        self._intent_look = None           # (global logical QPoint, until perf_counter) the AI wants her to look at
         self._is_peeking = False
         self._is_sleeping_anim = False
         self._sleep_curled = False         # this nap uses the pre-rendered curled-up sleep
@@ -377,8 +378,8 @@ class DynamicDesktopPetWidget(QWidget):
         if self._facing_left:
             lx = self.width() - lx
         eye = self.mapToGlobal(QPoint(int(lx), int(15 + ey * sf)))
-        cur = QCursor.pos()
-        if not self._cursor_gaze_active(cur):
+        cur = self._gaze_point(True)
+        if cur is None:
             self._gaze_idx = gp["center"]
             return
         dx, dy = cur.x() - eye.x(), cur.y() - eye.y()
@@ -471,6 +472,21 @@ class DynamicDesktopPetWidget(QWidget):
         if self._rig is not None:
             self._rig.talk_level = 0.0
 
+    def _gaze_point(self, follow_cursor: bool):
+        """Global point she looks at: where the AI chose to look, else the cursor while it moves."""
+        if self.is_dragging:
+            return None
+        look = self._intent_look
+        if look is not None:
+            if time.perf_counter() < look[1]:
+                return look[0]
+            self._intent_look = None
+        if follow_cursor:
+            cur = QCursor.pos()
+            if self._cursor_gaze_active(cur):
+                return cur
+        return None
+
     def _cursor_gaze_active(self, cur: QPoint, idle_sec: float = 3.5) -> bool:
         """Returns True if the cursor moved within `idle_sec` (with 2px jitter deadzone)."""
         now = time.perf_counter()
@@ -488,20 +504,17 @@ class DynamicDesktopPetWidget(QWidget):
             return
         rig.facing_left = self._facing_left
         # Gaze: same soft saturation as the pre-rendered overlay, but continuous
-        if bool(self.config_mgr.get("live2d_gaze_follow", True)) and not self.is_dragging:
-            cur = QCursor.pos()
-            if self._cursor_gaze_active(cur):
-                c = self._rig_transform().map(QPointF(
-                    (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0,
-                    (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
-                lx = self.width() - c.x() if self._facing_left else c.x()
-                eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
-                dx, dy = cur.x() - eye.x(), eye.y() - cur.y()
-                gx = max(-1.0, min(1.0, dx / (abs(dx) + 260.0) * 1.15))
-                gy = max(-1.0, min(1.0, dy / (abs(dy) + 200.0) * 1.15))
-                rig.gaze_target = (gx, gy)
-            else:
-                rig.gaze_target = (0.0, 0.0)
+        cur = self._gaze_point(bool(self.config_mgr.get("live2d_gaze_follow", True)))
+        if cur is not None:
+            c = self._rig_transform().map(QPointF(
+                (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0,
+                (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
+            lx = self.width() - c.x() if self._facing_left else c.x()
+            eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
+            dx, dy = cur.x() - eye.x(), eye.y() - cur.y()
+            gx = max(-1.0, min(1.0, dx / (abs(dx) + 260.0) * 1.15))
+            gy = max(-1.0, min(1.0, dy / (abs(dy) + 200.0) * 1.15))
+            rig.gaze_target = (gx, gy)
         else:
             rig.gaze_target = (0.0, 0.0)
         # Mouth: syllable-like flaps while TTS is actively playing
@@ -776,6 +789,8 @@ class DynamicDesktopPetWidget(QWidget):
         if kind == "action":
             self.set_action(payload)
             return True
+        if kind == "intent_do":
+            return self._do_intent_action(payload) or self._flush_action_queue()
         return False
 
     def set_thinking(self, is_thinking: bool):
@@ -1352,6 +1367,136 @@ class DynamicDesktopPetWidget(QWidget):
         else:
             self.move(self.x(), bottom_y)
             self.set_action("idle")
+        return True
+
+    # ---- AI intent: the model chooses where she looks, where she goes and what she does ----
+    INTENT_LOOK_SEC = 9.0
+    INTENT_MOVE_DELAY_MS = 2200   # react and start talking first, then set off
+
+    def apply_intent(self, intent: dict, look_phys=None):
+        """intent from brain.intent.parse_intent; look_phys = (x, y) physical desktop px or None."""
+        if not intent:
+            return
+        if look_phys is not None:
+            dpr = self.devicePixelRatioF() or 1.0
+            pt = QPoint(int(round(look_phys[0] / dpr)), int(round(look_phys[1] / dpr)))
+            self._intent_look = (pt, time.perf_counter() + self.INTENT_LOOK_SEC)
+            if (not self._is_moving_nav() and self._sit_state is None and not self._is_peeking
+                    and not self._carry_state and not self.is_dragging):
+                self._facing_left = pt.x() < self.x() + self.width() / 2.0
+        else:
+            pt = None
+        go, do = intent.get("go"), intent.get("do")
+        if go == "stay":
+            go = None
+        if do == "none":
+            do = None
+        if go or do:
+            QTimer.singleShot(self.INTENT_MOVE_DELAY_MS, lambda: self._run_intent(go, do, pt))
+
+    def _intent_blocked(self) -> bool:
+        return bool(self.is_dragging or self._is_sleeping_anim or self._carry_state
+                    or getattr(self, "_move_locked", False) or not self.isVisible())
+
+    def _run_intent(self, go, do, look, retried: bool = False):
+        if self._intent_blocked():
+            return
+        legacy = bool(self.config_mgr.get("wandering_enabled", False))
+        walk_on = bool(self.config_mgr.get("walk_enabled", legacy))
+        fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy))
+        screen_obj = self.screen() or QApplication.primaryScreen()
+        if not screen_obj:
+            return
+        geom = screen_obj.availableGeometry()
+        bottom_y = geom.y() + geom.height() - self.height() - 5
+        body_pad = int(round(200 * self.scale_factor))
+        if do == "peek" and go not in ("left", "right"):
+            go = "left" if self.x() + self.width() / 2.0 < geom.x() + geom.width() / 2.0 else "right"
+            if not (walk_on or fly_on):
+                go = None
+        moving = go is not None and go != "window" and (walk_on or fly_on)
+        if (moving or go == "window") and self._is_peeking:
+            return                                   # she comes out when clicked or when the timer ends
+        if moving and self._sit_state is not None:
+            if not retried:                          # stand up first, then set off
+                self._sit_leave()
+                QTimer.singleShot(1400, lambda: self._run_intent(go, do, look, True))
+            return
+        if self._is_moving_nav():
+            return                                   # already on her way somewhere
+        if go == "window":
+            if self.trigger_window_sit():
+                return
+            go = None
+        if moving:
+            cur = QCursor.pos()
+            ty = self.y()
+            if go == "near" and look is not None:
+                tx = look.x() - self.width() // 2
+                if fly_on:
+                    ty = look.y() - int(self.height() * 0.55)
+            elif go == "closer":
+                side = -1 if cur.x() < self.x() + self.width() / 2.0 else 1
+                tx = cur.x() - self.width() // 2 - side * int(self.width() * 0.45)
+                if fly_on:
+                    ty = cur.y() - int(self.height() * 0.5)
+            elif go == "away":
+                tx = geom.x() + 12 if cur.x() > geom.x() + geom.width() / 2.0 else geom.x() + geom.width() - self.width() - 12
+                ty = bottom_y if fly_on else self.y()
+            elif go == "floor":
+                tx, ty = self.x(), bottom_y
+            elif go == "left":
+                tx = geom.x() - body_pad + 4
+            elif go == "right":
+                tx = geom.x() + geom.width() - self.width() + body_pad - 4
+            else:
+                tx = self.x()
+            if go not in ("left", "right"):
+                tx = max(geom.x() + 12, min(geom.x() + geom.width() - self.width() - 12, tx))
+            ty = max(geom.y() + 12, min(bottom_y, ty))
+            if not fly_on and abs(ty - self.y()) >= 6:
+                ty = self.y()                        # walking only: she keeps to the level she is on
+            if not walk_on and abs(ty - self.y()) < 140:
+                tx = self.x() if abs(ty - self.y()) < 6 else tx
+            if abs(tx - self.x()) > 12 or abs(ty - self.y()) > 6:
+                if do:
+                    self._enqueue_action("intent_do", do)
+                self.move_to_focus(tx, ty, focus_rect=None, fly=fly_on and abs(ty - self.y()) > 6)
+                self._wander_pause_ticks = random.randint(900, 2100)
+                return
+        if do:
+            self._do_intent_action(do)
+
+    def _do_intent_action(self, do) -> bool:
+        if self._intent_blocked():
+            return False
+        if do == "happy":
+            self.trigger_happy_reaction()
+        elif do == "shocked":
+            self.set_emotion("shocked")
+        elif do == "think":
+            self.set_emotion("curious")
+        elif do == "sit":
+            if self._sit_state is not None:
+                return False
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            on_floor = bool(screen_obj) and self.y() >= screen_obj.availableGeometry().bottom() - self.height() - 12
+            if not self.trigger_window_sit() and not (on_floor and self.trigger_floor_sit()):
+                return False
+        elif do == "peek":
+            if self._is_peeking or self._sit_state is not None or self._is_moving_nav():
+                return False
+            screen_obj = self.screen() or QApplication.primaryScreen()
+            if not screen_obj:
+                return False
+            g = screen_obj.availableGeometry()
+            self.enter_peek_mode("left" if self.x() + self.width() / 2.0 < g.x() + g.width() / 2.0 else "right",
+                                 duration_ms=60000)
+        elif do == "push":
+            if not self.trigger_window_push():
+                return False
+        else:
+            return False
         return True
 
     def move_to_focus(self, target_x: int, target_y: int, focus_rect=None, fly: bool = False):

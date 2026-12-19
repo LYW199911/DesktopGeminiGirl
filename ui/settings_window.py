@@ -655,6 +655,19 @@ class SettingsWindow(QMainWindow):
         self.chk_eye_tracking.setStyleSheet("QCheckBox:disabled { color: #6e6782; } QCheckBox::indicator:disabled { background-color: #161224; border: 1px solid #2c2440; }")
         box_dev_l.addWidget(self.chk_eye_tracking, 3, 0, 1, 4)
 
+        self.chk_ai_intent = QCheckBox("让 AI 自己决定看哪里、去哪里、做什么动作 (点评时顺带决定，不额外消耗请求)")
+        box_dev_l.addWidget(self.chk_ai_intent, 4, 0, 1, 4)
+        self.chk_ai_idle_think = QCheckBox("自由活动：没人理她时自己决定做什么 (会额外发送少量纯文字请求)")
+        self.spin_ai_idle_minutes = QSpinBox()
+        self.spin_ai_idle_minutes.setRange(2, 120)
+        self.spin_ai_idle_minutes.setSuffix(" 分钟一次")
+        idle_h = QHBoxLayout()
+        idle_h.addWidget(self.chk_ai_idle_think)
+        idle_h.addWidget(self.spin_ai_idle_minutes)
+        idle_h.addStretch()
+        box_dev_l.addLayout(idle_h, 5, 0, 1, 4)
+        self.chk_ai_intent.toggled.connect(lambda on: (self.chk_ai_idle_think.setEnabled(on), self.spin_ai_idle_minutes.setEnabled(on)))
+
         layout.addWidget(box_dev)
 
         # Dedicated Dev Experimental Box (Default OFF, Disclaimer Required)
@@ -952,10 +965,15 @@ class SettingsWindow(QMainWindow):
         mode = self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else "dynamic"
         is_dyn = (mode == "dynamic")
         self.is_dynamic = is_dyn
-        for w_name in ("slider_fps", "chk_low_mem", "chk_walk_enabled", "chk_jetpack_enabled"):
+        for w_name in ("slider_fps", "chk_low_mem", "chk_walk_enabled", "chk_jetpack_enabled",
+                       "chk_ai_intent", "chk_ai_idle_think", "spin_ai_idle_minutes"):
             w = getattr(self, w_name, None)
             if w is not None:
                 w.setEnabled(is_dyn)
+        if hasattr(self, "chk_ai_intent"):
+            on = is_dyn and self.chk_ai_intent.isChecked()
+            self.chk_ai_idle_think.setEnabled(on)
+            self.spin_ai_idle_minutes.setEnabled(on)
         self._sync_dev_agent_controls()
         if hasattr(self, "lbl_pet_mode_hint"):
             if is_dyn:
@@ -1435,6 +1453,14 @@ class SettingsWindow(QMainWindow):
             legacy_wander = bool(cfg.get("wandering_enabled", False))
             self.chk_walk_enabled.setChecked(bool(cfg.get("walk_enabled", legacy_wander)))
             self.chk_jetpack_enabled.setChecked(bool(cfg.get("jetpack_fly_enabled", legacy_wander)))
+            self.chk_ai_intent.setChecked(bool(cfg.get("ai_intent_enabled", True)))
+            self.chk_ai_idle_think.setChecked(bool(cfg.get("ai_idle_think_enabled", False)))
+            try:
+                self.spin_ai_idle_minutes.setValue(int(cfg.get("ai_idle_think_minutes", 8)))
+            except (TypeError, ValueError):
+                self.spin_ai_idle_minutes.setValue(8)
+            self.chk_ai_idle_think.setEnabled(self.chk_ai_intent.isChecked())
+            self.spin_ai_idle_minutes.setEnabled(self.chk_ai_intent.isChecked())
             self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
             self.chk_dev_agent_enabled.blockSignals(True)
             self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
@@ -2449,6 +2475,9 @@ class SettingsWindow(QMainWindow):
             "eye_tracking_enabled": False,
             "walk_enabled": self.chk_walk_enabled.isChecked(),
             "jetpack_fly_enabled": self.chk_jetpack_enabled.isChecked(),
+            "ai_intent_enabled": self.chk_ai_intent.isChecked(),
+            "ai_idle_think_enabled": self.chk_ai_idle_think.isChecked(),
+            "ai_idle_think_minutes": self.spin_ai_idle_minutes.value(),
             "dev_desktop_agent_enabled": self.chk_dev_agent_enabled.isChecked() and bool(getattr(self, "_dev_disclaimer_accepted", False)),
             "dev_agent_disclaimer_accepted": bool(getattr(self, "_dev_disclaimer_accepted", False)),
             "dev_agent_permission_level": self.combo_dev_permission.currentData() or "observe_only",
