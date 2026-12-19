@@ -12,6 +12,7 @@ import io
 import gc
 import re
 import threading
+import time
 import ctypes
 
 # Force UTF-8 on Windows
@@ -108,6 +109,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._analyze_watchdog.timeout.connect(self._on_analyze_watchdog_timeout)
 
         self._pending_focus_ctx = None
+        self._auto_pause = None             # why auto-observation is being skipped (see _note_auto_pause)
         self._is_sleeping = False
         self._move_locked = False
         self._saved_move_state = None
@@ -472,14 +474,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
         info = get_foreground_window_info()
-        if info.get("is_self", False):
-            return
-
         scene = info["scene"]
         title = info["title"]
         proc = info["process"]
-        if not title:
+        if info.get("is_self", False):
+            self._note_auto_pause(f"前台是哈Gemi自己的窗口「{title or '桌宠'}」，她不点评自己")
             return
+        if not title:
+            self._note_auto_pause("读不到前台窗口（可能锁屏、电脑休眠或屏幕关闭）")
+            return
+        self._note_auto_pause(None)
 
         if self.rate_limiter.should_trigger_auto(scene, title):
             legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
@@ -506,6 +510,30 @@ class DesktopPetController(QObject, VoiceInputMixin):
                         return
             self.logger.scene(f"自动捕获场景: [{scene}] 窗口: {title} ({proc})")
             self._start_critique_task(scene, title, proc, rect=info.get("rect"))
+
+    AUTO_PAUSE_LOG_AFTER = 10.0   # seconds; a quick click on the pet is not worth a log line
+
+    def _note_auto_pause(self, reason):
+        """Log when auto-observation keeps being skipped, and why; log again when it resumes.
+
+        reason: why this check was skipped, or None when the foreground is a normal window."""
+        now = time.time()
+        cur = self._auto_pause
+        if reason is None:
+            if cur is not None and cur["logged"]:
+                gone = int(now - cur["since"])
+                self.logger.info(f"自动观察恢复（暂停了 {gone // 60} 分 {gone % 60} 秒）。")
+            self._auto_pause = None
+            return
+        if cur is None:
+            cur = self._auto_pause = {"reason": reason, "since": now, "logged": False}
+        elif cur["reason"] != reason:
+            cur["reason"] = reason
+            if cur["logged"]:
+                self.logger.info(f"自动观察仍暂停：{reason}。")
+        if not cur["logged"] and now - cur["since"] >= self.AUTO_PAUSE_LOG_AFTER:
+            cur["logged"] = True
+            self.logger.info(f"自动观察暂停：{reason}。")
 
     def _on_focus_arrived(self, sub_rect):
         if self._is_analyzing or self._voice_recording or self._voice_transcribing:
