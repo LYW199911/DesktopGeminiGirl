@@ -758,6 +758,104 @@
     "w": 130,
     "h": 85
    }
+  },
+  {
+   "id": "J:pack",
+   "file": "jet_pack",
+   "pivot": [
+    432.0,
+    620.0
+   ],
+   "bounds": {
+    "x": 200,
+    "y": 478,
+    "w": 465,
+    "h": 286
+   }
+  },
+  {
+   "id": "J:strap_L",
+   "file": "jet_strap_L",
+   "pivot": [
+    490.0,
+    540.0
+   ],
+   "bounds": {
+    "x": 464,
+    "y": 532,
+    "w": 54,
+    "h": 164
+   }
+  },
+  {
+   "id": "J:strap_R",
+   "file": "jet_strap_R",
+   "pivot": [
+    374.0,
+    540.0
+   ],
+   "bounds": {
+    "x": 346,
+    "y": 532,
+    "w": 54,
+    "h": 164
+   }
+  },
+  {
+   "id": "J:S:pack",
+   "file": "jet_side_pack",
+   "pivot": [
+    400.0,
+    620.0
+   ],
+   "bounds": {
+    "x": 250,
+    "y": 480,
+    "w": 165,
+    "h": 292
+   }
+  },
+  {
+   "id": "J:S:strap",
+   "file": "jet_side_strap",
+   "pivot": [
+    430.0,
+    540.0
+   ],
+   "bounds": {
+    "x": 404,
+    "y": 524,
+    "w": 63,
+    "h": 172
+   }
+  },
+  {
+   "id": "J:goggles",
+   "file": "jet_goggles",
+   "pivot": [
+    432.0,
+    410.0
+   ],
+   "bounds": {
+    "x": 196,
+    "y": 341,
+    "w": 472,
+    "h": 140
+   }
+  },
+  {
+   "id": "J:S:goggles",
+   "file": "jet_side_goggles",
+   "pivot": [
+    545.0,
+    410.0
+   ],
+   "bounds": {
+    "x": 326,
+    "y": 343,
+    "w": 341,
+    "h": 140
+   }
   }
  ]
 }

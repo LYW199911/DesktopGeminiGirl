@@ -74,7 +74,7 @@ class PaletteDialog(QDialog):
                 self._buttons[(group, value)] = b
                 grid.addWidget(b, r, i + 1)
         root.addLayout(grid)
-        tip = QLabel("点一下立刻生效并保存。仅「实时 Live2D」立绘支持；背包飞行和蜷着睡还是原来的颜色。", self)
+        tip = QLabel("点一下立刻生效并保存。仅「实时 Live2D」立绘支持；蜷着睡还是原来的颜色。", self)
         tip.setStyleSheet("color: #8c82a0;")
         root.addWidget(tip)
         self._mark()

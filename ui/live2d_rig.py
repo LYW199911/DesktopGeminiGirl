@@ -81,6 +81,7 @@ GESTURES = {
     "rps": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0},
     "rub": {"R": "rub_R", "slot": "top", "swing": 35.0, "head": 0.8},
     "cover": {"L": "cover_L", "R": "cover_R", "slot": "top", "swing": 35.0, "head": 0.85},
+    "goggles": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0},
     "poke": {"R": "poke_R", "slot": "top", "swing": 55.0, "head": 0.0},
     # Holding something: "both hands" props sit between her fists, the others stick out of one fist
     "sign": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:sign", 432.0, 566.0)},
@@ -89,14 +90,26 @@ GESTURES = {
     "popcorn": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:popcorn", 432.0, 660.0)},
     "tea": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:cup", 440.0, 655.0)},
     "fish": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:fish", 432.0, 645.0)},
-    "flag": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0, "prop": ("P:flag", 246.0, 548.0)},
-    "inspect": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0, "prop": ("P:magnifier", 311.0, 532.0)},
+    "flag": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0, "prop": ("P:flag", 0.0, 0.0)},
+    "inspect": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0, "prop": ("P:magnifier", 0.0, 0.0)},
 }
 # What she can wear: head item -> (front layer it is drawn before, side layer it is drawn before).
 # The nightcap goes behind ears and hair, the rest sits on top. The scarf is worn with any of them.
 HEADWEAR = {"nightcap": ("head_fin_R", "ear_far"), "hat_birthday": ("ahoge", "hair_bun_near"),
             "hat_santa": ("ahoge", "hair_bun_near"), "headphones": ("ahoge", "hair_clip_star")}
+# Props with a handle: the point of the drawing she grips, the turn (deg) that lines its handle up
+# with the hollow of the fist (which leans 12 deg to her right), flipped or not
+FIST = (277.0, 600.0)                 # middle of the hollow in "rock_R"
+GRIPS = {"P:magnifier": (-45.0, 46.0, -46.0, False), "P:flag": (40.0, 62.0, -20.0, True)}
 SIGN_TEXTS = ("喵~", "加油!", "摸鱼中", "看我!", "休息一下")
+# Jetpack: hover height, when the engines catch and when her soles touch down again, nozzles (canvas)
+FLY_HOP = 46.0
+JET_IGNITE, JET_LIFT, JET_TOUCH = 1.25, 1.65, 0.62
+# (x, y, angle): the fire splays away from her legs and skirt
+JET_NOZZLES = {"front": ((252.0, 752.0, 7.0), (612.0, 752.0, -7.0)), "side": ((282.0, 752.0, 17.0),)}
+JET_WIDE = 1.26                       # front: the rockets stand out past her sleeves
+JET_BACK = -56.0                      # side: the pack sits further off her back
+HANDS_FACE, HANDS_CHEST = 418.0, 655.0   # rows of her hands when she holds the goggles there
 RPS_SHOW = 1.5                        # rock-paper-scissors: when the hand is shown
 SNEEZE_AT = 1.15
 GESTURE_IN, GESTURE_OUT = 0.24, 0.2   # seconds to swing into / out of a gesture
@@ -168,6 +181,7 @@ ACTIONS = {"idle": None, "happy": 2.2, "shocked": 1.9, "thinking": None, "dangli
            "push_start": 1.4, "push_loop": None, "push_end": 1.3,
            "sit_enter": 0.9, "sit_loop": None, "sit_exit": 0.7,
            "wave": 2.4, "hips": 2.8, "heart": 2.8, "shy": 3.0, "point": 2.4,
+           "jetpack_start": 2.5, "jetpack_fly": None, "jetpack_end": 2.6,
            "rps": 3.6, "rub_eye": 2.8, "hide": 3.4, "poke": 2.2, "cry": 4.5, "sneeze": 2.6,
            "sign": 6.0, "game": 12.0, "read": 12.0, "popcorn": 10.0, "tea": 9.0, "fish": 6.0, "flag": 4.0, "inspect": 5.0}
 # Peek: horizontal body offsets (canvas px). The old peek packs put the body centre at logical
@@ -427,7 +441,7 @@ def _smooth(cur: float, target: float, rate: float, dt: float) -> float:
 # smoothly) to the new action's pose over this long (s). Startles stay snappy.
 POSE_BLEND = {"shocked": 0.08, "dangling": 0.12, "happy": 0.16, "sleep_enter": 0.45, "sleep_wake": 0.3}
 POSE_BLEND_DEFAULT = 0.3
-_BLEND_SCALARS = ("hop", "squash", "lean", "tilt", "plant", "tail_amp", "tail_freq", "ear", "closed")
+_BLEND_SCALARS = ("hop", "squash", "lean", "tilt", "plant", "tail_amp", "tail_freq", "ear", "closed", "fly")
 _BLEND_PAIRS = ("legs", "lift")
 # Turning between the front and the side view: both views squeeze toward the body's centre
 # line and cross-fade around the midpoint, with a small dip, like a quick turn on the spot.
@@ -566,6 +580,14 @@ class HagemiRig:
         self._scarf = _Swap()
         self.sign_text = ""            # what the sign says (empty: one of SIGN_TEXTS)
         self._rps = "rock"             # what she will show this round
+        self.fly_v = (0.0, 0.0)        # flying speed (forward, up), each about -1..1, set by the widget
+        self.fly_carry = False         # flying with a window held over her head
+        self._fv = [0.0, 0.0]          # the same, smoothed
+        self._fly_side = False         # flying mostly sideways: shown side-on
+        self._jet = _Swap()            # jetpack on her back
+        self._goggles = 0.0            # eased pose["goggles"]
+        self._gog_at = 0.0             # where they are: 0 on her eyes, 1 held at her chest
+        self._thrust = 0.0
         self.palette = {}              # colour group -> "#rrggbb" or "rgb" (see rig_palette)
         self._tints = {}               # (texture key, mirrored) -> rig_palette.Tint
         self._frame = 0                # frames painted (the rainbow repaints half the parts in each)
@@ -720,6 +742,8 @@ class HagemiRig:
             self._blend_dur = POSE_BLEND.get(name, POSE_BLEND_DEFAULT)
             self.action = name
             self.action_t = 0.0
+            if name == "jetpack_start":
+                self._fly_side = False
             if name == "rps":
                 self._rps = random.choice(("rock", "paper", "scissors"))
             elif name == "sign" and not self.sign_text:
@@ -731,7 +755,9 @@ class HagemiRig:
                 "arm": {"L": (0.0, 0.0, 0.0), "R": (0.0, 0.0, 0.0)},  # (raise outward, elbow, wrist) deg
                 "legs": (0.0, 0.0), "lift": (0.0, 0.0), "plant": 0.0, "side": False, "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
                 "expr": None, "gaze": None, "gaze_c": None, "closed": 0.0, "fx": [], "push": None, "sit": None,
-                "gesture": None, "ears": None, "puff": False}
+                "gesture": None, "ears": None, "puff": False,
+                # jetpack: how airborne, pack on, goggles (0 / 1) and where (see _gog_at), fire, smoke puffs
+                "fly": 0.0, "jet": False, "goggles": 0.0, "gog_at": None, "thrust": 0.0, "smoke": []}
 
     def _sleep_carry(self, p: dict, k: float):
         """Carried while asleep: the dangling sway, but limp and slow, and she stays asleep."""
@@ -961,6 +987,8 @@ class HagemiRig:
         elif a in ("rps", "rub_eye", "hide", "poke", "cry", "sneeze", "sign", "game", "read", "popcorn", "tea", "fish",
                    "flag", "inspect"):
             self._second_batch_pose(a, u, t, p)
+        elif a in ("jetpack_start", "jetpack_fly", "jetpack_end"):
+            self._jetpack_pose(a, u, t, p)
         elif a in ("push_start", "push_loop", "push_end"):
             # She faces the window (canvas +x), leans in and holds out the arm on that side.
             if a == "push_start":
@@ -1005,6 +1033,83 @@ class HagemiRig:
             elif a == "sit_loop" and self._sit_body.name == "S:body_hug":
                 p["ears"] = "droop"
         return p
+
+    def _jetpack_pose(self, a: str, u: float, t: float, p: dict):
+        """Goggles down, ignition and lift-off; flying; touch-down and packing up."""
+        def puffs(x, y, t0, dur, size, seed):
+            v = (u - t0) / dur
+            if 0.0 < v < 1.0:
+                p["smoke"].append((x, y, v, size, seed))
+        vx, vy = self._fv
+        if a == "jetpack_start":
+            p["jet"] = u > 0.12
+            # Goggles held at her chest, then lifted to her eyes
+            p["goggles"] = 1.0 if u > 0.3 else 0.0
+            p["gog_at"] = 1.0 - _ease((u - 0.55) / 0.32)
+            if 0.12 < u < 0.98:
+                p["gesture"] = "goggles"
+            p["closed"] = _ease((u - 0.6) / 0.12) * _ease((0.98 - u) / 0.14)
+            up = _ease((u - JET_LIFT) / 0.7)
+            crouch = _ease((u - 1.15) / 0.3) * (1.0 - _ease((u - JET_LIFT) / 0.15))
+            p["hop"] = FLY_HOP * up
+            p["fly"] = up
+            p["squash"] = 0.05 * crouch + 0.03 * max(0.0, 1.0 - abs(u - 0.2) / 0.1) \
+                - 0.035 * max(0.0, 1.0 - abs(u - JET_LIFT - 0.2) / 0.2)
+            shake = _ease((u - JET_IGNITE) / 0.1) * (1.0 - up)
+            p["dx"] = 2.0 * math.sin(u * 71.0) * shake
+            p["thrust"] = (0.0 if u < JET_IGNITE else 0.22 + 0.08 * math.sin(u * 40.0) if u < JET_LIFT
+                           else 1.0 - 0.35 * _ease((u - JET_LIFT - 0.35) / 0.4))
+            p["arm"] = {s: (24.0 * _ease((u - 1.1) / 0.4), -8.0 * up, 0.0) for s in ("L", "R")}
+            p["gaze"] = (0.0, 0.7) if u > 1.1 else (0.0, 0.0)
+            p["ear"] = -6.0 * up
+            for i in range(7):
+                side = -1.0 if i % 2 else 1.0
+                puffs(432.0 + side * (150.0 + 34.0 * (i // 2)), FEET_Y - 14.0, JET_IGNITE + 0.09 * i, 0.95, 1.5 + 0.15 * i, i * 1.3)
+        elif a == "jetpack_fly":
+            side = (abs(vx) > (0.4 if self._fly_side else 0.6) * math.hypot(vx, vy) and math.hypot(vx, vy) > 0.15
+                    and self.side is not None and not self.fly_carry)
+            self._fly_side = side
+            p["side"] = side
+            p["fly"], p["jet"], p["goggles"], p["gog_at"] = 1.0, True, 1.0, 0.0
+            p["hop"] = FLY_HOP + 9.0 * math.sin(t * 2.7)
+            p["thrust"] = max(0.28, min(1.0, 0.62 + 0.38 * vy + 0.12 * abs(vx) + 0.05 * math.sin(t * 5.3)))
+            p["lean"] = 9.0 * vx + 1.2 * math.sin(t * 1.9)
+            out = 26.0 - 14.0 * vy + 5.0 * math.sin(t * 3.1)
+            p["arm"] = {"L": (out, -10.0, 6.0 * math.sin(t * 4.0)), "R": (out + 4.0 * math.sin(t * 2.3), -10.0, -6.0 * math.sin(t * 4.0))}
+            if self.fly_carry:
+                p["gesture"] = "cheer"                       # both hands up, under the window
+            kick = math.sin(t * 3.6)
+            p["legs"] = (-3.5 - 2.5 * kick, 3.5 - 2.5 * kick)
+            p["lift"] = (12.0 + 9.0 * kick, 12.0 - 9.0 * kick)
+            p["tilt"] = 2.0 * math.sin(t * 1.6)
+            p["gaze_c"] = (0.7 * min(1.0, abs(vx) * 1.4), 0.65 * vy)
+            p["tail_amp"], p["tail_freq"] = 1.3, 1.6
+            p["ear"] = -8.0 * max(0.0, vy) + 8.0 * max(0.0, -vy)
+        else:
+            down = _ease(u / JET_TOUCH)
+            p["hop"] = FLY_HOP * (1.0 - down)
+            p["fly"] = 1.0 - down
+            p["thrust"] = (0.55 - 0.2 * down) * (1.0 - _ease((u - JET_TOUCH) / 0.18))
+            p["squash"] = 0.07 * max(0.0, 1.0 - abs(u - JET_TOUCH - 0.08) / 0.13)
+            p["arm"] = {s: (26.0 * (1.0 - _ease((u - JET_TOUCH) / 0.3)), 0.0, 0.0) for s in ("L", "R")}
+            # Takes the goggles in both hands, pulls them down off her face and puts them away
+            if 0.8 < u < 1.85:
+                p["gesture"] = "goggles"
+            p["gog_at"] = _ease((u - 1.14) / 0.34)
+            p["goggles"] = 1.0 if u < 1.66 else 0.0
+            p["closed"] = _ease((u - 1.08) / 0.1) * _ease((1.5 - u) / 0.14)
+            p["tilt"] = -2.5 * math.sin(math.pi * max(0.0, min(1.0, (u - 1.1) / 0.45)))
+            if p["gog_at"] > 0.9:
+                p["gaze"] = (0.0, -0.7)
+            p["jet"] = u < 1.72
+            if u < JET_TOUCH:
+                p["gaze"] = (0.0, -0.4)
+            p["expr"] = "happy" if 1.85 < u < 2.4 else None
+            for i in range(6):
+                side = -1.0 if i % 2 else 1.0
+                puffs(432.0 + side * (130.0 + 34.0 * (i // 2)), FEET_Y - 14.0, JET_TOUCH - 0.2 + 0.07 * i, 0.85, 1.3 + 0.12 * i, i * 1.7)
+            for i, x in enumerate((245.0, 619.0)):           # the pack goes up in a puff
+                puffs(x, 640.0, 1.67 + 0.05 * i, 0.65, 1.9, 4.0 + i)
 
     def _second_batch_pose(self, a: str, u: float, t: float, p: dict):
         """Games, faces and things she holds (drawn arms and props, see GESTURES)."""
@@ -1167,6 +1272,14 @@ class HagemiRig:
         if hat is None and self.sleep_cap and self.action in ("sleep_enter", "sleep_loop") and (self.action_t > 1.4 or self.action == "sleep_loop"):
             hat = "nightcap"
         self._hat.step(hat if "O:%s" % hat in self.gest else None, dt, 0.25, 0.2)
+        for i in (0, 1):
+            self._fv[i] = _smooth(self._fv[i], self.fly_v[i] if self.action == "jetpack_fly" else 0.0, 4.5, dt)
+        self._jet.step("pack" if pz["jet"] and "J:pack" in self.gest else None, dt, 0.26, 0.16)
+        step = dt / 0.22
+        self._goggles += max(-step, min(step, pz["goggles"] - self._goggles))
+        if pz["gog_at"] is not None:             # (interrupted: they fade out where they are)
+            self._gog_at = pz["gog_at"]
+        self._thrust = _smooth(self._thrust, pz["thrust"], 11.0, dt)
         self._scarf.step("scarf" if self.scarf and "O:scarf" in self.gest else None, dt, 0.25, 0.2)
         # Pupils snap small fast and widen again more slowly; whole-eye overrides cross-fade
         ex = EXPRESSIONS.get(pz["expr"] or self.expression, {})
@@ -1196,7 +1309,7 @@ class HagemiRig:
         # Side-view walk cycle: cadence and stride follow how fast the window moves, so the
         # foot on the ground roughly keeps pace with it (no moonwalking).
         if pz["side"]:
-            default = SIDE_WALK_SPEED[self.action]
+            default = SIDE_WALK_SPEED.get(self.action, 0.0)
             target = self.ground_speed if self.ground_speed > 20.0 else default
             self._walk_speed = _smooth(self._walk_speed or target, target, 3.0, dt)
             self._walk_ph += dt * 2 * math.pi * self._walk_freq()
@@ -1354,6 +1467,9 @@ class HagemiRig:
             return
         g, t, e = GESTURES[sw.name], self.t, _ease(sw.k)
         ride = _mix(_move(0, -2.0 * self.breath) * body_t, head_t, g["head"])
+        if sw.name == "goggles":
+            self._draw_goggle_hands(painter, base, body_t, head_t, op, e)
+            return
         if "prop" in g:
             ride = self._draw_prop(painter, base, sw.name, ride, op, e)
         for side in ("L", "R", "both"):
@@ -1403,9 +1519,13 @@ class HagemiRig:
         pid, x, y = GESTURES[name]["prop"]
         u, t = self.action_t, self.t
         if name in ("flag", "inspect"):                    # swings round the fist
-            rot = (12.0 * math.sin(u * 10.0) if name == "flag" else 7.0 * math.sin(u * 1.6)) * e
-            ride = _about(318.0, 660.0, rot=0.5 * rot) * ride
-            local = _about(266.0, 605.0, rot=0.5 * rot)
+            # Fist and handle turn as one from the shoulder; the magnifier is raised to her eye
+            rot = (9.0 * math.sin(u * 10.0) if name == "flag" else 38.0 + 5.0 * math.sin(u * 1.6)) * e
+            ride = _about(352.0, 588.0, rot=rot) * ride
+            gx, gy, turn, flip = GRIPS[pid]
+            hold = QTransform.fromScale(-1.0 if flip else 1.0, 1.0) * _move(-gx, -gy)
+            self._draw(painter, "G:" + pid, hold * _about(0.0, 0.0, rot=turn) * _move(*FIST) * ride * base, op)
+            return ride
         elif name == "tea":                                # up to her lips and down again
             sip = _ease((u % 4.5 - 1.2) / 0.5) * _ease((3.2 - u % 4.5) / 0.5) * e
             ride = _move(0.0, -70.0 * sip) * ride
@@ -1414,7 +1534,7 @@ class HagemiRig:
             amp, f = {"sign": (2.5, 2.6), "game": (3.0, 5.0), "read": (1.0, 0.9)}.get(name, (2.0, 1.7))
             local = _about(x, y, rot=amp * math.sin((u if name == "sign" else t) * f) * e)
         k = 0.8 + 0.2 * e
-        tf = QTransform.fromScale(k * (-1.0 if name == "flag" else 1.0), k) * _move(x, y) * local * ride * base
+        tf = QTransform.fromScale(k, k) * _move(x, y) * local * ride * base
         self._draw(painter, "G:" + pid, tf, op)
         if name == "sign" and self.sign_text:
             if self.facing_left:
@@ -1455,6 +1575,85 @@ class HagemiRig:
             self._draw(painter, pre + hat.name, _move(0.0, -26.0 * (1.0 - k)) * tf_hat, k)
         if sc.name is not None and pid == scarf_at:
             self._draw(painter, pre + "scarf", tf_scarf, _ease(sc.k))
+
+    # ------------------------------------------------------------------ jetpack
+    def _draw_jet(self, painter: QPainter, view: str, body: QTransform):
+        """Fire and pack, behind her body and in front of the long hair."""
+        if self._jet.name is None:
+            return
+        from ui.rig_jet import draw_flame, draw_glow
+        k = _ease(self._jet.k)
+        side = view == "side"
+        vx, vy = self._fv
+        bend = -70.0 * vx * (0.35 if side else 1.0)
+        for i, (x, y, ang) in enumerate(JET_NOZZLES[view]):
+            draw_glow(painter, body, x, y + 30.0, 120.0, self._thrust * k)
+            draw_flame(painter, _about(x, y, rot=ang) * body, x, y, self._thrust * k, bend, self.t, 2.1 * i, 1.1)
+        pid = "J:S:pack" if side else "J:pack"
+        pv = self.gest[pid]["pivot"]
+        size = 0.7 + 0.3 * k + 0.1 * math.sin(math.pi * k)
+        buzz = 1.1 * math.sin(self.t * 83.0) * self._thrust
+        self._draw(painter, "G:" + pid, _about(pv[0], pv[1], rot=4.0 if side else 0.0, sx=size * (1.0 if side else JET_WIDE), sy=size)
+                   * _move(JET_BACK if side else 0.0, buzz) * body, min(1.0, 1.6 * k))
+
+    def _draw_straps(self, painter: QPainter, view: str, body: QTransform):
+        if self._jet.name is not None:
+            for pid in (("J:S:strap",) if view == "side" else ("J:strap_L", "J:strap_R")):
+                self._draw(painter, "G:" + pid, body, _ease(self._jet.k))
+
+    def _draw_goggles(self, painter: QPainter, view: str, head: QTransform, body: QTransform, worn: bool):
+        """worn: on her face, under the fringe. Otherwise in her hands, in front of everything,
+        on their way between her face and her chest (self._gog_at, 0..1)."""
+        g, at = _ease(self._goggles), self._gog_at
+        pid = "J:S:goggles" if view == "side" else "J:goggles"
+        if g <= 0.01 or pid not in self.gest:
+            return
+        over = _ease(at / 0.05)
+        op = g * (1.0 - over if worn else over)
+        if op <= 0.003:
+            return
+        if worn:
+            self._draw(painter, "G:" + pid, head, op)
+            return
+        pv = self.gest[pid]["pivot"]
+        s = (1.0 - 0.2 * at) * (0.75 + 0.25 * g)
+        tf = _about(pv[0], pv[1], sx=s, sy=s) * _move(0.0, self._hand_y(at) - HANDS_FACE - 8.0 * at) * _mix(head, body, at)
+        painter.save()                           # the loose strap ends would show
+        painter.setTransform(tf)
+        b = self.gest[pid]["bounds"]
+        painter.setClipRect(QRectF(b["x"] + 64.0, b["y"], b["w"] - 128.0, b["h"]), Qt.ClipOperation.IntersectClip)
+        self._draw(painter, "G:" + pid, tf, op)
+        painter.restore()
+
+    @staticmethod
+    def _hand_y(at: float) -> float:
+        """Canvas row of her hands while they hold the goggles: 0 at her eyes, 1 at her chest."""
+        return HANDS_FACE + (HANDS_CHEST - HANDS_FACE) * at
+
+    def _draw_goggle_hands(self, painter: QPainter, base: QTransform, body_t: QTransform, head_t: QTransform,
+                           op: float, e: float):
+        """Both arms between "hands at her eyes" and "fists at her chest": each drawing foreshortens
+        toward the shoulder, and they change over where both are shortest."""
+        at = self._gog_at
+        y = self._hand_y(at)
+        ride = _mix(_move(0, -2.0 * self.breath) * body_t, head_t, 0.85 * (1.0 - at))
+        low = _ease((y - 566.0) / 18.0)
+        for side, s in (("L", 1.0), ("R", -1.0)):
+            for pid, root, hand, least, k in (("cover_" + side, 600.0, HANDS_FACE, 0.35, 1.0 - low),
+                                              ("hold_" + side, 588.0, HANDS_CHEST, 0.45, low)):
+                if k <= 0.003:
+                    continue
+                sy = max(least, (y - root) / (hand - root))
+                pv = self.gest[pid]["pivot"]
+                arm = _about(pv[0], root, sy=sy) * _about(pv[0], pv[1], rot=s * 11.0 * (1.0 - e)) \
+                    * _move(0.0, y - (root + (hand - root) * sy))
+                self._draw(painter, "G:" + pid, arm * ride * base, op * k)
+
+    def _draw_smoke(self, painter: QPainter, base: QTransform):
+        if self.pose["smoke"]:
+            from ui.rig_jet import draw_puff
+            for x, y, age, size, seed in self.pose["smoke"]:
+                draw_puff(painter, base, x, y, age, size, seed)
 
     def _draw_tears(self, painter: QPainter, tf: QTransform):
         painter.setTransform(tf)
@@ -1769,7 +1968,12 @@ class HagemiRig:
         a = self._walk_stride()
         push = None if settling else self.pose.get("push")
         sit = None if settling else self.pose.get("sit")
-        if sit is not None:
+        fly = self.pose["fly"] if sit is None and not push else 0.0
+        if fly > 0.01:
+            move_k = 0.0
+            lean = 0.0
+            bob_amp = 0.0
+        elif sit is not None:
             move_k = 0.0                      # standing still; the sit pose is built below
             lean = 0.0
             bob_amp = 0.0
@@ -1826,7 +2030,35 @@ class HagemiRig:
             legs = self._side_legs(body, stride_scale=move_k, is_ninja=ninja, lean=lean)
 
         order = self.side_order
-        if sit is not None:
+        if fly > 0.01:
+            # Flying: leaning into it from the hips, legs trailing, one arm ahead and one swept back
+            k, t = fly, self.t
+            vx, vy = self._fv
+            kick = math.sin(t * 3.4)
+            lean = (7.0 + 15.0 * vx + 1.2 * math.sin(t * 1.9)) * k
+            body = _about(432.0, 800.0, rot=lean) * _move(self.side.get("offsetX", 0.0), -self.pose["hop"])
+            legs = {}
+            for side_, th_, kn_, ph in (("near", 15.0, 24.0, 1.0), ("far", 5.0, 16.0, -1.0)):
+                th = _about(*j["hip_" + side_], rot=(th_ + 4.0 * kick * ph) * k) * body
+                sh = _about(*j["knee_" + side_], rot=(kn_ - 6.0 * kick * ph) * k) * th
+                legs[side_] = {"thigh": th, "shin": sh, "foot": _about(*j["ankle_" + side_], rot=16.0 * k) * sh, "fwd": 0.0}
+            flut = 2.5 * math.sin(t * 6.1) * k
+            arm_n = _about(*j["shoulder_near"], rot=40.0 * k + flut) * body
+            fore_n = _about(*j["elbow_near"], rot=6.0 * k) * arm_n
+            hand_n = _about(*j["wrist_near"], rot=6.0 * k) * fore_n
+            arm_f = _about(*j["shoulder_far"], rot=14.0 - 62.0 * k - flut) * body
+            fore_f = _about(*j["elbow_far"], rot=-8.0 * k) * arm_f
+            hand_f = _about(*j["wrist_far"], rot=-8.0 * k) * fore_f
+            head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.75 - 5.0 * vy * k) * body
+            t1 = _about(*j["tail_1"], rot=16.0 * k - self.tail.x * 0.5) * body
+            t2 = _about(*j["tail_2"], rot=5.0 * k - self.tail2.x * 0.6) * t1
+            t3 = _about(*j["tail_3"], rot=4.0 * k - self.tail3.x * 0.7) * t2
+            skirt = _about(455.0, 690.0, rot=(5.0 + 5.0 * vx + 1.2 * math.sin(t * 7.0)) * k + 0.5 * self.skirt.x) * body
+            back_hair_rot = (3.0 + 8.0 * vx + 1.3 * math.sin(t * 5.7)) * k + self.hair.x * 0.4
+            ahoge_rot = 10.0 * vx * k + self.ahoge.x * 0.6
+            ear_n_rot = 8.0 * vx * k + self.ear_l.x * 0.5
+            ear_f_rot = -6.0 * vx * k + self.ear_r.x * 0.5
+        elif sit is not None:
             # Seated: the thighs come forward level, the hips sink onto the sit line; on a window
             # edge the lower legs hang over it and swing by turns, on the floor they lie out flat.
             # Blended in by `sit` (0 standing -> 1 seated); the legs stay behind the skirt.
@@ -1980,6 +2212,12 @@ class HagemiRig:
         for pid in order:
             t = tf.get(pid, head)
             op = 1.0
+            if pid == "ear_far":
+                self._draw_jet(painter, "side", body * base)
+            elif pid == "blush":
+                self._draw_straps(painter, "side", body * base)
+            elif pid == "ear_near":
+                self._draw_goggles(painter, "side", head * base, body * base, True)
             # (the hat rides with the head; the scarf goes over the collar, i.e. below the next layer)
             self._draw_outfit(painter, pid, 1, head * base, body * base, "blush")
             if pid == "back_hair" and p_new > 0.003:
@@ -2256,6 +2494,12 @@ class HagemiRig:
             if pid in self.overlays:
                 overlay(pid)
                 continue
+            if pid == "skirt_back":
+                self._draw_jet(painter, "front", body)
+            elif pid == "face_base":
+                self._draw_straps(painter, "front", body)
+            elif pid == "hair_side_R":
+                self._draw_goggles(painter, "front", head_layer("eye"), body, True)
             self._draw_outfit(painter, pid, 0, hat_tf, body, "face_base")
             if pid == "back_hair_center" and puff_new > 0.003:
                 pv = self.gest["tail_puff"]["pivot"]
@@ -2285,7 +2529,14 @@ class HagemiRig:
                     self.hair_l.x if pid == "back_hair_L" else
                     self.hair_r.x if pid == "back_hair_R" else 0.0
                 )
-                extra = _about(*piv(pid), rot=max(-3.2, min(3.2, 0.45 * raw_rot)))
+                rot = max(-3.2, min(3.2, 0.45 * raw_rot))
+                wind = 0.0
+                if pose["fly"] > 0.01:           # streams down when she climbs, spreads when she sinks
+                    wind = pose["fly"] * self._fv[1]
+                    out = {"L": -1.0, "R": 1.0}.get(pid[-1], 0.0)
+                    rot += pose["fly"] * (out * (1.0 - 4.0 * self._fv[1]) + 2.5 * self._fv[0]
+                                          + 0.9 * math.sin(self.t * 8.0 + 2.0 * out))
+                extra = _about(*piv(pid), rot=rot, sy=1.0 + 0.035 * wind)
                 self._draw(painter, pid, head_layer("back_hair", extra))
             elif pid in ("leg_L", "leg_R"):
                 ang = self.leg_l_angle if pid == "leg_L" else self.leg_r_angle
@@ -2389,8 +2640,10 @@ class HagemiRig:
                 pid = "brow_%s_%s" % (side, expr["brow"])
                 if pid in parts:
                     self._draw(painter, pid, head_layer("brow"), 0.5)
+        self._draw_goggles(painter, "front", head_layer("eye"), body, False)
         if slot == "top":
             self._draw_gesture(painter, base, body_t, head_t)
+        self._draw_smoke(painter, base)
         # Effect icons (heart, "!", "?") float by the head; drawn upright even when mirrored.
         for name, fx, fy, alpha, scale in pose["fx"]:
             pix = self._fx_pix.get(name)

@@ -94,9 +94,12 @@ GESTURE_KEYS = ("wave", "hips", "heart", "shy", "point", "rps", "poke", "hide", 
 HEADWEAR_TITLES = {"": "不戴", "headphones": "猫耳耳机", "nightcap": "星星睡帽", "hat_birthday": "生日帽", "hat_santa": "圣诞帽"}
 # Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
 FLOOR_SITS = {"floor": 0.4, "floor_laptop": 0.35, "floor_hug": 0.25}
+JET_KEYS = ("jetpack_start", "jetpack_fly", "jetpack_end")
+JET_SPEED = 3.4              # px per tick she flies at
 RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
                "walk", "walk_slow", "ninja_run", "sleep_enter", "sleep_loop", "sleep_wake",
-               "push_start", "push_loop", "push_end", "sit_enter", "sit_loop", "sit_exit", *GESTURE_KEYS}
+               "push_start", "push_loop", "push_end", "sit_enter", "sit_loop", "sit_exit",
+               *JET_KEYS, *GESTURE_KEYS}
 
 
 def resolve_idle_style(raw) -> str:
@@ -164,6 +167,8 @@ class DynamicDesktopPetWidget(QWidget):
         self._wander_mode = "walk_slow"
         self._wander_step_acc = 0.0
         self._bubble_mirrored_right = False
+        self._fly_v = (0.0, 0.0)  # (forward, up) share of JET_SPEED while flying
+        self._fly_ticks = 0
         self._nav_state = None  # None, "jetpack_start", "jetpack_fly", "jetpack_end", "walking"
         self._action_queue = []
         self._intent_look = None           # (global logical QPoint, until perf_counter) the AI wants her to look at
@@ -506,6 +511,8 @@ class DynamicDesktopPetWidget(QWidget):
             return False  # this nap uses the pre-rendered curled-up sleep
         if key in SIT_KEYS:
             return self._rig.side is not None
+        if key in JET_KEYS:
+            return "J:pack" in self._rig.gest
         if key in GESTURE_KEYS and not self._rig.gest:
             return False                       # the drawn arms are missing
         if key in GESTURE_KEYS and key not in ("cry", "sneeze"):
@@ -624,6 +631,9 @@ class DynamicDesktopPetWidget(QWidget):
         rig.ground_speed = (abs(pos.x() - hist[0][1]) / span / (RIG_TO_LOGICAL * self.scale_factor)
                             if span > 0.1 else 0.0)
         self._rig_last_pos = pos
+        # Flying: (forward, up) as a share of full speed sets her pose and the length of the fire
+        rig.fly_carry = bool(self._carry_state and self._carry_state.get("mode") == "carry")
+        rig.fly_v = (0.6, 0.0) if rig.fly_carry else self._fly_v if self._nav_state == "jetpack_fly" else (0.0, 0.0)
         rig.step(dt)
 
     def _rig_hit_head(self, widget_pos) -> bool:
@@ -1096,8 +1106,10 @@ class DynamicDesktopPetWidget(QWidget):
         if self.current_action_key in ("walk", "walk_slow", "ninja_run", "jetpack_fly"):
             self.set_action("idle")
 
-    def trigger_window_carry(self) -> bool:
-        """Dev fun interaction: lift/carry an interactable window and run across the screen (uses jetpack/walk placeholder)."""
+    def trigger_window_carry(self, announce: bool = False) -> bool:
+        """Dev fun interaction: lift/carry an interactable window and run across the screen (uses jetpack/walk placeholder).
+
+        announce: say why when there is nothing to carry (only when the user asked for it from the menu)."""
         if getattr(self, "_move_locked", False) or self.is_dragging:
             return False
         if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
@@ -1116,7 +1128,8 @@ class DynamicDesktopPetWidget(QWidget):
             vx, vy, vw, vh = get_virtual_screen_bounds_px()
             wins = list_interactable_windows(geom, limit=5)
             if not wins:
-                self.show_critique("没找到可扛动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
+                if announce:
+                    self.show_critique("没找到可扛动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
                 return False
             win = wins[0]
             r = win["rect"]
@@ -1124,7 +1137,8 @@ class DynamicDesktopPetWidget(QWidget):
             space_right = (vx + vw) - (wl + ww)
             space_left = wl - vx
             if max(space_right, space_left) < 60:
-                self.show_critique("这个窗口太宽啦，屏幕旁边没空间扛着跑喵~", duration_ms=4000)
+                if announce:
+                    self.show_critique("这个窗口太宽啦，屏幕旁边没空间扛着跑喵~", duration_ms=4000)
                 return False
 
             remember_window_origin(win["hwnd"], wl, wt)
@@ -1166,8 +1180,10 @@ class DynamicDesktopPetWidget(QWidget):
         except Exception:
             return False
 
-    def trigger_window_push(self) -> bool:
-        """Fun interaction: push the active unmaximized window horizontally across the screen."""
+    def trigger_window_push(self, announce: bool = False) -> bool:
+        """Fun interaction: push the active unmaximized window horizontally across the screen.
+
+        announce: say why when there is nothing to push (only when the user asked for it from the menu)."""
         if getattr(self, "_move_locked", False) or self.is_dragging:
             return False
         if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
@@ -1186,7 +1202,8 @@ class DynamicDesktopPetWidget(QWidget):
             vx, vy, vw, vh = get_virtual_screen_bounds_px()
             wins = list_interactable_windows(geom, limit=5)
             if not wins:
-                self.show_critique("没找到可推动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
+                if announce:
+                    self.show_critique("没找到可推动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
                 return False
             win = wins[0]
             r = win["rect"]
@@ -1194,7 +1211,8 @@ class DynamicDesktopPetWidget(QWidget):
             space_right = (vx + vw) - (wl + ww)
             space_left = wl - vx
             if max(space_right, space_left) < 60:
-                self.show_critique("这个窗口太宽啦，旁边没空间推动喵~", duration_ms=4000)
+                if announce:
+                    self.show_critique("这个窗口太宽啦，旁边没空间推动喵~", duration_ms=4000)
                 return False
 
             remember_window_origin(win["hwnd"], wl, wt)
@@ -1804,7 +1822,9 @@ class DynamicDesktopPetWidget(QWidget):
                     self._nav_state = "jetpack_end"
                     self.set_action("jetpack_end")
                 else:
-                    speed = min(3.4, max(1.2, dist * 0.08))
+                    self._fly_ticks += 1         # gathers speed, then eases off before she arrives
+                    speed = min(JET_SPEED, max(1.2, dist * 0.04), 0.4 + self._fly_ticks * 0.08)
+                    self._fly_v = (abs(dx) / dist * speed / JET_SPEED, -dy / dist * speed / JET_SPEED)
                     self._nav_fx += (dx / dist) * speed
                     self._nav_fy += (dy / dist) * speed
                     if abs(dx) > 4:
@@ -1948,6 +1968,7 @@ class DynamicDesktopPetWidget(QWidget):
                             return
                         if self.current_action_key == "jetpack_start" and self._nav_state == "jetpack_start":
                             self._nav_state = "jetpack_fly"
+                            self._fly_ticks = 0
                             self.set_action("jetpack_fly")
                             return
                         elif self.current_action_key == "jetpack_end" and self._nav_state == "jetpack_end":
@@ -2255,11 +2276,11 @@ class DynamicDesktopPetWidget(QWidget):
             dev_menu.addAction(act_point)
 
             act_carry = QAction("扛着窗口跑一段", self)
-            act_carry.triggered.connect(self.trigger_window_carry)
+            act_carry.triggered.connect(lambda: self.trigger_window_carry(announce=True))
             dev_menu.addAction(act_carry)
 
             act_push = QAction("推一下当前窗口", self)
-            act_push.triggered.connect(self.trigger_window_push)
+            act_push.triggered.connect(lambda: self.trigger_window_push(announce=True))
             dev_menu.addAction(act_push)
 
             act_sit = QAction("去窗口边上坐着", self)

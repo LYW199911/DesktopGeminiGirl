@@ -213,6 +213,10 @@ PROPS = {"P:sign": ("sign_board", 345), "P:gamepad": ("gamepad", 190), "P:diary"
          "P:cup": ("cup", 150), "P:flag": ("flag", 150), "P:magnifier": ("magnifier", 150),
          "P:fish": ("fish_snack", 130)}
 FX = ("fx_bulb", "fx_sweat_drops")
+# Jetpack: drawings already placed on the canvas; pivot = where it hangs on her back
+JET = {"J:pack": ("front/jetpack_front", (432, 620)), "J:strap_L": ("front/jetpack_strap_L", (490, 540)),
+       "J:strap_R": ("front/jetpack_strap_R", (374, 540)), "J:S:pack": ("side/jetpack_side", (400, 620)),
+       "J:S:strap": ("side/jetpack_strap_near", (430, 540))}
 
 
 def poly_mask(pts, dy=0.0, scale=1.0):
@@ -424,6 +428,63 @@ def cut_face(src, outline):
     return fill_from(img, m, grow(m, 2)), soften(m)
 
 
+def draw_goggles(side):
+    """Wrap-around flying goggles (the delivered ones were reading glasses): dark frame, smoky
+    see-through lens, amber trim. Drawn with Qt at 3x and scaled down."""
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen
+    k = 3
+    im = QImage(W * k, H * k, QImage.Format.Format_ARGB32)
+    im.fill(0)
+    p = QPainter(im)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(k, k)
+    q = QPainterPath()
+    if side:                                  # 3/4: the far end is narrower and wraps round the face
+        q.moveTo(438, 366)
+        q.cubicTo(500, 350, 590, 352, 640, 364); q.cubicTo(655, 369, 657, 384, 655, 412)
+        q.cubicTo(653, 444, 644, 458, 622, 460); q.cubicTo(604, 461, 600, 440, 586, 440)
+        q.cubicTo(572, 440, 566, 468, 536, 470); q.cubicTo(500, 473, 462, 472, 444, 462)
+        q.cubicTo(426, 450, 424, 378, 438, 366)
+        ends, strap = [(418, 388, 20, 52)], [(330, 396, 92, 34)]
+        shine = [((462, 470), (500, 356), 20), ((494, 470), (532, 356), 8), ((622, 460), (640, 362), 8)]
+    else:
+        q.moveTo(290, 364)
+        q.cubicTo(350, 348, 514, 348, 574, 364); q.cubicTo(594, 370, 596, 396, 590, 428)
+        q.cubicTo(585, 458, 566, 470, 530, 470); q.cubicTo(492, 470, 474, 464, 462, 450)
+        q.cubicTo(452, 438, 412, 438, 402, 450); q.cubicTo(390, 464, 372, 470, 334, 470)
+        q.cubicTo(298, 470, 279, 458, 274, 428); q.cubicTo(268, 396, 270, 370, 290, 364)
+        ends, strap = [(262, 386, 18, 52), (584, 386, 18, 52)], [(200, 394, 66, 34), (598, 394, 66, 34)]
+        shine = [((312, 474), (352, 352), 24), ((350, 474), (390, 352), 9), ((506, 474), (546, 352), 24), ((544, 474), (584, 352), 9)]
+    q.closeSubpath()
+    p.setPen(QPen(QColor(16, 12, 28), 3)); p.setBrush(QColor(40, 34, 58))
+    for r in strap:
+        p.drawRoundedRect(*r, 6, 6)
+    lens = QLinearGradient(0, 352, 0, 470)
+    lens.setColorAt(0.0, QColor(34, 28, 56, 175)); lens.setColorAt(0.55, QColor(70, 62, 100, 110))
+    lens.setColorAt(1.0, QColor(150, 130, 190, 70))
+    p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(lens)); p.drawPath(q)
+    p.save(); p.setClipPath(q)
+    for (x0, y0), (x1, y1), w in shine:
+        s = QPainterPath(); s.moveTo(x0, y0); s.lineTo(x1, y1); s.lineTo(x1 + w, y1); s.lineTo(x0 + w, y0); s.closeSubpath()
+        p.setBrush(QColor(255, 255, 255, 62)); p.drawPath(s)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(255, 176, 64, 235), 21)); p.drawPath(q)            # amber inner trim ...
+    p.restore()
+    st = QPainterPathStroker(); st.setWidth(15); st.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    rim = st.createStroke(q)                                                # ... mostly under the frame
+    g = QLinearGradient(0, 345, 0, 478)
+    g.setColorAt(0, QColor(84, 76, 116)); g.setColorAt(0.25, QColor(44, 38, 64)); g.setColorAt(1, QColor(26, 22, 42))
+    p.setPen(QPen(QColor(16, 12, 28), 2.5)); p.setBrush(QBrush(g)); p.drawPath(rim)
+    for r in ends:
+        p.setBrush(QColor(44, 38, 64)); p.setPen(QPen(QColor(16, 12, 28), 3)); p.drawRoundedRect(*r, 6, 6)
+        p.setBrush(QColor(255, 176, 64)); p.setPen(Qt.PenStyle.NoPen); p.drawRoundedRect(r[0] + 5, r[1] + 12, r[2] - 10, r[3] - 24, 3, 3)
+    p.end()
+    ptr = im.constBits(); ptr.setsize(im.sizeInBytes())
+    a = np.frombuffer(ptr, np.uint8).reshape(H * k, W * k, 4)[..., [2, 1, 0, 3]]
+    return Image.fromarray(a.copy(), "RGBA").resize((W, H), Image.LANCZOS)
+
+
 def main():
     ref = {k: render_figure(k == "side", True) for k in ("front", "side")}
     plain = {k: render_figure(k == "side", False) for k in ("front", "side")}
@@ -487,12 +548,28 @@ def main():
         im = im.crop(im.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox())
         k = width / im.width
         im = im.resize((width, round(im.height * k)), Image.LANCZOS)
+        if pid == "P:magnifier":                         # see-through glass: her eye shows behind it
+            yy, xx = np.mgrid[0:im.height, 0:im.width]
+            glass = np.clip(45.5 - np.hypot(xx - 93.0, yy - 56.5), 0.0, 1.0)
+            px = np.asarray(im).astype(float).copy()
+            px[..., 3] *= 1.0 - 0.62 * glass
+            im = Image.fromarray(px.astype(np.uint8), "RGBA")
         fn = pid.replace("P:", "prop_")
         im.save(os.path.join(OUT, "parts", fn + ".png"), optimize=True)
         # props sit with their centre at the canvas origin; the rig places them
         parts.append({"id": pid, "file": fn, "pivot": [0.0, 0.0],
                       "bounds": {"x": -im.width / 2, "y": -im.height / 2, "w": im.width, "h": im.height}})
         print(pid, im.size)
+    gear = {pid: (Image.open(os.path.join(ROOT, "docs", "live2d_rig", "new_parts", src + ".png")).convert("RGBA"), pv)
+            for pid, (src, pv) in JET.items()}
+    gear["J:goggles"], gear["J:S:goggles"] = (draw_goggles(False), (432, 410)), (draw_goggles(True), (545, 410))
+    for pid, (im, pv) in gear.items():
+        x0, y0, x1, y1 = im.getchannel("A").point(lambda v: 255 if v > 2 else 0).getbbox()
+        fn = pid.replace("J:", "jet_").replace("S:", "side_")
+        im.crop((x0, y0, x1, y1)).save(os.path.join(OUT, "parts", fn + ".png"), optimize=True)
+        parts.append({"id": pid, "file": fn, "pivot": [float(v) for v in pv],
+                      "bounds": {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}})
+        print(pid, parts[-1]["bounds"])
     os.makedirs(os.path.join(OUT, "fx"), exist_ok=True)
     for fn in FX:
         Image.open(os.path.join(props, fn + ".png")).save(os.path.join(OUT, "fx", fn + ".png"), optimize=True)
