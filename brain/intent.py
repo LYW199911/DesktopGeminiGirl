@@ -36,6 +36,20 @@ ACTIONS = {
     "heart": "比心，表达喜欢或鼓励",
     "shy": "双手捂脸害羞（被夸、说了肉麻话）",
     "point": "伸手指向 look 的位置（最好同时给 look）",
+    "rps": "和主人玩石头剪刀布",
+    "poke": "伸手指戳戳主人，求关注",
+    "hide": "捂住眼睛又偷看（害怕、不敢看）",
+    "rub": "揉眼睛犯困",
+    "sneeze": "打喷嚏",
+    "cry": "哭（委屈、感动、输惨了）",
+    "sign": "举牌子，可加 text=牌子上的字（最多6个字）",
+    "flag": "挥小旗加油",
+    "game": "站着打手柄游戏",
+    "read": "捧着书看",
+    "inspect": "拿放大镜仔细检查（找 bug、看细节）",
+    "popcorn": "吃爆米花看戏、看视频",
+    "fish": "吃小鱼干",
+    "tea": "喝热可可休息",
     "work": "坐在地上抱着笔记本电脑敲键盘，陪主人一起工作",
     "hug": "抱膝坐在地上，委屈、寂寞或安静陪着",
 }
@@ -43,6 +57,7 @@ ACTIONS = {
 _TAG = re.compile(r"\[\s*INTENT\s*[:：]?\s*([^\]]*)\]", re.IGNORECASE)
 _LOOK = re.compile(r"look\s*[=:：]\s*(\d{1,4})\s*[,，\s]\s*(\d{1,4})", re.IGNORECASE)
 _KEY = re.compile(r"(go|do)\s*[=:：]\s*([a-zA-Z_]+)", re.IGNORECASE)
+_TEXT = re.compile(r"text\s*[=:：]\s*[\"“']?([^;；\]\"”']+)", re.IGNORECASE)
 _EMOTION = re.compile(r"^\s*\[([a-zA-Z]+)\]\s*")
 
 
@@ -66,6 +81,11 @@ def parse_intent(text: str) -> tuple[str, Optional[dict]]:
             table = SPOTS if key == "go" else ACTIONS
             if val in table:
                 it[key] = val
+        if it.get("do") == "rub":
+            it["do"] = "rub_eye"
+        tm = _TEXT.search(body)
+        if tm and it.get("do") == "sign":
+            it["text"] = tm.group(1).strip()[:6]
         if it.get("go") == "near" and "look" not in it:
             it.pop("go")
         if it:
@@ -80,7 +100,8 @@ def intent_prompt(with_screenshot: bool, can_walk: bool, can_fly: bool, window_f
         spots += ["near", "floor", "left", "right", "closer", "away"]
         if window_fun:
             spots.insert(2, "window")
-    acts = ["none", "sit", "peek", "happy", "shocked", "think", "wave", "hips", "heart", "shy", "work", "hug"]
+    acts = ["none", "sit", "peek", "happy", "shocked", "think", "wave", "hips", "heart", "shy", "rps", "poke", "hide", "rub",
+            "sneeze", "cry", "sign", "flag", "game", "read", "inspect", "popcorn", "fish", "tea", "work", "hug"]
     if with_screenshot:
         acts.insert(acts.index("shy") + 1, "point")
     if can_push:

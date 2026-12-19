@@ -87,6 +87,43 @@ PARTS = {
         (440, 399), (415, 414), (390, 416), (330, 434), (270, 454), (210, 459), (167, 443), (151, 412), (98, 409),
         (60, 396), (26, 384), (10, 332), (-8, 322), (-54, 304)]),
         keep=b([(235, 446), (240, 370), (255, 300), (280, 244), (345, 256), (440, 260), (484, 262), (540, 266), (538, 362), (488, 356), (425, 330), (400, 400), (320, 430)])),
+    "rock_R": dict(src="hand_R_rock", pivot=(352, 588), poly=[
+        (238, 585), (245, 573), (257, 564), (266, 565), (274, 569), (283, 567), (291, 574), (293, 591), (297, 596),
+        (304, 597), (312, 592), (318, 590), (319, 582), (330, 580), (343, 583), (351, 593), (359, 603), (361, 612),
+        (358, 637), (362, 662), (352, 684), (336, 699), (310, 712), (290, 708), (269, 697), (246, 683), (236, 661),
+        (236, 645), (242, 630), (244, 618), (238, 602)]),
+    "paper_R": dict(src="hand_R_paper", pivot=(352, 588), poly=[
+        (199, 590), (206, 586), (226, 588), (201, 563), (201, 558), (208, 555), (236, 573), (217, 540), (220, 534),
+        (227, 534), (247, 560), (244, 531), (250, 525), (257, 529), (268, 566), (274, 574), (281, 560), (292, 555),
+        (299, 560), (290, 585), (292, 594), (301, 600), (304, 591), (319, 587), (321, 579), (330, 577), (345, 581),
+        (351, 591), (361, 605), (357, 630), (361, 650), (349, 666), (343, 686), (331, 704), (305, 716), (280, 710),
+        (261, 694), (239, 679), (232, 660), (238, 632), (233, 616), (225, 606), (200, 598)]),
+    "scissors_R": dict(src="hand_R_scissors", pivot=(352, 588), poly=[
+        (221, 537), (225, 531), (233, 533), (258, 558), (254, 525), (260, 517), (267, 521), (277, 560), (288, 570),
+        (295, 584), (301, 595), (317, 590), (319, 581), (327, 580), (341, 585), (351, 601), (361, 611), (358, 647),
+        (361, 657), (351, 671), (349, 683), (336, 699), (310, 711), (281, 702), (264, 688), (243, 677), (238, 660),
+        (238, 640), (244, 625), (241, 614), (231, 593), (235, 570), (243, 569)]),
+    "rub_R": dict(src="hand_R_rub_eye", pivot=(345, 600), poly=[
+        (259, 500), (271, 499), (279, 480), (291, 465), (306, 459), (331, 456), (343, 466), (348, 489), (341, 498),
+        (317, 517), (316, 537), (331, 564), (343, 564), (353, 575), (358, 600), (357, 626), (341, 643), (332, 643),
+        (320, 656), (280, 665), (256, 654), (234, 606), (225, 570), (226, 546), (251, 529)],
+        keep=[(277, 505), (284, 482), (294, 470), (308, 464), (329, 461), (338, 469), (342, 488), (334, 496), (314, 512), (295, 520)]),
+    "poke_R": dict(src="arm_R_poke", pivot=(352, 588), poly=[
+        (218, 630), (220, 615), (234, 594), (237, 589), (249, 579), (243, 556), (251, 545), (262, 550), (272, 568),
+        (285, 563), (300, 561), (310, 560), (320, 556), (340, 555), (350, 562), (358, 580), (367, 597), (362, 616),
+        (355, 621), (354, 638), (344, 645), (337, 661), (320, 679), (300, 692), (275, 695), (248, 686), (235, 669),
+        (229, 648)]),
+    "hold_R": dict(src="hands_hold_sign", pivot=(352, 588), mirror=True, poly=[
+        (318, 584), (333, 584), (343, 590), (359, 617), (359, 645), (354, 653), (355, 668), (347, 673), (348, 696),
+        (336, 721), (317, 733), (290, 735), (271, 723), (256, 701), (252, 682), (260, 666), (252, 660), (271, 645),
+        (270, 630), (290, 620), (296, 619), (294, 604), (300, 599), (316, 593)]),
+    "cover_R": dict(src="hands_cover_eyes", pivot=(345, 600), mirror=True, poly=[
+        (294, 455), (300, 457), (299, 440), (304, 406), (311, 404), (321, 413), (340, 396), (352, 388), (361, 393),
+        (375, 393), (381, 404), (386, 410), (384, 428), (392, 434), (389, 448), (368, 471), (353, 487), (354, 496),
+        (346, 516), (354, 542), (352, 560), (359, 580), (359, 608), (346, 627), (332, 633), (320, 629), (302, 638),
+        (272, 638), (251, 629), (236, 596), (234, 567), (239, 525), (243, 500), (259, 486), (279, 479)],
+        keep=[(303, 462), (304, 440), (308, 410), (316, 415), (320, 421), (350, 394), (357, 398), (373, 399), (377, 408),
+              (382, 413), (374, 434), (386, 436), (382, 446), (364, 466), (347, 482), (325, 478)]),
     "ear_droop_R": dict(src="head_fin_droop", pivot=(290, 235), mirror=True, poly=[
         (140, 203), (170, 188), (200, 180), (250, 155), (280, 143), (315, 142), (337, 147), (310, 168), (285, 190),
         (262, 222), (244, 250), (231, 275), (218, 275), (216, 267), (200, 262), (185, 254), (165, 238), (145, 220)],
@@ -140,6 +177,42 @@ SPLIT = {
     "S:hand_type_near": ("S:body_laptop", [(484, 978), (520, 974), (562, 990), (562, 1030), (520, 1030), (482, 1022)], (488, 1002)),
     "S:hand_type_far": ("S:body_laptop", [(552, 966), (575, 954), (600, 958), (614, 975), (612, 1000), (575, 1001), (550, 982)], (558, 980)),
 }
+
+# Outfits. These drawings match the resting figure pixel for pixel, so the piece is simply what
+# changed inside `area`. cover: the whole outline where ears or hair hide part of it (filled in
+# from the visible rest, so nothing shows when the ears move).
+OUTFITS = {
+    "O:hat_birthday": dict(src="hat_birthday", area=[(425, 10), (570, 10), (570, 205), (425, 205)], solid=3),
+    "O:hat_santa": dict(src="hat_santa", area=[(405, 50), (625, 50), (625, 235), (405, 235)], solid=3,
+                         cover=[(589 + 23 * np.cos(v), 196 + 23 * np.sin(v)) for v in np.linspace(0, 6.28, 24)]),
+    "O:nightcap": dict(src="nightcap", area=[(20, 40), (660, 40), (660, 265), (250, 265), (190, 380), (190, 510), (20, 510)], solid=2,
+                       cover=[(125, 411), (147, 205), (217, 130), (301, 71), (360, 58), (486, 79), (561, 155), (616, 235),
+                              (604, 243), (548, 182), (465, 134), (430, 126), (351, 140), (275, 195), (250, 245), (186, 345), (140, 412)]),
+    "O:scarf": dict(src="scarf", area=[(345, 495), (530, 495), (530, 745), (430, 745), (430, 620), (345, 620)], solid=3, lilac=True),
+    "O:headphones": dict(src="headphones_front", area=[(120, 70), (740, 70), (740, 520), (120, 520)], solid=1, inkish=True,
+                         cover=[(380, 127), (410, 122), (440, 121), (452, 122), (452, 138), (440, 137), (410, 138), (380, 144)]),
+    "O:S:hat_birthday": dict(src="side_hat_birthday", area=[(370, 0), (510, 0), (510, 200), (370, 200)], solid=3),
+    "O:S:hat_santa": dict(src="side_hat_santa", area=[(360, 35), (550, 35), (550, 180), (360, 180)], solid=3),
+    "O:S:nightcap": dict(src="side_nightcap", area=[(10, 30), (600, 30), (600, 170), (300, 250), (150, 420), (10, 420)], solid=2,
+                         cover=[(108, 336), (136, 232), (203, 117), (286, 59), (368, 54), (484, 81), (562, 138),
+                                (430, 160), (320, 190), (240, 250), (175, 280), (130, 336)]),
+    "O:S:scarf": dict(src="side_scarf", area=[(340, 480), (565, 480), (565, 730), (340, 730)], solid=3, lilac=True),
+    "O:S:headphones": dict(src="side_headphones", area=[(250, 80), (641, 80), (641, 190), (560, 190), (480, 170), (395, 300), (420, 510), (250, 510)],
+                           solid=1, inkish=True,
+                           cover=[(500, 119), (530, 118), (560, 121), (575, 125), (572, 139), (556, 135), (530, 133), (500, 134)]),
+}
+# Mouths and the squeezed ">_<" eyes: everything in the outline that is not plain skin
+FACE = {
+    "mouth_cry": ("mouth_cry", (432, 494), [(397, 478), (467, 478), (467, 511), (397, 511)]),
+    "mouth_sneeze": ("mouth_sneeze", (430, 492), [(390, 466), (470, 466), (470, 519), (390, 519)]),
+    "eye_R_squeeze": ("mouth_sneeze", (343, 428), [(297, 399), (320, 399), (392, 432), (392, 443), (310, 455), (297, 440)]),
+    "eye_L_squeeze": ("mouth_sneeze", (514, 428), [(467, 430), (540, 397), (562, 399), (562, 446), (545, 455), (467, 444)]),
+}
+# Things to hold: id -> (drawing, width on the canvas)
+PROPS = {"P:sign": ("sign_board", 345), "P:gamepad": ("gamepad", 190), "P:diary": ("diary", 215), "P:popcorn": ("popcorn", 150),
+         "P:cup": ("cup", 150), "P:flag": ("flag", 150), "P:magnifier": ("magnifier", 150),
+         "P:fish": ("fish_snack", 130)}
+FX = ("fx_bulb", "fx_sweat_drops")
 
 
 def poly_mask(pts, dy=0.0, scale=1.0):
@@ -292,6 +365,65 @@ def cut(spec, plain, ref):
     return rgb, al
 
 
+def blobs(m, smallest):
+    """`m` without its specks."""
+    out, left = np.zeros_like(m), m.copy()
+    while left.any():
+        ys, xs = np.nonzero(left)
+        seed = np.zeros_like(m); seed[ys[0], xs[0]] = True
+        blob = flood(seed, left)
+        if blob.sum() >= smallest:
+            out |= blob
+        left &= ~blob
+    return out
+
+
+def soften(m):
+    return np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8))).astype(float)
+
+
+def cut_outfit(spec, ref):
+    img = load(os.path.join(POSES, spec["src"] + ".png"))
+    area, green = poly_mask(spec["area"]), is_green(img)
+    m = area & (np.abs(img - ref).max(2) > 34) & ~green
+    if spec.get("inkish"):                  # headphones: dark or pink, never hair-coloured
+        r, g, b = img[..., 0], img[..., 1], img[..., 2]
+        m &= (0.3 * r + 0.59 * g + 0.11 * b < 85) | ((r > 200) & (r > b + 5))
+    if spec.get("lilac"):                   # scarf: neither skin, nor white cloth, nor the dark dress
+        r, g, b = img[..., 0], img[..., 1], img[..., 2]
+        wool = m & (b > r) & (r > g) & (g > 95) & (b - g > 12)
+        m &= grow(blobs(shrink(wool, 1), 120), 6) & ~((r > b + 4) & (g > 120))
+    n = spec["solid"]
+    m = shrink(grow(m, 2), 2) & ~green       # close hairline gaps where old and new colours agree
+    m = blobs(shrink(m, n), 60)
+    m = grow(m, n + 1) & area & ~green
+    edge = np.zeros_like(m); edge[0] = edge[-1] = True; edge[:, 0] = edge[:, -1] = True
+    outside = flood(edge, ~m)
+    m |= ~outside & ~blobs(~outside & ~m, 400)      # pinholes only
+    solid = shrink(m, 1) & ~grow(green, 1)
+    full = m
+    if "cover" in spec:
+        full = m | (poly_mask(spec["cover"]))
+        solid = shrink(m, 3) & ~grow(green, 2)
+    rgb = fill_from(img, solid, grow(full, 3))
+    if "cover" in spec:                     # the guessed-in stretch: smooth, no streaks
+        def blur(v):
+            return np.asarray(Image.fromarray(np.clip(v, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(9))).astype(float)
+        smooth = blur(rgb * full[..., None]) / np.maximum(blur(full * 255.0) / 255.0, 0.05)[..., None]
+        rgb = np.where((full & ~grow(m, 1))[..., None], smooth, rgb)
+    return rgb, soften(full)
+
+
+def cut_face(src, outline):
+    img = load(os.path.join(POSES, src + ".png"))
+    area = poly_mask(outline)
+    ring = area & ~shrink(area, 2)
+    skin = np.median(img[ring], axis=0)
+    back = np.abs(img - skin).max(2) < 34
+    m = biggest(area & ~flood(ring & back, area & back))
+    return fill_from(img, m, grow(m, 2)), soften(m)
+
+
 def main():
     ref = {k: render_figure(k == "side", True) for k in ("front", "side")}
     plain = {k: render_figure(k == "side", False) for k in ("front", "side")}
@@ -319,6 +451,12 @@ def main():
             hole = grow(m, 1) & (al > 8)
             keys = poly_mask(outline) & ~grow(m, 2) & (luma < 105) & (al > 250)
             layers[src] = (np.where(hole[..., None], fill_from(rgb, keys, hole), rgb), al)
+    rest = {k: load(os.path.join(GUIDES, "ref_%s_rest_864x1152.png" % k)) for k in ("front", "side")}
+    for pid, spec in OUTFITS.items():
+        layers[pid] = cut_outfit(spec, rest["side" if pid.startswith("O:S:") else "front"])
+        pivots[pid] = (432, 560)
+    for pid, (src, pivot, outline) in FACE.items():
+        layers[pid], pivots[pid] = cut_face(src, outline), pivot
     for pid, spec in PARTS.items():
         if spec.get("mirror"):
             rgb, al = layers[pid]
@@ -331,18 +469,40 @@ def main():
         ys, xs = np.nonzero(al > 2)
         x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
         img = np.dstack([np.clip(rgb, 0, 255), al])[y0:y1, x0:x1].astype(np.uint8)
-        fn = pid.replace("S:", "side_")
+        fn = pid.replace("O:", "outfit_").replace("S:", "side_")
         Image.fromarray(img, "RGBA").save(os.path.join(OUT, "parts", fn + ".png"), optimize=True)
         parts.append({"id": pid, "file": fn, "pivot": [round(float(v), 1) for v in pivots[pid]],
                       "bounds": {"x": int(x0), "y": int(y0), "w": int(x1 - x0), "h": int(y1 - y0)}})
         print(pid, parts[-1]["bounds"])
+    props = os.path.join(ROOT, "docs", "live2d_rig", "new_parts", "props")
+    for pid, (src, width) in PROPS.items():
+        im = Image.open(os.path.join(props, src + ".png")).convert("RGBA")
+        hi = os.path.join(props, "_hires", src + ".png")
+        if width > im.width and os.path.exists(hi):      # the full-size original, on flat green
+            c = np.asarray(Image.open(hi).convert("RGB")).astype(float)
+            spill = np.clip(c[..., 1] - np.maximum(c[..., 0], c[..., 2]), 0, None)
+            al = np.clip(1.15 - spill / 130.0, 0.0, 1.0)
+            c[..., 1] -= spill
+            im = Image.fromarray(np.dstack([c, al * 255]).astype(np.uint8), "RGBA")
+        im = im.crop(im.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox())
+        k = width / im.width
+        im = im.resize((width, round(im.height * k)), Image.LANCZOS)
+        fn = pid.replace("P:", "prop_")
+        im.save(os.path.join(OUT, "parts", fn + ".png"), optimize=True)
+        # props sit with their centre at the canvas origin; the rig places them
+        parts.append({"id": pid, "file": fn, "pivot": [0.0, 0.0],
+                      "bounds": {"x": -im.width / 2, "y": -im.height / 2, "w": im.width, "h": im.height}})
+        print(pid, im.size)
+    os.makedirs(os.path.join(OUT, "fx"), exist_ok=True)
+    for fn in FX:
+        Image.open(os.path.join(props, fn + ".png")).save(os.path.join(OUT, "fx", fn + ".png"), optimize=True)
     with open(os.path.join(OUT, "rig.json"), "w", encoding="utf-8") as f:
         json.dump({"schema": "hagemi-gesture/1", "canvasWidth": W, "canvasHeight": H, "parts": parts}, f, indent=1)
     if "--preview" in sys.argv:
         ids = list(layers)
         sheet = Image.new("RGB", (6 * 340, (len(ids) + 5) // 6 * 360), (90, 170, 110))
         for i, pid in enumerate(ids):
-            im = Image.open(os.path.join(OUT, "parts", pid.replace("S:", "side_") + ".png"))
+            im = Image.open(os.path.join(OUT, "parts", pid.replace("O:", "outfit_").replace("S:", "side_") + ".png"))
             im.thumbnail((330, 330))
             x, y = i % 6 * 340, i // 6 * 360
             sheet.paste(im, (x + 5, y + 25), im)

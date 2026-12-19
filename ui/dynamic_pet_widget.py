@@ -51,6 +51,20 @@ ACTION_DEFS = {
     "heart": {"file": "待机呼吸休闲", "loop": False, "title": "比心"},
     "shy": {"file": "待机呼吸休闲", "loop": False, "title": "害羞捂脸"},
     "point": {"file": "待机呼吸休闲", "loop": False, "title": "指给你看"},
+    "rps": {"file": "待机呼吸休闲", "loop": False, "title": "石头剪刀布"},
+    "poke": {"file": "待机呼吸休闲", "loop": False, "title": "戳戳你"},
+    "hide": {"file": "待机呼吸休闲", "loop": False, "title": "捂眼偷看"},
+    "rub_eye": {"file": "待机呼吸休闲", "loop": False, "title": "揉眼睛"},
+    "sneeze": {"file": "待机呼吸休闲", "loop": False, "title": "打喷嚏"},
+    "cry": {"file": "待机呼吸休闲", "loop": False, "title": "哭哭"},
+    "sign": {"file": "待机呼吸休闲", "loop": False, "title": "举牌子"},
+    "flag": {"file": "待机呼吸休闲", "loop": False, "title": "挥小旗"},
+    "game": {"file": "待机呼吸休闲", "loop": False, "title": "打游戏"},
+    "read": {"file": "待机呼吸休闲", "loop": False, "title": "看书"},
+    "inspect": {"file": "待机呼吸休闲", "loop": False, "title": "放大镜"},
+    "popcorn": {"file": "待机呼吸休闲", "loop": False, "title": "吃爆米花"},
+    "fish": {"file": "待机呼吸休闲", "loop": False, "title": "吃小鱼干"},
+    "tea": {"file": "待机呼吸休闲", "loop": False, "title": "喝热可可"},
 }
 
 # 待机动画风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
@@ -74,7 +88,10 @@ RIG_HEAD_BOTTOM_Y = 560.0  # clicks above this canvas y count as a head pat
 # Actions the real-time rig plays instead of decoding their frame packs (config: live2d_rt_actions)
 SLEEP_KEYS = ("sleep_enter", "sleep_loop", "sleep_wake")
 SIT_KEYS = ("sit_enter", "sit_loop", "sit_exit")
-GESTURE_KEYS = ("wave", "hips", "heart", "shy", "point")
+PROP_KEYS = ("sign", "flag", "game", "read", "inspect", "popcorn", "fish", "tea")      # holding something
+GESTURE_KEYS = ("wave", "hips", "heart", "shy", "point", "rps", "poke", "hide", "rub_eye", "sneeze", "cry") + PROP_KEYS
+# What she can wear on her head (HagemiRig.headwear); the scarf goes with any of them
+HEADWEAR_TITLES = {"": "不戴", "headphones": "猫耳耳机", "nightcap": "星星睡帽", "hat_birthday": "生日帽", "hat_santa": "圣诞帽"}
 # Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
 FLOOR_SITS = {"floor": 0.4, "floor_laptop": 0.35, "floor_hug": 0.25}
 RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
@@ -437,9 +454,26 @@ class DynamicDesktopPetWidget(QWidget):
         try:
             from ui.live2d_rig import HagemiRig
             self._rig = HagemiRig()
+            self._apply_outfit()
         except Exception as e:  # missing / broken parts: fall back to the pre-rendered idle
             print(f"[DynamicPet] real-time rig unavailable, using pre-rendered idle: {e}")
             self._rig = None
+
+    def _apply_outfit(self):
+        if self._rig is not None:
+            self._rig.headwear = str(self.config_mgr.get("pet_headwear", "") or "") or None
+            self._rig.scarf = bool(self.config_mgr.get("pet_scarf", False))
+
+    def set_outfit(self, headwear: Optional[str] = None, scarf: Optional[bool] = None):
+        """Change what she wears (None: leave as it is) and remember it."""
+        new = {}
+        if headwear is not None:
+            new["pet_headwear"] = headwear if headwear in HEADWEAR_TITLES else ""
+        if scarf is not None:
+            new["pet_scarf"] = bool(scarf)
+        if new:
+            self.config_mgr.save(new)
+            self._apply_outfit()
 
     def _rig_handles(self, key: str) -> bool:
         if self._rig is None:
@@ -452,6 +486,11 @@ class DynamicDesktopPetWidget(QWidget):
             return self._rig.side is not None
         if key in GESTURE_KEYS and not self._rig.gest:
             return False                       # the drawn arms are missing
+        if key in GESTURE_KEYS and key not in ("cry", "sneeze"):
+            from ui.live2d_rig import GESTURES
+            g = GESTURES.get({"rub_eye": "rub", "hide": "cover"}.get(key, key), {})
+            if any(p not in self._rig.gest for p in (g.get("L"), g.get("R"), g.get("both"), (g.get("prop") or (None,))[0]) if p):
+                return False
         return key in RIG_ACTIONS and bool(self.config_mgr.get("live2d_rt_actions", True))
 
     def _rig_active(self) -> bool:
@@ -655,7 +694,7 @@ class DynamicDesktopPetWidget(QWidget):
             # Sitting on a window edge: reactions show on her face instead of making her stand up
             if self._rig is not None:
                 expr = {"thinking": "think", "happy": "happy", "shocked": "surprised",
-                        "wave": "happy", "heart": "happy", "hips": "happy", "shy": "shy"}.get(key)
+                        "wave": "happy", "heart": "happy", "hips": "happy", "shy": "shy", "cry": "cry"}.get(key)
                 if expr:
                     self._rig.set_expression(expr, None if key == "thinking" else 2.0)
                 elif key == "idle":
@@ -881,15 +920,18 @@ class DynamicDesktopPetWidget(QWidget):
             self.particles.append(FloatingParticle(x, y))
         self.set_action("happy")
 
-    def trigger_gesture(self, key: str, toward_x: Optional[int] = None) -> bool:
-        """Play a drawn gesture (GESTURE_KEYS). `toward_x`: global x that "point" should aim at."""
+    def trigger_gesture(self, key: str, toward_x: Optional[int] = None, text: Optional[str] = None) -> bool:
+        """Play a drawn gesture (GESTURE_KEYS). `toward_x`: global x that "point" should aim at;
+        `text`: what the sign says (up to 6 characters, empty: one of her own)."""
         if not self._rig_handles(key) or self.is_dragging or self._is_sleeping_anim or self._is_peeking:
             return False
-        if key == "point" and self._sit_state is not None:
-            return False
+        if self._sit_state is not None and key not in ("wave", "hips", "heart", "shy", "cry"):
+            return False                        # seated she only has her face for it
         if key == "point" and toward_x is not None:
             # She points to the drawing's left, so she is mirrored to point right
             self._facing_left = toward_x > self.x() + self.width() / 2.0
+        if key == "sign":
+            self._rig.sign_text = (text or "").strip()[:6]
         if key == "heart":
             for _ in range(5):
                 self.particles.append(FloatingParticle(self.width() / 2.0, self.height() / 3.0))
@@ -1452,6 +1494,7 @@ class DynamicDesktopPetWidget(QWidget):
         else:
             pt = None
         go, do = intent.get("go"), intent.get("do")
+        self._intent_text = intent.get("text")
         if go == "stay":
             go = None
         if do == "none":
@@ -1544,7 +1587,7 @@ class DynamicDesktopPetWidget(QWidget):
         elif do == "think":
             self.set_emotion("curious")
         elif do in GESTURE_KEYS:
-            if not self.trigger_gesture(do, look.x() if look is not None else None):
+            if not self.trigger_gesture(do, look.x() if look is not None else None, getattr(self, "_intent_text", None)):
                 if do not in ("wave", "heart", "hips"):
                     return False
                 self.trigger_happy_reaction()
@@ -2149,6 +2192,10 @@ class DynamicDesktopPetWidget(QWidget):
         if self._rig_handles("wave"):
             pose_menu = menu.addMenu("摆个动作")
             for k in GESTURE_KEYS:
+                if not self._rig_handles(k):
+                    continue
+                if k == PROP_KEYS[0]:
+                    pose_menu.addSeparator()
                 a = QAction(ACTION_DEFS[k]["title"], self)
                 a.triggered.connect(lambda _checked=False, k=k: self.request_pose(k))
                 pose_menu.addAction(a)
@@ -2158,6 +2205,22 @@ class DynamicDesktopPetWidget(QWidget):
                     a = QAction(title, self)
                     a.triggered.connect(lambda _checked=False, st=st: self.request_pose(st))
                     pose_menu.addAction(a)
+
+        if self._rig is not None and "O:scarf" in self._rig.gest:
+            wear_menu = menu.addMenu("装扮")
+            cur = str(self.config_mgr.get("pet_headwear", "") or "")
+            for k, title in HEADWEAR_TITLES.items():
+                a = QAction(title, self)
+                a.setCheckable(True)
+                a.setChecked(k == cur)
+                a.triggered.connect(lambda _checked=False, k=k: self.set_outfit(headwear=k))
+                wear_menu.addAction(a)
+            wear_menu.addSeparator()
+            a = QAction("围巾", self)
+            a.setCheckable(True)
+            a.setChecked(bool(self.config_mgr.get("pet_scarf", False)))
+            a.triggered.connect(lambda checked=False: self.set_outfit(scarf=checked))
+            wear_menu.addAction(a)
 
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             dev_menu = menu.addMenu("🧪 Dev 互动测试")
