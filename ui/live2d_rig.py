@@ -121,15 +121,19 @@ EXPRESSIONS = {
     "shock": {"eye": "shock", "mouth": "shock", "brow": "up", "sweat": 1.0},
     "surprised": {"eye": None, "iris": "small", "mouth": "o", "brow": "up"},
     "worry": {"eye": None, "mouth": "pout", "brow": "worry", "sweat": 1.0},
-    "angry": {"eye": "half", "mouth": "pout", "brow": "angry"},
-    "sleepy": {"eye": "half", "mouth": None, "brow": None},
-    "shy": {"eye": "half", "mouth": "pout", "brow": "worry", "blush": 1.0},
+    "angry": {"eye": None, "mouth": "pout", "brow": "angry"},
+    "sleepy": {"eye": None, "mouth": None, "brow": None},
+    "shy": {"eye": None, "mouth": "pout", "brow": "worry", "blush": 1.0},
 }
+# Expressions with lowered lids: how open the eyes stay (the lid itself moves, see _lid_frame)
+LID_OPEN = {"sleepy": 0.5, "angry": 0.66, "shy": 0.62, "effort": 0.6, "helpless": 0.68}
+LID_LEVELS = 24                        # steps between open and shut (cached per eye)
+BLINK_DUR = 0.2
 EXPRESSIONS["think"] = {"eye": None, "mouth": "pout", "brow": None}
 EXPRESSIONS["yawn"] = {"eye": None, "mouth": "o", "brow": None}
 EXPRESSIONS["asleep"] = {"eye": None, "mouth": None, "brow": None}
-EXPRESSIONS["effort"] = {"eye": "half", "mouth": "pout", "brow": "angry", "sweat": 1.0}
-EXPRESSIONS["helpless"] = {"eye": "half", "mouth": "pout", "brow": "worry", "sweat": 1.0}
+EXPRESSIONS["effort"] = {"eye": None, "mouth": "pout", "brow": "angry", "sweat": 1.0}
+EXPRESSIONS["helpless"] = {"eye": None, "mouth": "pout", "brow": "worry", "sweat": 1.0}
 VISEMES = ("a", "o", "e", "i", "u")
 
 # Actions the rig can play instead of the old frame packs: name -> length in seconds
@@ -465,7 +469,10 @@ class HagemiRig:
         self.talk_level = 0.0          # 0..1 mouth opening request
         self.facing_left = False
         self._iris_small_k = 0.0       # 0 normal iris -> 1 shrunk (surprised), eased both ways
-        self._eye_ov_k = 0.0           # cross-fade to a whole-eye override (shock, half...)
+        self._lid_expr = 1.0           # lid height asked for by the expression (LID_OPEN), eased
+        self._arc_k = 0.0              # 0..1 open eye -> lids shut -> smiling arcs
+        self.lid = 1.0                 # resulting openness: blink, expression, sleep and smile
+        self._eye_ov_k = 0.0           # fade of a whole-eye drawing over the eye (shock)
         self._eye_ov_last = None
         self.sit_style = "edge"        # "edge" (window edge, legs dangling) or "floor" (legs out flat)
         self.sit_line = FEET_Y         # canvas row of what she sits on (see SIT_STYLES)
@@ -619,6 +626,9 @@ class HagemiRig:
             elif name in SIDE_ACTIONS:
                 self._side_settle_t = 0.0
             # otherwise a settle already under way (idle -> thinking mid-brake) carries on
+            if self.action == "dangling" and not name.startswith("sleep") and self._blink_t < 0:
+                self._blink_t = 0.0             # put down: one blink, then the eyes open wide again
+                self._double_blink = False
             self._blend_from = self.pose
             self._blend_t = 0.0
             self._blend_dur = POSE_BLEND.get(name, POSE_BLEND_DEFAULT)
@@ -967,8 +977,12 @@ class HagemiRig:
             if ov != self._eye_ov_last and self._eye_ov_k > 0.05:
                 self._eye_ov_k = 0.0           # one override straight to another: start that fade afresh
             self._eye_ov_last = ov
-        tgt = 1.0 if ov else 0.0
-        self._eye_ov_k += (tgt - self._eye_ov_k) * (1.0 - math.exp(-(16.0 if tgt > self._eye_ov_k else 9.0) * dt))
+        elif self._eye_ov_k > 0.9 and self._blink_t < 0:
+            self._blink_t = 0.0                # startled eyes go back to normal behind a blink
+        # Practically a cut (two blended drawings look like double eyes); on the way back the startled
+        # eyes are held until the blink has begun to close
+        if ov or self.blink < 0.75 or self._eye_ov_k < 0.9:
+            self._eye_ov_k = max(0.0, min(1.0, self._eye_ov_k + (dt if ov else -dt) / 0.015))
         # Canvas row of the edge or floor she sits on: the widget lines it up with the window edge
         st = SIT_STYLES.get(self.sit_style, SIT_STYLES["edge"])
         self.sit_line = FEET_Y - st["line"] * (pz.get("sit") or 0.0)
@@ -1018,7 +1032,7 @@ class HagemiRig:
                 self._double_blink = random.random() < 0.18
         else:
             self._blink_t += dt
-            p = self._blink_t / 0.16
+            p = self._blink_t / BLINK_DUR
             if p >= 1.0:
                 self._blink_t = -1.0
                 self.blink = 1.0
@@ -1028,7 +1042,8 @@ class HagemiRig:
                 else:
                     self._next_blink = random.uniform(2.2, 5.5)
             else:
-                self.blink = abs(1.0 - 2.0 * p) ** 0.7
+                # Shuts fast, stays shut for a moment, opens a little slower
+                self.blink = 1.0 - _ease(p / 0.35) if p < 0.35 else _ease((p - 0.48) / 0.52)
 
         # Head pat: happy closed eyes, ears flatten, little head bob.
         pat_amt = 0.0
@@ -1039,6 +1054,13 @@ class HagemiRig:
             else:
                 u = self._pat_t
                 pat_amt = min(1.0, u / 0.12) * min(1.0, (1.3 - u) / 0.3)
+
+        # Eyelids
+        shown = pz["expr"] or self.expression
+        self._lid_expr = _smooth(self._lid_expr, LID_OPEN.get(shown, 1.0), 13.0, dt)
+        smile = pat_amt > 0.3 or shown == "happy"
+        self._arc_k = max(0.0, min(1.0, self._arc_k + (dt if smile else -dt) / 0.2))
+        self.lid = self.blink * self._lid_expr * (1.0 - min(1.0, pz["closed"])) * (1.0 - _ease(self._arc_k / 0.6))
 
         # Ear twitch now and then.
         if self._ear_twitch_t < 0:
@@ -1206,6 +1228,155 @@ class HagemiRig:
         p.end()
         self._eye_buf[key] = img
         return img
+
+    def _lid_ids(self, side: str):
+        """(upper lashes, closed line) part ids of an eye."""
+        if side.startswith("S:"):
+            return "S:eye_%s_lashes" % side[2:], "S:eye_%s_closed" % side[2:]
+        return "eye_%s_lashes_upper" % side, "eye_%s_closed" % side
+
+    def _lid_curves(self, side: str):
+        """Textures and curves the lid frames are built from, in pixels of the lid rect `er`."""
+        key = "lidsrc_" + side
+        if key in self._eye_buf:
+            return self._eye_buf[key]
+        import numpy as np
+        lash, shut = self._lid_ids(side)
+        er = self._eye_rect(side)
+        rect = er.united(self._part_rect(lash)).united(self._part_rect(shut))
+        smile = None if side.startswith("S:") else "eye_%s_happy" % side
+        if smile not in self._pix:
+            smile = None
+        if smile:
+            rect = rect.united(self._part_rect(smile))
+        rect = rect.adjusted(-2, -2, 2, 2)
+        k = max(0.4, self._pix_scale)           # fine enough to trace the strokes on a tiny pet
+        w, h = max(1, round(rect.width() * k)), max(1, round(rect.height() * k))
+
+        def arr(draw):
+            img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(0)
+            p = QPainter(img)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            p.setTransform(_move(-rect.x(), -rect.y()) * QTransform.fromScale(w / rect.width(), h / rect.height()))
+            draw(p)
+            p.end()
+            return np.frombuffer(img.constBits().asstring(img.sizeInBytes()), np.uint8).reshape(h, w, 4).astype(np.float32)
+
+        def part(pid):
+            return arr(lambda p: p.drawPixmap(self._part_rect(pid), self._pix[pid], QRectF(self._pix[pid].rect())))
+
+        base = self._eye_base(side)
+        a_lash, a_shut = part(lash), part(shut)
+        a_eye = arr(lambda p: p.drawImage(er, base, QRectF(base.rect())))
+        xs = np.arange(w, dtype=np.float32)
+
+        def centre(a):
+            """Smooth curve through the middle of the thickest stroke of each column."""
+            px, py = [], []
+            solid = min(110.0, 0.4 * float(a[..., 3].max()))
+            for x in range(w):
+                on = np.flatnonzero(a[:, x, 3] > solid)
+                if len(on):
+                    runs = np.split(on, np.flatnonzero(np.diff(on) > 1) + 1)
+                    run = max(runs, key=len)
+                    if len(run) >= max(2, 3.5 * k):
+                        px.append(x)
+                        py.append((run[0] + run[-1]) / 2.0)
+            if len(px) < 8:
+                return np.full(w, h * 0.6)      # unreadable drawing: a level lid still works
+            px, py = np.array(px, float), np.array(py, float)
+            m = np.ones(len(px), bool)
+            for _ in range(3):
+                f = np.polyfit(px[m], py[m], 2)
+                err = np.abs(np.polyval(f, px) - py)
+                m = err <= max(1.5, 2.0 * float(np.median(err)))
+            return np.polyval(f, np.clip(xs, px[0], px[-1]))
+
+        c_open, c_shut = centre(a_lash), centre(a_shut)
+        on = a_eye[..., 3] > 60
+        has = on.any(0)
+        top = np.where(has, on.argmax(0), h)
+        bottom = np.where(has, h - on[::-1].argmax(0), 0)
+        if not side.startswith("S:"):
+            # The front lash drawings carry a sliver of iris outline; it must not ride down with the lid
+            ir = self._part_rect(self._eye_ids(side)[1])
+            x0, x1 = (ir.left() - 6.0 - rect.x()) * k, (ir.right() + 6.0 - rect.x()) * k
+            yy = np.arange(h, dtype=np.float32)[:, None]
+            keep = np.clip(c_open[None, :] + 9.0 * k - yy + 0.5, 0.0, 1.0)
+            a_lash = a_lash * np.where((xs >= x0) & (xs <= x1), keep, 1.0)[..., None]
+        a_arc = part(smile) if smile else None
+        c_arc = centre(a_arc) if smile else None
+        out = (rect, er, w, h, a_lash, a_shut, c_open, c_shut, np.minimum(c_open, top), bottom, a_arc, c_arc)
+        self._eye_buf[key] = out
+        return out
+
+    def _lid_frame(self, side: str, level: int):
+        """(rect, lashes image, eye mask image) with the lid `level`/LID_LEVELS of the way down;
+        negative levels bend the closed line into the smiling arc (-LID_LEVELS).
+
+        The lashes slide and bend from the open curve to the closed line, the eye is cut off
+        along them, and near the end the lower lid comes up to meet them."""
+        key = "lid_%s_%d" % (side, level)
+        if key in self._eye_buf:
+            return self._eye_buf[key]
+        import numpy as np
+        rect, er, w, h, a_lash, a_shut, c_open, c_shut, top, bottom, a_arc, c_arc = self._lid_curves(side)
+        u = level / LID_LEVELS
+        if level < 0:                           # same bend, from the closed line to the smile
+            a_lash, a_shut, c_open, c_shut, u = a_shut, a_arc, c_shut, c_arc, -u
+        yy = np.arange(h, dtype=np.float32)[:, None]
+
+        def shifted(a, dy):
+            src = yy - dy[None, :]
+            y0 = np.floor(src).astype(int)
+            f = (src - y0)[..., None]
+            cols = np.arange(w)[None, :]
+
+            def take(y):
+                return a[np.clip(y, 0, h - 1), cols] * ((y >= 0) & (y < h))[..., None]
+            return take(y0) * (1.0 - f) + take(y0 + 1) * f
+
+        # Lashes bend down; the closed line fades in solid on top, then they go
+        f0 = 0.62 if level > 0 else 0.4
+        new, old = min(1.0, max(0.0, (u - f0) / 0.2)), 1.0 - min(1.0, max(0.0, (u - f0 - 0.18) / 0.2))
+        img = shifted(a_lash, u * (c_shut - c_open)) * old
+        if new > 0.0:
+            s_ = shifted(a_shut, (u - 1.0) * (c_shut - c_open)) * new
+            img = s_ + img * (1.0 - s_[..., 3:] / 255.0)
+        upper = top + (c_shut - top) * u
+        lower = bottom + 1.0 + (c_shut - bottom - 1.0) * u ** 2.5
+        m = np.clip(yy - upper[None, :] + 0.5, 0.0, 1.0) * np.clip(lower[None, :] - yy + 0.5, 0.0, 1.0)
+        mask = np.repeat((m * 255.0)[..., None], 4, axis=2)
+
+        def qimg(a):
+            buf = np.ascontiguousarray(np.clip(a + 0.5, 0, 255).astype(np.uint8))
+            return QImage(buf.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
+        out = (rect, qimg(img), qimg(mask))
+        self._eye_buf[key] = out
+        return out
+
+    def _draw_lidded_eye(self, painter: QPainter, side: str, tf: QTransform, img: QImage, openness: float):
+        """Eye image cut off by the lid, with the lashes lying on the cut."""
+        level = min(LID_LEVELS, max(0, round((1.0 - openness) * LID_LEVELS)))
+        rect, lash, mask = self._lid_frame(side, level)
+        er = self._eye_rect(side)
+        painter.setTransform(tf)
+        if level < LID_LEVELS:
+            p = QPainter(img)                   # (the buffer is refilled on every frame)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            p.setTransform(_move(-er.x(), -er.y()) * QTransform.fromScale(img.width() / er.width(), img.height() / er.height()))
+            p.drawImage(rect, mask, QRectF(mask.rect()))
+            p.end()
+            painter.drawImage(er, img, QRectF(img.rect()))
+        painter.drawImage(rect, lash, QRectF(lash.rect()))
+
+    def _draw_smile_lid(self, painter: QPainter, side: str, tf: QTransform, v: float):
+        """Shut eye, bent `v` (0..1) of the way from the closed line to the smiling arc."""
+        rect, lash, _ = self._lid_frame(side, -max(1, round(v * LID_LEVELS)))
+        painter.setTransform(tf)
+        painter.drawImage(rect, lash, QRectF(lash.rect()))
 
     def _eye_image(self, side: str, gx: float, gy: float, iris: str | None = None, scale: float = 1.0) -> QImage:
         """Eye backdrop with the iris and highlight clipped to it (canvas-space gaze)."""
@@ -1476,14 +1647,13 @@ class HagemiRig:
                 painter.drawLine(QPointF(x0, sy), QPointF(x1, sy))
             painter.restore()
 
-        openness = min(self.blink, 1.0 - self.pat_amt, 1.0 - self.pose["closed"])
+        openness = min(self.lid, 1.0 - self.pat_amt)
         mouth_open = max(0.0, min(1.0, self.mouth))
         expr = "happy" if self.pat_amt > 0.5 else (self.pose["expr"] or self.expression)
         happy = expr == "happy"
         o_mouth = expr in ("surprised", "yawn")
         blush = max(SIDE_BLUSH_BASE, self.pat_amt, self.blush_level, EXPRESSIONS.get(expr, {}).get("blush", 0.0))
-        closed = openness < 0.35
-        half = expr in ("sleepy", "angry", "shy", "effort") or (not closed and openness < 0.72)
+        lidded = openness < 1.0 - 0.5 / LID_LEVELS
 
         tf = {
             "tail_1": t1, "tail_2": t2, "tail_3": t3,
@@ -1544,11 +1714,14 @@ class HagemiRig:
                 op = e_old
             if pid.startswith("eye_near_"):
                 t = near_eye * t
-            if pid in ("eye_near_sclera", "eye_far_sclera") and not (closed or half):
+            if pid in ("eye_near_sclera", "eye_far_sclera"):
                 # Eye white with the iris clipped inside it, following the gaze
                 side_ = "S:" + pid[4:-7]
                 fx, fy = SIDE_GAZE[pid[4:-7]]
                 img = self._eye_image(side_, self.gx * sign * fx, self.gy * fy)
+                if lidded:
+                    self._draw_lidded_eye(painter, side_, t * base, img, openness)
+                    continue
                 painter.setTransform(t * base)
                 painter.drawImage(self._eye_rect(side_), img, QRectF(img.rect()))
                 continue
@@ -1562,24 +1735,11 @@ class HagemiRig:
                     local = _about(pv[0], pv[1], sx=-k_ * sq, sy=k_) * _move(cx - pv[0], cy - pv[1])
                     self._draw(painter, "hair_clip_star", local * t * base)
                 continue
-            if pid in ("eye_near_sclera", "eye_near_iris", "eye_near_lashes"):
-                if closed or half:
-                    continue
-            elif pid == "eye_near_closed":
-                if not closed:
-                    continue
-            elif pid == "eye_near_half":
-                if closed or not half:
-                    continue
-            elif pid in ("eye_far_sclera", "eye_far_iris", "eye_far_lashes"):
-                if closed or half:
-                    continue
-            elif pid == "eye_far_closed":
-                if not closed:
-                    continue
-            elif pid == "eye_far_half":
-                if closed or not half:
-                    continue
+            if pid in ("eye_near_lashes", "eye_far_lashes"):
+                if lidded:
+                    continue                      # drawn with the lid above
+            elif pid in ("eye_near_closed", "eye_far_closed", "eye_near_half", "eye_far_half"):
+                continue                          # the closed line is part of the lid frames
             elif pid == "blush":
                 if blush <= 0.01:
                     continue
@@ -1696,7 +1856,7 @@ class HagemiRig:
 
         mouth_open = max(0.0, min(1.0, self.mouth))
         happy = self.pat_amt
-        openness = min(self.blink, 1.0 - happy, 1.0 - pose["closed"])
+        openness = self.lid
         parts = self.parts
         chain = {}  # v2 joint chains: id -> canvas transform (before `base`)
 
@@ -1744,14 +1904,10 @@ class HagemiRig:
         if mouth_ov and "mouth_" + mouth_ov not in parts:
             mouth_ov = None
         v2_mouth = "mouth_a" in parts
-        open_alpha = max(0.0, min(1.0, (openness - 0.22) / 0.12))
-        closed_alpha = 1.0 - max(0.0, min(1.0, (openness - 0.16) / 0.12))
-        if eye_ov == "happy":  # already a closed-eye arc: no blink, no open eye
-            open_alpha = closed_alpha = 0.0
-
-        def eye_squash(side):
-            c = self.rig["eyeLCenter" if side == "L" else "eyeRCenter"]
-            return _about(c[0], c[1] + 20.0, sy=max(0.05, openness))
+        # Smile: the lids shut first, then the closed line turns into the upward arc
+        has_arc = "eye_R_happy" in parts
+        arc = _ease((self._arc_k - 0.6) / 0.4) if has_arc else 0.0
+        lidded = openness < 1.0 - 0.5 / LID_LEVELS
 
         def overlay(pid):
             if pid == "blush":
@@ -1762,10 +1918,13 @@ class HagemiRig:
                 if expr.get("sweat"):
                     drip = 4.0 * ((self.t * 0.8) % 1.0)
                     self._draw(painter, pid, head_layer("brow", _move(0, drip)))
-            elif pid.startswith("eye_") and eye_ov == "happy" and pid.endswith("_happy"):
-                self._draw(painter, pid, head_layer("eye"))
+            elif pid.startswith("eye_") and pid.endswith("_happy"):
+                if arc >= 1.0:
+                    self._draw(painter, pid, head_layer("eye"))
+                elif arc > 0.0:
+                    self._draw_smile_lid(painter, pid[4], head_layer("eye"), arc)
             elif pid.startswith("eye_") and ov_k > 0.0 and pid.endswith("_" + ov_name):
-                self._draw(painter, pid, head_layer("eye", eye_squash(pid[4])), open_alpha * ov_k)
+                self._draw(painter, pid, head_layer("eye"), ov_k)
             elif pid.startswith("brow_"):
                 if expr.get("brow") and pid.endswith("_" + expr["brow"]):
                     self._draw(painter, pid, head_layer("brow"))
@@ -1788,6 +1947,7 @@ class HagemiRig:
             g = GESTURES[gsw.name]
             arm_op = {s_: gsw.old() if (s_ in g or "both" in g) else 1.0 for s_ in ("L", "R")}
         ear_old, ear_k = self._ear_shape.old(), _ease(self._ear_shape.k)
+        lid_img = {}                              # eye images waiting for their lid
         puff_new, puff_old = self._puff.new(), self._puff.old()
 
         for pid in self.order:
@@ -1875,32 +2035,26 @@ class HagemiRig:
                 self._draw(painter, pid, head_layer("face_base"))
             elif pid.endswith("_sclera"):
                 side = pid[4]
-                # Blink squashes the open eye toward the lower lid, then the closed line takes over.
-                sq = eye_squash(side)
-                if open_alpha * (1.0 - ov_k) > 0.003 and eye_ov != "happy":
+                if arc <= 0.0:
                     # Surprise shrinks the iris to the small iris's size, eased (no sudden swap)
                     shrink = 1.0
                     small = "iris_%s_small" % side
                     if self._iris_small_k > 0.003 and small in parts:
                         shrink = 1.0 - (1.0 - parts[small]["bounds"]["w"] / parts["eye_%s_iris" % side]["bounds"]["w"]) * self._iris_small_k
-                    img = self._eye_image(side, gx_c, self.gy, None, shrink)
-                    tf = head_layer("eye", sq)
-                    painter.setTransform(tf)
-                    painter.setOpacity(open_alpha * (1.0 - ov_k))
-                    painter.drawImage(self._eye_rect(side), img, QRectF(img.rect()))
-                    painter.setOpacity(1.0)
+                    lid_img[side] = img = self._eye_image(side, gx_c, self.gy, None, shrink)
+                    if not lidded:
+                        painter.setTransform(head_layer("eye"))
+                        painter.drawImage(self._eye_rect(side), img, QRectF(img.rect()))
             elif "_iris" in pid or "_highlight" in pid:
                 continue  # drawn inside the eye buffer
             elif pid.endswith("_lashes_upper"):
-                if eye_ov != "happy":
-                    self._draw(painter, pid, head_layer("eye", eye_squash(pid[4])), open_alpha * (1.0 - ov_k))
+                if arc <= 0.0:
+                    if lidded:                    # eye and lashes together, the lid over the iris
+                        self._draw_lidded_eye(painter, pid[4], head_layer("eye"), lid_img[pid[4]], openness)
+                    else:
+                        self._draw(painter, pid, head_layer("eye"))
             elif pid.endswith("_closed") and pid.startswith("eye"):
-                # Happy (pat) eyes on v1: flip the closed line into an upward arc.
-                extra = None
-                if happy > 0.5 and not eye_ov:
-                    r = self._part_rect(pid)
-                    extra = _about(r.center().x(), r.center().y(), sy=-1.0)
-                self._draw(painter, pid, head_layer("eye", extra), closed_alpha)
+                continue                          # part of the lid frames
             elif pid.startswith("brow"):
                 if not expr.get("brow"):
                     lift = -3.0 * happy
