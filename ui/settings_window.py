@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 import time
 from typing import Callable, Optional
 from PyQt6.QtWidgets import (
@@ -11,6 +12,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QObject, QEvent
 from PyQt6.QtGui import QFont, QIcon, QPixmap, QTextCursor, QKeySequence
 
+import antigravity_watch
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
@@ -1018,7 +1020,13 @@ class SettingsWindow(QMainWindow):
         box_sense_l.addLayout(scene_h, 3, 0, 1, 2)
 
         self.chk_autostart = QCheckBox("开机自动在后台启动哈Gemi (Windows 自启动)")
-        box_sense_l.addWidget(self.chk_autostart, 4, 0, 1, 2)
+        self.chk_with_antigravity = QCheckBox("打开 Antigravity 时自动启动哈Gemi")
+        self.chk_with_antigravity.setToolTip("登录 Windows 后在后台等 Antigravity 打开，再把哈Gemi 叫出来。\n关闭 Antigravity 不会关掉哈Gemi；手动退出哈Gemi 后，下次重新打开 Antigravity 时才会再启动。")
+        self.chk_with_antigravity.setVisible(sys.platform == "win32")
+        autostart_v = QVBoxLayout()
+        autostart_v.addWidget(self.chk_autostart)
+        autostart_v.addWidget(self.chk_with_antigravity)
+        box_sense_l.addLayout(autostart_v, 4, 0, 1, 2)
 
         self.chk_memory = QCheckBox("开启长期记忆 (跨会话/开机后依然记住前情，保存在本地 memory.json)")
         box_sense_l.addWidget(self.chk_memory, 5, 0, 1, 2)
@@ -1500,6 +1508,7 @@ class SettingsWindow(QMainWindow):
             self.chk_work.setChecked(cfg.get("comment_on_work", True))
 
             self.chk_autostart.setChecked(self.config_mgr.is_autostart_enabled())
+            self.chk_with_antigravity.setChecked(bool(antigravity_watch.registered_command()))
             self.chk_memory.setChecked(cfg.get("enable_persistent_memory", True))
             self.chk_auto_update.setChecked(cfg.get("auto_check_update", True))
             um_idx = self.combo_auto_update_mode.findData(cfg.get("auto_update_mode", "download_prompt"))
@@ -2523,6 +2532,8 @@ class SettingsWindow(QMainWindow):
 
         # Autostart
         self.config_mgr.set_autostart(self.chk_autostart.isChecked())
+        if sys.platform == "win32":
+            antigravity_watch.set_enabled(self.chk_with_antigravity.isChecked())
 
         # Notify running app
         self._refresh_token_stats_label()

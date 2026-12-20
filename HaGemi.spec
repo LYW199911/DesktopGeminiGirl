@@ -41,6 +41,7 @@ hiddenimports = [
     'aiohttp',
     'asyncio',
     'config_manager',
+    'antigravity_watch',
     'log_manager',
     'app_paths',
     'version',

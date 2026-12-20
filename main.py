@@ -21,6 +21,11 @@ if sys.stdout:
 if sys.stderr:
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
 
+import antigravity_watch
+
+if antigravity_watch.FLAG in sys.argv:       # waits for Antigravity, without loading Qt
+    sys.exit(antigravity_watch.run())
+
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication
@@ -971,6 +976,7 @@ def main():
 
     if sys.platform == "win32" and mutex:
         ctypes.windll.kernel32.CloseHandle(mutex)
+        antigravity_watch.hand_over()
     elif lock_file:
         try:
             import fcntl
