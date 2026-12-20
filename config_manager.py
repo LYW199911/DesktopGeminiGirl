@@ -34,10 +34,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "voice_hotkey": "Ctrl+F1",
     "capture_mode": "primary",
     "custom_capture_rect": [],
-    "eye_tracking_enabled": False,
     "wandering_enabled": False,
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
+    "move_locked": False,  # 禁止移动：walk/fly 的设置保持不变，解锁后照旧
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
@@ -155,6 +155,15 @@ class ConfigManager:
 
     def set(self, key: str, value: Any):
         self.config[key] = value
+
+    def move_settings(self) -> Tuple[bool, bool]:
+        """(walk, fly) as chosen in the settings."""
+        legacy = bool(self.get("wandering_enabled", False))
+        return bool(self.get("walk_enabled", legacy)), bool(self.get("jetpack_fly_enabled", legacy))
+
+    def move_modes(self) -> Tuple[bool, bool]:
+        """(walk, fly) she may use right now: neither while movement is locked."""
+        return (False, False) if self.get("move_locked", False) else self.move_settings()
 
     # Startup Management (Windows Registry / macOS LaunchAgent)
     def is_autostart_enabled(self) -> bool:

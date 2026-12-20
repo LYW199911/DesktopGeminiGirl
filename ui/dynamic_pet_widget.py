@@ -229,7 +229,7 @@ class DynamicDesktopPetWidget(QWidget):
         self.last_update_time = time.perf_counter()
 
         # 60 FPS Physics State
-        self._move_locked = False
+        self._move_locked = bool(self.config_mgr.get("move_locked", False))
         self.is_dragging = False
         self._drag_pos = QPoint()
         self.last_global_pos = QPoint()
@@ -923,7 +923,10 @@ class DynamicDesktopPetWidget(QWidget):
             self.set_action("idle")
 
     def cycle_next_outfit(self):
-        keys = [k for k in ACTION_DEFS if k not in GESTURE_KEYS or self._rig_handles(k)]
+        # Whole actions only, no halves such as landing or standing up
+        keys = ["idle", "happy", "thinking", "shocked"] + [k for k in GESTURE_KEYS if self._rig_handles(k)]
+        if len(keys) == 4:
+            keys.append("coding")
         try:
             curr_idx = keys.index(self.current_action_key)
             next_idx = (curr_idx + 1) % len(keys)
@@ -1031,6 +1034,10 @@ class DynamicDesktopPetWidget(QWidget):
 
         self.bubble.set_tail_side("left" if self._bubble_mirrored_right else "right", up=below)
         return bx, by
+
+    def switch_states(self) -> dict:
+        """What the menu ticks; the controller replaces this with the live states."""
+        return {"tts": self.config_mgr.get("enable_tts", True), "auto": self.config_mgr.get("auto_mode", True)}
 
     def set_move_locked(self, locked: bool):
         self._move_locked = bool(locked)
@@ -1310,9 +1317,7 @@ class DynamicDesktopPetWidget(QWidget):
         dev_on = bool(self.config_mgr.get("dev_desktop_agent_enabled", False))
         if not (dev_on and bool(self.config_mgr.get("window_interaction_enabled", False))):
             return False
-        legacy = bool(self.config_mgr.get("wandering_enabled", False))
-        walk_on = bool(self.config_mgr.get("walk_enabled", legacy))
-        fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy))
+        walk_on, fly_on = self.config_mgr.move_modes()
         try:
             from perception.window_interaction import list_interactable_windows
             screen_obj = self.screen() or QApplication.primaryScreen()
@@ -1476,8 +1481,7 @@ class DynamicDesktopPetWidget(QWidget):
             if screen_obj:
                 geom = screen_obj.availableGeometry()
                 bottom_y = geom.y() + geom.height() - self.height() - 5
-                legacy = bool(self.config_mgr.get("wandering_enabled", False))
-                if bool(self.config_mgr.get("jetpack_fly_enabled", legacy)):
+                if self.config_mgr.move_modes()[1]:
                     self.move_to_focus(self.x(), bottom_y, focus_rect=None)
                 else:
                     self.move(self.x(), bottom_y)
@@ -1508,8 +1512,7 @@ class DynamicDesktopPetWidget(QWidget):
         bottom_y = geom.y() + geom.height() - self.height() - 5
         if self.y() >= bottom_y - 8:
             return False
-        legacy = bool(self.config_mgr.get("wandering_enabled", False))
-        if bool(self.config_mgr.get("jetpack_fly_enabled", legacy)):
+        if self.config_mgr.move_modes()[1]:
             self.move_to_focus(self.x(), bottom_y, focus_rect=None)
         else:
             self.move(self.x(), bottom_y)
@@ -1549,9 +1552,7 @@ class DynamicDesktopPetWidget(QWidget):
     def _run_intent(self, go, do, look, retried: bool = False):
         if self._intent_blocked():
             return
-        legacy = bool(self.config_mgr.get("wandering_enabled", False))
-        walk_on = bool(self.config_mgr.get("walk_enabled", legacy))
-        fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy))
+        walk_on, fly_on = self.config_mgr.move_modes()
         screen_obj = self.screen() or QApplication.primaryScreen()
         if not screen_obj:
             return
@@ -1702,17 +1703,8 @@ class DynamicDesktopPetWidget(QWidget):
         # Clean facing-direction tracking (no whole-sprite jelly wobble)
         self._gaze_offset_x = 0.0
         self._gaze_offset_y = 0.0
-        if self.config_mgr.get("eye_tracking_enabled", False) and not self.config_mgr.get("wandering_enabled", False):
-            cursor_pos = QCursor.pos()
-            center = self.mapToGlobal(QPoint(self.width() // 2, self.height() // 3))
-            dx = cursor_pos.x() - center.x()
-            if abs(dx) > 100 and self._sit_state is None:
-                self._facing_left = dx < 0
-
         # Purposeful focus navigation (jetpack 2D flight or targeted walk)
-        legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
-        walk_on = bool(self.config_mgr.get("walk_enabled", legacy_wander))
-        fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy_wander))
+        walk_on, fly_on = self.config_mgr.move_modes()
         dev_on = bool(self.config_mgr.get("dev_desktop_agent_enabled", False))
         win_interact_on = dev_on and bool(self.config_mgr.get("window_interaction_enabled", False))
         win_carry_on = dev_on and bool(self.config_mgr.get("window_carry_enabled", False))
@@ -2209,28 +2201,13 @@ class DynamicDesktopPetWidget(QWidget):
             }
         """)
 
-        critique_act = QAction("💬 呼叫锐评 (Ctrl+F9)", self)
+        critique_act = QAction("呼叫锐评 (Ctrl+F9)", self)
         critique_act.triggered.connect(self.request_critique.emit)
         menu.addAction(critique_act)
 
-        act_reopen = QAction("打开刚才的评论框/吐槽互动", self)
+        act_reopen = QAction("打开刚才的评论", self)
         act_reopen.triggered.connect(self.reopen_last_bubble)
         menu.addAction(act_reopen)
-
-        switch_act = QAction("切换动作/神态", self)
-        switch_act.triggered.connect(self.cycle_next_outfit)
-        menu.addAction(switch_act)
-
-        styles = [st for st in IDLE_STYLE_FILES if st == "classic" or self._idle_style_available(st)]
-        if len(styles) > 1:
-            idle_menu = menu.addMenu("待机动画")
-            cur_style = getattr(self, "idle_style", "classic")
-            for st in styles:
-                a = QAction(IDLE_STYLE_TITLES[st], self)
-                a.setCheckable(True)
-                a.setChecked(st == cur_style)
-                a.triggered.connect(lambda _checked=False, st=st: self.set_idle_style(st))
-                idle_menu.addAction(a)
 
         if self._rig_handles("wave"):
             pose_menu = menu.addMenu("摆个动作")
@@ -2270,11 +2247,7 @@ class DynamicDesktopPetWidget(QWidget):
             wear_menu.addAction(a)
 
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
-            dev_menu = menu.addMenu("🧪 Dev 互动测试")
-            act_point = QAction("指出屏幕示例位置 (高亮演示)", self)
-            act_point.triggered.connect(lambda: self.dev_action_requested.emit("demo_point"))
-            dev_menu.addAction(act_point)
-
+            dev_menu = menu.addMenu("窗口互动")
             act_carry = QAction("扛着窗口跑一段", self)
             act_carry.triggered.connect(lambda: self.trigger_window_carry(announce=True))
             dev_menu.addAction(act_carry)
@@ -2287,37 +2260,31 @@ class DynamicDesktopPetWidget(QWidget):
             act_sit.triggered.connect(lambda: self.trigger_window_sit(announce=True))
             dev_menu.addAction(act_sit)
 
-            act_floor_sit = QAction("原地坐下", self)
-            act_floor_sit.triggered.connect(lambda: self.trigger_floor_sit(announce=True))
-            dev_menu.addAction(act_floor_sit)
-
             act_restore = QAction("恢复被移动的窗口原位", self)
             act_restore.triggered.connect(lambda: self.dev_action_requested.emit("restore_windows"))
             dev_menu.addAction(act_restore)
 
             dev_menu.addSeparator()
-            act_abort = QAction("⛔ 紧急停止所有 Dev 动作", self)
+            act_abort = QAction("紧急停止", self)
             act_abort.triggered.connect(lambda: self.dev_action_requested.emit("abort_all"))
             dev_menu.addAction(act_abort)
 
         menu.addSeparator()
 
+        state = self.switch_states()
+        switch_menu = menu.addMenu("快捷开关")
+        for title, on, sig in (("语音播报 (Ctrl+F10)", state["tts"], self.toggle_tts),
+                               ("自动感知", state["auto"], self.toggle_auto),
+                               ("禁止移动", self._move_locked, self.toggle_lock_move)):
+            a = QAction(title, self)
+            a.setCheckable(True)
+            a.setChecked(bool(on))
+            a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
+            switch_menu.addAction(a)
+
         settings_act = QAction("设置中心", self)
         settings_act.triggered.connect(self.open_settings.emit)
         menu.addAction(settings_act)
-
-        tts_act = QAction("切换语音开关", self)
-        tts_act.triggered.connect(self.toggle_tts.emit)
-        menu.addAction(tts_act)
-
-        auto_act = QAction("自动感知开关", self)
-        auto_act.triggered.connect(self.toggle_auto.emit)
-        menu.addAction(auto_act)
-
-        lock_label = "恢复移动" if getattr(self, "_move_locked", False) else "禁止移动"
-        lock_act = QAction(lock_label, self)
-        lock_act.triggered.connect(self.toggle_lock_move.emit)
-        menu.addAction(lock_act)
 
         sleep_act = QAction("睡眠模式 (关闭立绘与感知)", self)
         sleep_act.triggered.connect(self.enter_sleep_mode.emit)

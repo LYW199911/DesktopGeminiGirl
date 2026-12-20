@@ -103,7 +103,7 @@ class FeedbackDialog(QDialog):
         layout.setSpacing(12)
 
         edition = "动态版" if self.is_dynamic else "经典静态版"
-        title = QLabel(f"💬 意见反馈与交流社区（当前：{edition} {VERSION}）")
+        title = QLabel(f"意见反馈与交流社区（当前：{edition} {VERSION}）")
         title.setStyleSheet("font-size: 16px; font-weight: bold; color: #ffffff;")
         layout.addWidget(title)
 
@@ -224,7 +224,7 @@ class FeedbackDialog(QDialog):
 
         # Bottom action buttons
         btn_row = QHBoxLayout()
-        self.btn_submit_direct = QPushButton("🚀 一键直接提交")
+        self.btn_submit_direct = QPushButton("一键直接提交")
         self.btn_submit_direct.setToolTip("无需打开网页或登录 GitHub，直接把反馈发送给开发者")
         self.btn_submit_direct.clicked.connect(self._submit_direct_async)
         btn_row.addWidget(self.btn_submit_direct)
@@ -251,7 +251,7 @@ class FeedbackDialog(QDialog):
 
     def _copy_with_tip(self, text: str, btn: QPushButton, orig_label: str):
         QApplication.clipboard().setText(text)
-        btn.setText("已复制 ✓")
+        btn.setText("已复制")
         QTimer.singleShot(1600, lambda: btn.setText(orig_label))
 
     def _build_report_text(self) -> tuple[str, str]:
@@ -281,7 +281,7 @@ class FeedbackDialog(QDialog):
         self.btn_submit_direct.setEnabled(False)
         self.btn_submit_direct.setText("发送中...")
         self.lbl_status.setStyleSheet("color: #f1fa8c; font-size: 12px;")
-        self.lbl_status.setText("⏳ 正在直连发送反馈，请稍候...")
+        self.lbl_status.setText("正在直连发送反馈，请稍候...")
         self.lbl_status.show()
 
         def worker():
@@ -310,7 +310,7 @@ class FeedbackDialog(QDialog):
                 if resp.status_code == 200:
                     data = resp.json()
                     if data.get("success") in ("true", True):
-                        self._submit_finished.emit(True, "✅ 反馈已成功一键发送给作者！感谢您的宝贵意见喵~")
+                        self._submit_finished.emit(True, "反馈已成功一键发送给作者！感谢您的宝贵意见喵~")
                         return
                     err_detail = data.get("message") or f"返回异常 ({resp.status_code})"
                     self._submit_finished.emit(False, err_detail)
@@ -323,7 +323,7 @@ class FeedbackDialog(QDialog):
 
     def _on_submit_finished(self, ok: bool, msg: str):
         self.btn_submit_direct.setEnabled(True)
-        self.btn_submit_direct.setText("🚀 一键直接提交")
+        self.btn_submit_direct.setText("一键直接提交")
         if ok:
             self.lbl_status.setStyleSheet("color: #50fa7b; font-size: 12px;")
             self.lbl_status.setText(msg)
@@ -333,12 +333,12 @@ class FeedbackDialog(QDialog):
             _, body = self._build_report_text()
             QApplication.clipboard().setText(f"【{self.input_title.text().strip() or '哈Gemi反馈'}】\n{body}")
             self.lbl_status.setStyleSheet("color: #ff6e6e; font-size: 12px;")
-            self.lbl_status.setText(f"⚠️ 直连发送失败（{msg}），已自动为您复制完整反馈文本，可直接粘贴到 QQ 群 {QQ_GROUP}！")
+            self.lbl_status.setText(f"直连发送失败（{msg}），已自动为您复制完整反馈文本，可直接粘贴到 QQ 群 {QQ_GROUP}！")
 
     def _copy_full_report(self):
         title, body = self._build_report_text()
         full = f"【{title}】\n{body}"
-        self._copy_with_tip(full, self.btn_copy_report, "📋 复制文本")
+        self._copy_with_tip(full, self.btn_copy_report, "复制文本")
 
     def _open_github_issue(self):
         title, body = self._build_report_text()

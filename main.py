@@ -1,6 +1,6 @@
 """
 ================================================================================
-🐾 哈Gemi · 统一主程序 (Ha-Gemi Unified Edition)
+哈Gemi · 统一主程序 (Ha-Gemi Unified Edition)
 ================================================================================
 整合「动态立绘模式」与「经典静态立绘模式」，支持在设置中心实时热切换。
 ================================================================================
@@ -121,8 +121,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._idle_thinking = False
         self._auto_pause = None             # why auto-observation is being skipped (see _note_auto_pause)
         self._is_sleeping = False
-        self._move_locked = False
-        self._saved_move_state = None
+        self._move_settings = self.config_mgr.move_settings()
         self.pointer_overlay = ScreenPointerOverlay()
         self.desktop_actor = DesktopActor(logger=self.logger)
 
@@ -138,9 +137,6 @@ class DesktopPetController(QObject, VoiceInputMixin):
         # Tray signals (delegated through controller methods so pet hot-swap stays valid)
         self.tray.open_settings.connect(self.show_settings)
         self.tray.open_update_dialog.connect(self.settings_win.open_update_dialog)
-        self.tray.trigger_critique.connect(self.trigger_manual_critique)
-        self.tray.reopen_bubble.connect(self._reopen_last_bubble)
-        self.tray.cycle_outfit.connect(self._cycle_next_outfit)
         self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
         self.tray.toggle_tts.connect(self.toggle_tts)
         self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
@@ -193,6 +189,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def _bind_pet_signals(self, pet):
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
+        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode)}
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
         pet.user_replied.connect(self.handle_user_reply)
@@ -214,16 +211,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             pet.wake_from_sleep.connect(lambda: self.set_sleep_mode(False) if self._is_sleeping else None)
 
     def _handle_dev_action(self, action: str):
-        if action == "demo_point":
-            screen = QGuiApplication.primaryScreen()
-            if screen:
-                g = screen.availableGeometry()
-                tx = g.x() + g.width() // 2
-                ty = g.y() + g.height() // 2
-                self.pointer_overlay.point_at(tx, ty, label="哈Gemi 指给你看这里喵！", duration_ms=4000)
-                if hasattr(self.pet, "move_to_focus") and self.pet_mode == "dynamic":
-                    self.pet.move_to_focus(max(g.x() + 12, tx - self.pet.width()), max(g.y() + 12, ty - self.pet.height() // 2))
-        elif action == "restore_windows":
+        if action == "restore_windows":
             from perception.window_interaction import restore_moved_windows
             cnt = restore_moved_windows()
             msg = f"已帮你把 {cnt} 个被移动的窗口放回原位喵~" if cnt > 0 else "目前没有需要恢复原位的窗口喵~"
@@ -300,10 +288,6 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     def _enter_sleep_from_pet(self):
         self.set_sleep_mode(True)
-
-    def _reopen_last_bubble(self):
-        if self.pet and hasattr(self.pet, "reopen_last_bubble"):
-            self.pet.reopen_last_bubble()
 
     def _cycle_next_outfit(self):
         if self.pet and hasattr(self.pet, "cycle_next_outfit"):
@@ -480,11 +464,19 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     self.pet.reload_outfits()
             self.pet.set_sprite_enabled(sprite_on)
 
-        if hasattr(self.pet, "set_move_locked") and (bool(cfg.get("walk_enabled", False)) or bool(cfg.get("jetpack_fly_enabled", False))):
-            self._move_locked = False
-            self.pet.set_move_locked(False)
+        # Switching walking or flying on in the settings also lifts the movement lock
+        before, self._move_settings = self._move_settings, self.config_mgr.move_settings()
+        if self.config_mgr.get("move_locked", False) and any(on and not was for was, on in zip(before, self._move_settings)):
+            self._set_move_locked(False)
         if hasattr(self, "hotkeys"):
             self.hotkeys.update_voice_hotkey(cfg.get("voice_hotkey", "Ctrl+F1"))
+
+    # Scenes she may comment on by herself (a critique asked for always works)
+    SCENE_SWITCHES = {
+        "game": ("comment_on_games", "打游戏战况锐评"),
+        "video": ("comment_on_videos", "看视频/直播弹幕互动"),
+        "work": ("comment_on_work", "码字/写代码摸鱼抓包"),
+    }
 
     def _check_desktop_state(self):
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
@@ -499,12 +491,14 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if not title:
             self._note_auto_pause("读不到前台窗口（可能锁屏、电脑休眠或屏幕关闭）")
             return
+        switch, label = self.SCENE_SWITCHES.get(scene, (None, ""))
+        if switch and not bool(self.config_mgr.get(switch, True)):
+            self._note_auto_pause(f"设置里关掉了「{label}」")
+            return
         self._note_auto_pause(None)
 
         if self.rate_limiter.should_trigger_auto(scene, title):
-            legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
-            walk_on = bool(self.config_mgr.get("walk_enabled", legacy_wander))
-            fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy_wander))
+            walk_on, fly_on = self.config_mgr.move_modes()
             if self.pet_mode == "dynamic" and hasattr(self.pet, "move_to_focus") and (walk_on or fly_on) and not getattr(self.pet, "_nav_state", None):
                 import random
                 from perception.focus_navigator import pick_focus_target
@@ -828,38 +822,22 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.critique_ready.emit(msg)
 
     def toggle_move_lock(self):
-        if not hasattr(self.pet, "set_move_locked"):
-            return
-        if not self._move_locked:
-            legacy_wander = bool(self.config_mgr.get("wandering_enabled", False))
-            walk_on = bool(self.config_mgr.get("walk_enabled", legacy_wander))
-            fly_on = bool(self.config_mgr.get("jetpack_fly_enabled", legacy_wander))
-            self._saved_move_state = (walk_on, fly_on)
-            self.config_mgr.set("walk_enabled", False)
-            self.config_mgr.set("jetpack_fly_enabled", False)
-            self.config_mgr.set("wandering_enabled", False)
-            self._move_locked = True
-            self.pet.set_move_locked(True)
-            if hasattr(self.settings_win, "chk_walk_enabled"):
-                self.settings_win.chk_walk_enabled.setChecked(False)
-                self.settings_win.chk_jetpack_enabled.setChecked(False)
+        locked = not self.config_mgr.get("move_locked", False)
+        self._set_move_locked(locked)
+        if locked:
             msg = "已禁止移动，先乖乖站在这里喵~"
-        else:
-            walk_on, fly_on = self._saved_move_state or (True, False)
-            self.config_mgr.set("walk_enabled", walk_on)
-            self.config_mgr.set("jetpack_fly_enabled", fly_on)
-            self.config_mgr.set("wandering_enabled", bool(walk_on or fly_on))
-            self._move_locked = False
-            self.pet.set_move_locked(False)
-            if hasattr(self.settings_win, "chk_walk_enabled"):
-                self.settings_win.chk_walk_enabled.setChecked(walk_on)
-                self.settings_win.chk_jetpack_enabled.setChecked(fly_on)
+        elif any(self.config_mgr.move_settings()):
             msg = "已恢复之前的移动设置喵~"
-        self.config_mgr.save()
-        if hasattr(self.pet, "config_mgr"):
-            self.pet.config_mgr.load()
+        else:
+            msg = "已恢复移动喵~ 不过设置里的漫步和飞行都关着，要勾上我才会自己走动哦！"
         self.logger.info(msg)
         self.critique_ready.emit(msg)
+
+    def _set_move_locked(self, locked: bool):
+        """Kept in the config beside the walk / fly settings, which stay as they are."""
+        self.config_mgr.save({"move_locked": bool(locked)})
+        if hasattr(self.pet, "set_move_locked"):
+            self.pet.set_move_locked(locked)
 
     def toggle_sleep_mode(self):
         self.set_sleep_mode(not getattr(self, "_is_sleeping", False))

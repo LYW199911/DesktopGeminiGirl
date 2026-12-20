@@ -14,9 +14,11 @@ except Exception:
 datas = [
     (os.path.join(BASE_DIR, 'config.example.json'), '.'),
 ]
+# Windows: build_exe.bat puts the assets beside the exe, where the app looks first and updates replace
+# them. A second copy in _internal would never be read.
 _assets_root = os.path.join(BASE_DIR, 'assets')
-for _root, _dirs, _files in os.walk(_assets_root):
-    _dirs[:] = [d for d in _dirs if d not in ('hagami_rig', 'whale_demo')]
+for _root, _dirs, _files in (os.walk(_assets_root) if sys.platform != 'win32' else ()):
+    _dirs[:] = [d for d in _dirs if d not in ('rig_parts', '_backup_ears')]
     for _fn in _files:
         _src = os.path.join(_root, _fn)
         _rel_dir = os.path.relpath(_root, BASE_DIR)

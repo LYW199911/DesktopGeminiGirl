@@ -696,9 +696,7 @@ class GeminiCritiqueEngine:
 
     def _intent_flags(self):
         cfg = self.config_mgr
-        legacy = bool(cfg.get("wandering_enabled", False))
-        walk = bool(cfg.get("walk_enabled", legacy))
-        fly = bool(cfg.get("jetpack_fly_enabled", legacy))
+        walk, fly = cfg.move_modes()
         dev = bool(cfg.get("dev_desktop_agent_enabled", False)) and bool(cfg.get("dev_agent_disclaimer_accepted", False))
         win = dev and bool(cfg.get("window_interaction_enabled", False))
         push = dev and bool(cfg.get("window_carry_enabled", False))
