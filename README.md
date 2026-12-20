@@ -1,20 +1,86 @@
-# 哈Gemi (Desktop Gemini Girl)
+# 哈Gemi · 会看屏幕、会吐槽的 Gemini 桌宠
 
-> **元气毒舌的 AI 桌面陪伴桌宠 · 实时视觉多模态屏幕感知 · 少女音锐评吐槽**  
-> 支持 **Windows** 与 **macOS (Apple Silicon & Intel)** 双平台原生运行。  
-> 支持 **Google Gemini 官方原生接口 (AI Studio)**、**Google Cloud Vertex AI (GCP 算力/赠金通道，支持 Gemini 4 Argon)**、**Google Antigravity 订阅通道 (免Key/烧会员额度)** 与 **OpenRouter / OpenAI 兼容自定义接口**。
+![哈Gemi 背着喷气背包飞过桌面，落地后挥手吐槽](docs/media/hero.webp)
+
+**哈Gemi（Desktop Gemini Girl）是一款免费的 Gemini 桌宠**：一只住在 Windows / macOS 桌面上的猫耳少女。她能看懂你屏幕上的游戏、视频和代码，用语音和气泡吐槽你、陪你聊天，还会自己走路、飞行、坐下和睡觉。
+
+**[下载最新版](https://github.com/LYW199911/DesktopGeminiGirl/releases/latest)** ｜ [快速上手](#快速上手) ｜ [常见问题](#常见问题) ｜ [English](#english)
+
+| 你的电脑 | 下载哪个文件 |
+| :--- | :--- |
+| Windows 10 / 11 | `Ha-Gemi_…_Windows_x64.zip` |
+| Mac（M 系列芯片） | `Ha-Gemi_…_macOS_AppleSilicon.zip` |
+| Mac（Intel 芯片） | `Ha-Gemi_…_macOS_Intel.zip` |
+
+> 哈Gemi 是爱好者制作的非官方项目，与 Google 没有关联。
 
 ---
 
-## 核心特性
+## 她会做什么
 
-- **双版本并行独立架构（经典静态版 + 全新动态独立版）**：
-  - **经典静态立绘版**：极简低功耗，支持 4 表情立绘工坊与本地一键去白底换装；
-  - **全新动态独立版**：
-    - **120 帧高精度动作序列**：待机呼吸、疯狂敲键盘写代码、被鼠标拖拽悬空挣扎晃动、点击开心跃动等连贯动作；
-    - **60 FPS 物理引擎解耦**：将动画播放与窗口物理拖拽、摇摆倾斜重力补偿及飘字粒子完全解耦，带来丝滑顺手的物理微动；
-    - **紧凑漫画对话气泡**：自适应猫耳方位定位，鼠标直接点击气泡即可打开互动输入框，随时沿上次锐评继续吐槽聊天；
-    - **专属动态立绘帧率滑块**：控制台支持 8 ~ 24 FPS 自由变速调节，快慢节奏由你掌控。
+- **看屏幕吐槽**：识别你正在玩的游戏、看的视频、写的代码，主动点评；也可以按 `Ctrl + F9` 随时叫她。
+- **聊天和语音**：打字或说话都行，她会用语音回答，音色、语速和人设都能改。
+- **自己决定做什么**：看哪里、去哪里、做什么动作，可以由 AI 自己选。
+- **喷气背包、散步、睡觉**：在桌面上走动、飞行、打瞌睡，摸头会开心，拎起来会挣扎。
+- **换色和装扮**：头发、眼睛、衣服随意换色，支持 RGB 炫彩，还有帽子、耳机和围巾。
+- **随 Antigravity 启动**（Windows，可选）：打开 Antigravity，她就自己出来。
+
+**调色盘**
+
+![四种配色：原版、樱花、黑猫、RGB 炫彩](docs/media/palette.webp)
+
+**动作和小道具**
+
+![比心、石头剪刀布、打游戏、吃爆米花](docs/media/gestures.webp)
+
+**装扮**
+
+![猫耳耳机、圣诞帽和围巾、生日帽、星星睡帽](docs/media/outfits.webp)
+
+> 上面动图里的换色、装扮和新动作需要先开启实时立绘：设置中心 →「语音与外观」→「待机动画风格」→ **Live2D 实时（实验性）**。默认是动态 WebP 立绘，也可以换成经典静态立绘。
+
+---
+
+## 常见问题
+
+### 有没有 Gemini 桌宠？
+有，哈Gemi 就是。它直接接入 Google Gemini，能看屏幕、聊天和语音吐槽，支持 Windows 和 macOS，可以在 [Releases](https://github.com/LYW199911/DesktopGeminiGirl/releases/latest) 免费下载。
+
+### 一定要有 Gemini API Key 吗？
+不一定。有 Google Antigravity 的话，可以直接使用本机已登录的账号，不用填 Key。否则可以用 Google AI Studio 的 API Key、Vertex AI，或者 OpenRouter 等兼容 OpenAI 格式的接口。
+
+### 要花钱吗？
+软件本身免费。AI 调用按你选择的服务商规则计算，会消耗对应账号的额度或产生费用。
+
+### 她会上传我的屏幕吗？
+需要看屏幕时，截图会发给你自己选择的 AI 服务商，用来生成点评，不会发给本项目的作者。不想让她主动看屏幕，可以在右键菜单的「快捷开关」里关掉自动感知，只在按 `Ctrl + F9` 时才让她看。API Key 只保存在你的电脑上。
+
+### Mac 提示「已损坏，无法打开」怎么办？
+应用没有经过 Apple 签名公证。把它放进「应用程序」后，在终端执行 `xattr -cr /Applications/Ha-Gemi.app` 再打开。
+
+### 遇到问题去哪里反馈？
+可以提交 [Issue](https://github.com/LYW199911/DesktopGeminiGirl/issues)，或加 QQ 群 1135775083。
+
+---
+
+## English
+
+**Ha-Gemi (Desktop Gemini Girl) is a free AI desktop pet powered by Google Gemini, for Windows and macOS.** She is a cat-eared girl who lives on your desktop, looks at your screen (games, videos, code), teases you about it with voice and speech bubbles, and chats with you. She also walks, flies with a jetpack, sits down and falls asleep on her own.
+
+- Works with Google Antigravity (no API key needed), Google AI Studio, Vertex AI, and OpenAI-compatible APIs such as OpenRouter
+- Real-time Live2D-style avatar (experimental): recolouring with RGB mode, outfits, gestures and props
+- Download for Windows, Apple Silicon and Intel Macs: [latest release](https://github.com/LYW199911/DesktopGeminiGirl/releases/latest)
+
+The interface is in Chinese. This is an unofficial fan project, not affiliated with Google.
+
+---
+
+## 详细功能
+
+- **三种立绘**：
+  - **动态 WebP 立绘**（默认）：120 帧动作序列，支持 8 ~ 24 FPS 调节；
+  - **Live2D 实时立绘**（实验性）：分层实时绘制，支持换色、装扮、视线跟随、摸头和口型；
+  - **经典静态立绘**：低功耗，支持 4 表情立绘工坊与本地一键去白底换装。
 - **全局屏幕多模态感知**：
   - 跨平台支持 Windows 与 macOS：自动识别当前前台活跃窗口（应用名与窗口标题，支持 macOS 原生 System Events 智能提取），针对不同场景智能唤醒多模态视觉推理：
     - **游戏战况锐评**：识别逆风劣势、逆天死法与下饭操作，毒舌不留情！
@@ -57,10 +123,10 @@
   - 托盘小图标双击唤出、桌宠右键菜单。
 - **应用内检查更新与版本公告中心 (In-App Updates & Releases)**：
   - **开机自动感知**：应用启动时在后台静默异步查询 GitHub Releases，发现新版本时哈Gemi会主动通过动作、气泡与语音撒娇提醒主人更新；
-  - **可视化更新公告阅读器**：控制台底部与托盘菜单一键唤出“🔄 检查更新与公告”，在应用内直接阅读富文本排版的最新版本特性、开源致谢与更新日志；
+  - **可视化更新公告阅读器**：控制台底部与托盘菜单一键唤出“检查更新与公告”，在应用内直接阅读富文本排版的最新版本特性、开源致谢与更新日志；
   - **一键极速直连下载**：内置多线程流式下载器，进度条直观显示，一键自动保存至系统【下载】文件夹并弹出定位。
 - **安全与隐私保护**：
-  - 密钥纯本地存储在 `config.json`（macOS 打包后保存在 `~/Library/Application Support/HaGemi/`），绝不上报任何云端服务器；
+  - 密钥只保存在本机的 `config.json`（macOS 打包后保存在 `~/Library/Application Support/HaGemi/`），只用于请求你选择的服务商；
   - 拥有专属“桌宠自免盾”，永远不会检索或锐评自己与控制台窗口。
 
 ---
@@ -80,7 +146,13 @@
 
 ## 快速上手
 
-### 方式一：源码运行（Windows / macOS）
+### 方式一：下载安装包（推荐）
+
+1. 到 [Releases](https://github.com/LYW199911/DesktopGeminiGirl/releases/latest) 下载对应系统的 zip，解压；
+2. Windows 双击 `Ha-Gemi.exe`，Mac 打开 `Ha-Gemi.app`；
+3. 右键桌宠打开设置中心，在「核心与感知」里选择 AI 接口，点【测试连接】后保存。
+
+### 方式二：源码运行（Windows / macOS）
 
 1. **克隆仓库并安装依赖**：
    ```bash
@@ -124,7 +196,7 @@
 
 ---
 
-### 方式二：打包为独立分发程序
+### 方式三：打包为独立分发程序
 
 - **Windows 打包 (.exe)**：
   ```bash
@@ -193,8 +265,9 @@ DesktopGeminiGirl/
 
 ## 隐私与安全性
 
-- **无隐私上传**：所有的配置、立绘和音频缓存均保存在本地计算机上；
-- **透明开源**：代码 100% 开源，API 请求直连官方或你指定的 API 代理，不经过任何中间遥测收集服务器。
+- **本地保存**：配置、记忆、立绘和音频缓存都保存在你的电脑上；
+- **截图和聊天内容**：只发送给你选择的 AI 服务商，用来生成回复；语音合成和语音识别会把对应的文字或录音发给所选的语音服务；
+- **代码公开**：全部源代码都在本仓库，没有遥测或统计服务器。
 
 ---
 
