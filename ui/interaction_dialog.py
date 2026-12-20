@@ -39,7 +39,7 @@ class InteractionDialog(QWidget):
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(0, 0, 0, 0)
 
-        title_lbl = QLabel("💬 与哈Gemi吐槽互动", self.card)
+        title_lbl = QLabel("与哈Gemi吐槽互动", self.card)
         t_font = QFont()
         t_font.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         t_font.setPointSize(10)

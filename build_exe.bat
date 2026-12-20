@@ -22,7 +22,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
-xcopy /E /I /Y "assets" "dist\Ha-Gemi\assets" >nul
+robocopy "assets" "dist\Ha-Gemi\assets" /E /XD rig_parts _backup_ears >nul
+if errorlevel 8 (
+    echo [ERROR] Copying the assets failed!
+    pause
+    exit /b 1
+)
 copy /Y "config.example.json" "dist\Ha-Gemi\config.example.json" >nul
 copy /Y "dist\Ha-Gemi\Ha-Gemi.exe" "dist\Ha-Gemi\Ha-Gemi-Dynamic.exe" >nul
 echo.

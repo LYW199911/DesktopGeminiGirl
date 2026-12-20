@@ -123,7 +123,7 @@ class DynamicSpeechBubble(QWidget):
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.card.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.card.setToolTip("点击打开评论框，与哈Gemi继续吐槽互动 💬")
+        self.card.setToolTip("点击打开评论框，与哈Gemi继续吐槽互动")
 
         # Forward mouse events on card directly to this widget
         self.card.mousePressEvent = self.mousePressEvent

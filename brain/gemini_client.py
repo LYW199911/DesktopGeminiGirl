@@ -39,6 +39,7 @@ from log_manager import get_log_manager
 from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager
+from .intent import intent_prompt, idle_think_prompt, strip_intent
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -693,6 +694,43 @@ class GeminiCritiqueEngine:
             lines.append("- 仅当主人明确要求你帮忙点击某处时，才可在回复末尾附带 `[CLICK:x,y,点击原因]`（x 和 y 为 0~1000 归一化坐标）。")
         return sys_prompt + "\n\n" + "\n".join(lines)
 
+    def _intent_flags(self):
+        cfg = self.config_mgr
+        walk, fly = cfg.move_modes()
+        dev = bool(cfg.get("dev_desktop_agent_enabled", False)) and bool(cfg.get("dev_agent_disclaimer_accepted", False))
+        win = dev and bool(cfg.get("window_interaction_enabled", False))
+        push = dev and bool(cfg.get("window_carry_enabled", False))
+        return walk, fly, win, push
+
+    def _append_intent_prompt(self, sys_prompt: str, with_screenshot: bool) -> str:
+        """Lets the model choose where she looks / goes / what she does (config: ai_intent_enabled)."""
+        if not bool(self.config_mgr.get("ai_intent_enabled", True)):
+            return sys_prompt
+        if self.config_mgr.get("pet_mode", "dynamic") != "dynamic":
+            return sys_prompt
+        walk, fly, win, push = self._intent_flags()
+        return sys_prompt + "\n\n" + intent_prompt(with_screenshot, walk, fly, win, push)
+
+    def generate_idle_thought(self, ctx: dict) -> str:
+        """Her own free time: a cheap text-only call deciding what she wants to do next."""
+        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return ""
+        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
+        custom_prompt = self.config_mgr.get("custom_system_prompt", "")
+        persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
+        sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        walk, fly, win, push = self._intent_flags()
+        sys_prompt = sys_prompt + "\n\n" + intent_prompt(False, walk, fly, win, push)
+        user_prompt = idle_think_prompt(ctx, pet_name)
+        if self.provider == "openai_compatible":
+            return self._call_openai_compatible(sys_prompt, user_prompt, None, pet_name)
+        if self.provider == "vertex":
+            return self._call_vertex_ai(sys_prompt, user_prompt, None, pet_name)
+        if self.provider == "antigravity":
+            return self._call_antigravity(sys_prompt, user_prompt, None, pet_name)
+        return self._call_gemini_native(sys_prompt, user_prompt, None, pet_name)
+
     def generate_critique(
         self,
         scene: str,
@@ -718,6 +756,7 @@ class GeminiCritiqueEngine:
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         sys_prompt = self._append_dev_agent_prompt(sys_prompt)
+        sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
@@ -735,8 +774,9 @@ class GeminiCritiqueEngine:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
         if text and not text.startswith("[relieved] 喵呜！"):
-            self.context_memory.record_critique(scene, window_title, text, pet_name=pet_name)
-            self.user_profile.record_observation(scene, window_title, process_name, text, client=self)
+            said = strip_intent(text)
+            self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
+            self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
         return text
 
@@ -766,6 +806,7 @@ class GeminiCritiqueEngine:
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         sys_prompt = self._append_dev_agent_prompt(sys_prompt)
+        sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
             user_comment=user_comment,
@@ -784,8 +825,9 @@ class GeminiCritiqueEngine:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
         if text and not text.startswith("[relieved] 喵呜！"):
-            self.context_memory.record_critique(scene, window_title, text, pet_name=pet_name)
-            self.user_profile.record_observation(scene, window_title, process_name, text, client=self)
+            said = strip_intent(text)
+            self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
+            self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
         return text
 

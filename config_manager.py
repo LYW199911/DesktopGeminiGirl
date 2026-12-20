@@ -34,15 +34,18 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "voice_hotkey": "Ctrl+F1",
     "capture_mode": "primary",
     "custom_capture_rect": [],
-    "eye_tracking_enabled": False,
     "wandering_enabled": False,
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
+    "move_locked": False,  # 禁止移动：walk/fly 的设置保持不变，解锁后照旧
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
     "window_interaction_enabled": False,
     "window_carry_enabled": False,
+    "ai_intent_enabled": True,        # the model chooses where she looks / goes / what she does
+    "ai_idle_think_enabled": False,   # now and then she decides on her own (extra text-only calls)
+    "ai_idle_think_minutes": 8,
     "api_timeout": 35,
     "token_price_mode": "auto",
     "token_price_currency": "USD",
@@ -69,6 +72,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "gemini_tts_model": "gemini-3.8-flash-tts",
     "dynamic_fps": 15,
     "dynamic_idle_style": "classic",
+    "pet_headwear": "",
+    "pet_scarf": False,
+    "pet_palette": {},
     "live2d_gaze_follow": True,
     "auto_mode": True,
     "target_height": 250,
@@ -149,6 +155,15 @@ class ConfigManager:
 
     def set(self, key: str, value: Any):
         self.config[key] = value
+
+    def move_settings(self) -> Tuple[bool, bool]:
+        """(walk, fly) as chosen in the settings."""
+        legacy = bool(self.get("wandering_enabled", False))
+        return bool(self.get("walk_enabled", legacy)), bool(self.get("jetpack_fly_enabled", legacy))
+
+    def move_modes(self) -> Tuple[bool, bool]:
+        """(walk, fly) she may use right now: neither while movement is locked."""
+        return (False, False) if self.get("move_locked", False) else self.move_settings()
 
     # Startup Management (Windows Registry / macOS LaunchAgent)
     def is_autostart_enabled(self) -> bool:

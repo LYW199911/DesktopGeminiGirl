@@ -1,6 +1,5 @@
 import os
 import sys
-import shutil
 
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
@@ -53,9 +52,9 @@ if IS_MAC:
     if os.path.exists(mac_icns):
         ICON_PATH = mac_icns
     elif not os.path.exists(ICON_PATH):
-        ICON_PATH = os.path.join(ASSETS_DIR, "avatar_default.png")
+        ICON_PATH = os.path.join(ASSETS_DIR, "avatar_standing.png")
 elif not os.path.exists(ICON_PATH):
-    ICON_PATH = os.path.join(ASSETS_DIR, "avatar_default.png")
+    ICON_PATH = os.path.join(ASSETS_DIR, "avatar_standing.png")
 
 def get_asset_path(filename: str) -> str:
     return os.path.join(ASSETS_DIR, filename)

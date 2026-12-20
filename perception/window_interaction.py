@@ -92,6 +92,55 @@ def restore_moved_windows() -> int:
     return restored
 
 
+def _occluder_rect(h: int):
+    """(left, top, right, bottom) of a window you can actually see drawn on screen, else None:
+    skips hidden, minimized, cloaked, click-through / tool / no-activate windows and this app's own."""
+    try:
+        if not _user32.IsWindowVisible(h) or _user32.IsIconic(h):
+            return None
+        if _dwmapi is not None:
+            cloaked = wintypes.DWORD(0)
+            if _dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), _DWMWA_CLOAKED, ctypes.byref(cloaked),
+                                             ctypes.sizeof(cloaked)) == 0 and cloaked.value != 0:
+                return None
+        # Click-through overlays (the shell's handwriting canvas covers the whole screen),
+        # tool palettes and no-activate popups are not windows you can see sitting on top
+        if _user32.GetWindowLongW(h, _GWL_EXSTYLE) & (_WS_EX_TRANSPARENT | _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE):
+            return None
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value == CURRENT_PID:
+            return None
+        r = wintypes.RECT()
+        got = False
+        if _dwmapi is not None:
+            got = _dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), _DWMWA_EXTENDED_FRAME_BOUNDS,
+                                                ctypes.byref(r), ctypes.sizeof(r)) == 0
+        if not got and not _user32.GetWindowRect(h, ctypes.byref(r)):
+            return None
+        if r.right - r.left < 2 or r.bottom - r.top < 2:
+            return None
+        return (r.left, r.top, r.right, r.bottom)
+    except Exception:
+        return None
+
+
+def visible_fraction(rect: Dict[str, int], above) -> float:
+    """Share of `rect` (physical px) not covered by the window rects in `above`, by a 7x5 grid."""
+    hits = total = 0
+    for i in range(7):
+        x = rect["left"] + rect["width"] * (i + 0.5) / 7.0
+        for j in range(5):
+            y = rect["top"] + rect["height"] * (j + 0.5) / 5.0
+            total += 1
+            if not any(l <= x < r and t <= y < b for (l, t, r, b) in above):
+                hits += 1
+    return hits / float(total or 1)
+
+
+MIN_VISIBLE_TO_INTERACT = 0.5   # a window mostly hidden behind others (e.g. a fullscreen app) is left alone
+
+
 def list_interactable_windows(screen_geom=None, limit: int = 8) -> List[Dict[str, Any]]:
     """Enumerate visible, non-minimized, non-maximized, non-self windows (Windows)."""
     if not IS_WIN or not _user32:
@@ -99,11 +148,20 @@ def list_interactable_windows(screen_geom=None, limit: int = 8) -> List[Dict[str
         return [w] if w else []
 
     results: List[Dict[str, Any]] = []
+    above: List[tuple] = []       # windows in front of the one being looked at (EnumWindows is top-down)
     EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def _cb(hwnd, _lparam):
         if len(results) >= limit:
             return False
+        occ = _occluder_rect(int(hwnd or 0))
+        try:
+            return _consider(hwnd)
+        finally:
+            if occ is not None:
+                above.append(occ)
+
+    def _consider(hwnd):
         if not is_window_movable_win32(hwnd):
             return True
         # Skip tool windows and DWM-cloaked invisible Windows 11 UWP windows
@@ -151,6 +209,8 @@ def list_interactable_windows(screen_geom=None, limit: int = 8) -> List[Dict[str
         rect = get_window_rect(hwnd)
         if not rect or rect["width"] < 220 or rect["height"] < 140:
             return True
+        if visible_fraction(rect, above) < MIN_VISIBLE_TO_INTERACT:
+            return True              # hidden behind other windows (a fullscreen app, say)
 
         results.append({
             "hwnd": int(hwnd),
@@ -231,36 +291,12 @@ def edge_is_uncovered(hwnd: int, x0: int, x1: int, y: int) -> bool:
         h = int(h or 0)
         if h == int(hwnd):
             return False                       # everything after this is underneath it
-        try:
-            if not _user32.IsWindowVisible(h) or _user32.IsIconic(h):
-                return True
-            if _dwmapi is not None:
-                cloaked = wintypes.DWORD(0)
-                if _dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), _DWMWA_CLOAKED, ctypes.byref(cloaked),
-                                                 ctypes.sizeof(cloaked)) == 0 and cloaked.value != 0:
-                    return True
-            # Click-through overlays (the shell's handwriting canvas covers the whole screen),
-            # tool palettes and no-activate popups are not windows you can see sitting on top
-            if _user32.GetWindowLongW(h, _GWL_EXSTYLE) & (_WS_EX_TRANSPARENT | _WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE):
-                return True
-            pid = wintypes.DWORD()
-            _user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-            if pid.value == CURRENT_PID:
-                return True
-            r = wintypes.RECT()
-            got = False
-            if _dwmapi is not None:
-                got = _dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), _DWMWA_EXTENDED_FRAME_BOUNDS,
-                                                    ctypes.byref(r), ctypes.sizeof(r)) == 0
-            if not got and not _user32.GetWindowRect(h, ctypes.byref(r)):
-                return True
-            if r.right - r.left < 2 or r.bottom - r.top < 2:
-                return True
-            if r.top <= y < r.bottom and any(r.left <= x < r.right for x in xs):
+        occ = _occluder_rect(h)
+        if occ is not None:
+            l, t, r, b = occ
+            if t <= y < b and any(l <= x < r for x in xs):
                 covered[0] = True
                 return False
-        except Exception:
-            pass
         return True
 
     try:

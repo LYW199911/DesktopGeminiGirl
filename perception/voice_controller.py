@@ -78,7 +78,7 @@ class VoiceInputMixin:
             )
             self._voice_stream.start()
             self.voice_timeout_timer.start(55000)
-            self._show_voice_status(f"🎙 正在倾听… 按 {hk_label} 或松开右键即可结束并识别")
+            self._show_voice_status(f"正在倾听… 按 {hk_label} 或松开右键即可结束并识别")
             self.logger.info("语音输入开始录音。")
         except Exception as exc:
             self._voice_recording = False

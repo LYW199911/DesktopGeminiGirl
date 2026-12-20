@@ -13,13 +13,13 @@ from PyQt6.QtGui import QFont, QIcon
 try:
     from update_checker import (
         UpdateChecker, GITHUB_REPO_OWNER, GITHUB_REPO_NAME,
-        extract_update_zip, launch_auto_installer
+        extract_update_zip, launch_auto_installer, pick_platform_asset, this_machine_label
     )
     from version import VERSION
 except ImportError:
     from gemini_desktop_pet.update_checker import (
         UpdateChecker, GITHUB_REPO_OWNER, GITHUB_REPO_NAME,
-        extract_update_zip, launch_auto_installer
+        extract_update_zip, launch_auto_installer, pick_platform_asset, this_machine_label
     )
     from gemini_desktop_pet.version import VERSION
 
@@ -108,10 +108,6 @@ class UpdateDialog(QDialog):
 
         # 1. Header Card
         header = QHBoxLayout()
-        icon_lbl = QLabel("📢")
-        icon_lbl.setStyleSheet("font-size: 26px; padding-right: 6px;")
-        header.addWidget(icon_lbl)
-
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
         title_lbl = QLabel("哈Gemi 版本与更新公告中心")
@@ -176,7 +172,7 @@ class UpdateDialog(QDialog):
         self.btn_download.setEnabled(False)
         btn_bar.addWidget(self.btn_download)
 
-        self.btn_auto_update = QPushButton("⚡ 一键自动安装并重启", self)
+        self.btn_auto_update = QPushButton("一键自动安装并重启", self)
         self.btn_auto_update.clicked.connect(self._start_auto_update)
         self.btn_auto_update.setEnabled(False)
         btn_bar.addWidget(self.btn_auto_update)
@@ -206,10 +202,10 @@ class UpdateDialog(QDialog):
     def _on_check_finished(self, data: dict, is_newer: bool, err_msg: str):
         self.btn_check_again.setEnabled(True)
         if err_msg:
-            self.lbl_status.setText(f"❌ 检查更新失败: {err_msg}")
+            self.lbl_status.setText(f"检查更新失败: {err_msg}")
             self.text_browser.setHtml(f"""
                 <div style='padding:20px; color:#ff6b8b;'>
-                    <h3>⚠️ 无法连接至 GitHub Releases 检查更新</h3>
+                    <h3>无法连接至 GitHub Releases 检查更新</h3>
                     <p>错误原因: {err_msg}</p>
                     <p>请检查网络连接或稍后重试，也可以直接访问官方仓库：</p>
                     <p><a href='https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}' style='color:#ff7aa6;'>https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}</a></p>
@@ -222,46 +218,31 @@ class UpdateDialog(QDialog):
         body = data.get("body") or "暂无详细说明。"
         self.release_url = data.get("html_url", f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases")
 
-        # Find matching unified asset for download based on platform
-        self.target_asset = None
-        target_platform = "windows" if sys.platform == "win32" else "macos"
-        assets = data.get("assets", [])
-
-        # 1. Prefer unified platform asset (not tagged legacy classic-only/dynamic-only)
-        for asset in assets:
-            name_lower = asset.get("name", "").lower()
-            if target_platform in name_lower and "classic" not in name_lower and "dynamic" not in name_lower:
-                self.target_asset = asset
-                break
-
-        # 2. Otherwise match any asset for this platform
-        if not self.target_asset:
-            for asset in assets:
-                if target_platform in asset.get("name", "").lower():
-                    self.target_asset = asset
-                    break
-
-        if not self.target_asset and assets:
-            self.target_asset = assets[0]
+        # Only this machine's own package (platform, and chip on macOS); never another one's
+        self.target_asset = pick_platform_asset(data.get("assets", []))
 
         self._is_newer = is_newer
         target_display = "统一版"
         size_str = f" ({self.target_asset['size']/(1024*1024):.1f}MB)" if self.target_asset and 'size' in self.target_asset else ""
 
-        if is_newer:
-            self.lbl_status.setText(f"🎉 发现新版本: {remote_tag}！建议及时更新体验新特性~")
+        if is_newer and not self.target_asset:
+            self.lbl_status.setText(f"发现新版本: {remote_tag}！不过 {this_machine_label()} 版安装包还在上传中，过几分钟再点「重新检查」就能更新啦喵~")
+            self.btn_auto_update.setEnabled(False)
+            self.btn_download.setEnabled(False)
+        elif is_newer:
+            self.lbl_status.setText(f"发现新版本: {remote_tag}！建议及时更新体验新特性~")
             self.btn_auto_update.setEnabled(self.target_asset is not None)
             self.btn_download.setEnabled(self.target_asset is not None)
             if self.target_asset:
-                self.btn_auto_update.setText(f"⚡ 自动升级 {target_display}{size_str}")
-                self.btn_download.setText("💾 仅下载安装包")
+                self.btn_auto_update.setText(f"自动升级 {target_display}{size_str}")
+                self.btn_download.setText("仅下载安装包")
         else:
-            self.lbl_status.setText(f"✨ 当前已是最新版本 ({remote_tag}) 喵！以下为最新公告：")
+            self.lbl_status.setText(f"当前已是最新版本 ({remote_tag}) 喵！以下为最新公告：")
             self.btn_auto_update.setEnabled(self.target_asset is not None)
             self.btn_download.setEnabled(self.target_asset is not None)
             if self.target_asset:
-                self.btn_auto_update.setText(f"⚡ 一键重新安装并重启{size_str}")
-                self.btn_download.setText("💾 仅下载安装包")
+                self.btn_auto_update.setText(f"一键重新安装并重启{size_str}")
+                self.btn_download.setText("仅下载安装包")
 
         # Format markdown body to clean HTML
         html_body = self._markdown_to_html(body)
@@ -353,7 +334,7 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(False)
         self.btn_download.setEnabled(False)
         self.btn_check_again.setEnabled(False)
-        self.lbl_status.setText(f"⏳ 正在下载最新升级包 ({filename})...")
+        self.lbl_status.setText(f"正在下载最新升级包 ({filename})...")
 
         self.checker.download_asset_async(download_url, dest_dir, filename)
 
@@ -372,7 +353,7 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(False)
         self.btn_download.setEnabled(False)
         self.btn_check_again.setEnabled(False)
-        self.lbl_status.setText(f"⏳ 正在下载 {filename} 到下载文件夹，请稍候...")
+        self.lbl_status.setText(f"正在下载 {filename} 到下载文件夹，请稍候...")
 
         self.checker.download_asset_async(download_url, dest_dir, filename)
 
@@ -386,7 +367,7 @@ class UpdateDialog(QDialog):
             self.btn_auto_update.setEnabled(True)
             self.btn_download.setEnabled(True)
             self.btn_check_again.setEnabled(True)
-            self.lbl_status.setText(f"🎉 下载完成！文件已存放在: {saved_path}")
+            self.lbl_status.setText(f"下载完成！文件已存放在: {saved_path}")
 
             reply = QMessageBox.information(
                 self,
@@ -403,7 +384,7 @@ class UpdateDialog(QDialog):
             return
 
         # Auto updater workflow
-        self.lbl_status.setText("📦 正在解压新版本并准备覆盖安装，请稍候...")
+        self.lbl_status.setText("正在解压新版本并准备覆盖安装，请稍候...")
         extract_root = os.path.join(tempfile.gettempdir(), "HaGemi_Extracted")
         self.checker.extract_asset_async(saved_path, extract_root)
 
@@ -411,7 +392,7 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(True)
         self.btn_download.setEnabled(True)
         self.btn_check_again.setEnabled(True)
-        self.lbl_status.setText("✅ 安装包已解压准备就绪！")
+        self.lbl_status.setText("安装包已解压准备就绪！")
 
         if getattr(sys, 'frozen', False):
             dst_dir = os.path.dirname(sys.executable)
@@ -477,7 +458,7 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(True)
         self.btn_download.setEnabled(True)
         self.btn_check_again.setEnabled(True)
-        self.lbl_status.setText(f"❌ 解压安装包失败: {err_msg}")
+        self.lbl_status.setText(f"解压安装包失败: {err_msg}")
         QMessageBox.warning(self, "解压失败", f"解压新版本压缩包时出错: {err_msg}\n建议前往 GitHub 手动下载。")
 
     def _on_download_error(self, err_msg: str):
@@ -485,5 +466,5 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(True)
         self.btn_download.setEnabled(True)
         self.btn_check_again.setEnabled(True)
-        self.lbl_status.setText(f"❌ 下载中断: {err_msg}")
+        self.lbl_status.setText(f"下载中断: {err_msg}")
         QMessageBox.warning(self, "下载失败", f"无法直接下载该资产文件: {err_msg}\n\n建议点击【前往 GitHub 发布页】在浏览器中直接下载。")

@@ -23,13 +23,18 @@ import os
 import random
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QTransform
+from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 
-_RIG_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "live2d_rig")
+from app_paths import ASSETS_DIR
+
+_RIG_ROOT = os.path.join(ASSETS_DIR, "live2d_rig")
 PACK_DIR_V1 = os.path.join(_RIG_ROOT, "hagemi")
 PACK_DIR_V2 = os.path.join(_RIG_ROOT, "hagemi_v2")
 # Side view (3/4, facing +x) used while walking, built by tools/rig_proto/import_side_parts.py
 PACK_DIR_SIDE = os.path.join(_RIG_ROOT, "hagemi_side")
+# Whole arms (and ears, tail, seated bodies) drawn in poses the joints cannot reach, built by
+# tools/rig_proto/import_gesture_parts.py. Optional: without it the joints do their best.
+PACK_DIR_GESTURE = os.path.join(_RIG_ROOT, "hagemi_gesture")
 SIDE_ACTIONS = ("walk", "walk_slow", "ninja_run", "push_start", "push_loop", "push_end",
                 "sit_enter", "sit_loop", "sit_exit")
 # Default ground speed (canvas px/s) of the walks at the default pet size; the widget
@@ -55,6 +60,61 @@ SIT_STYLES = {
               "hand_f": 40.0, "tail": 52.0, "skirt": -44.0, "skirt_sy": 0.7, "hair": 4.0,
               "drop": 306.0, "line": 0.0},
 }
+# On the floor with her whole body below the neck swapped for a drawn one once she is down:
+# hugging her knees, or typing on a laptop. Cut from drawings made over the "floor" pose.
+SIT_STYLES["floor_hug"] = dict(SIT_STYLES["floor"], body="S:body_hug")
+SIT_STYLES["floor_laptop"] = dict(SIT_STYLES["floor"], body="S:body_laptop")
+SIT_BODY_LEAN = -0.33      # breathing lean (deg) the drawings were made at
+# Parts the drawn body replaces
+SIT_BODY_HIDES = {"arm_far", "arm_far_lower", "hand_far", "foot_far", "thigh_far", "shin_far", "foot_near",
+                  "thigh_near", "shin_near", "skirt_back", "neck", "torso", "skirt_front", "collar",
+                  "arm_near_lower", "arm_near_upper", "hand_near"}
+# Gestures: the drawn arm for each side ("both": one drawing of both arms); where it is layered
+# ("mid": behind the head and the side locks, "top": in front of everything); how far the jointed
+# arm swings out toward it before the swap (deg); how much it rides with the head (0 body, 1 head).
+GESTURES = {
+    "wave": {"L": "wave_L", "slot": "top", "swing": 60.0, "head": 0.0},
+    "cheer": {"L": "cheer_L", "R": "cheer_R", "slot": "mid", "swing": 80.0, "head": 0.0},
+    "hips": {"L": "hip_L", "R": "hip_R", "slot": "mid", "swing": 22.0, "head": 0.0},
+    "heart": {"both": "heart", "slot": "mid", "swing": 22.0, "head": 0.0},
+    "chin": {"R": "chin_R", "slot": "top", "swing": 35.0, "head": 0.55},
+    "shy": {"L": "shy_L", "R": "shy_R", "slot": "top", "swing": 35.0, "head": 0.6},
+    "point": {"R": "point_R", "slot": "mid", "swing": 60.0, "head": 0.0},
+    "rps": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0},
+    "rub": {"R": "rub_R", "slot": "top", "swing": 35.0, "head": 0.8},
+    "cover": {"L": "cover_L", "R": "cover_R", "slot": "top", "swing": 35.0, "head": 0.85},
+    "goggles": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0},
+    "poke": {"R": "poke_R", "slot": "top", "swing": 55.0, "head": 0.0},
+    # Holding something: "both hands" props sit between her fists, the others stick out of one fist
+    "sign": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:sign", 432.0, 566.0)},
+    "game": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:gamepad", 432.0, 662.0)},
+    "read": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:diary", 432.0, 652.0)},
+    "popcorn": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:popcorn", 432.0, 660.0)},
+    "tea": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:cup", 440.0, 655.0)},
+    "fish": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:fish", 432.0, 645.0)},
+    "flag": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0, "prop": ("P:flag", 0.0, 0.0)},
+    "inspect": {"R": "rock_R", "slot": "top", "swing": 50.0, "head": 0.0, "prop": ("P:magnifier", 0.0, 0.0)},
+}
+# What she can wear: head item -> (front layer it is drawn before, side layer it is drawn before).
+# The nightcap goes behind ears and hair, the rest sits on top. The scarf is worn with any of them.
+HEADWEAR = {"nightcap": ("head_fin_R", "ear_far"), "hat_birthday": ("ahoge", "hair_bun_near"),
+            "hat_santa": ("ahoge", "hair_bun_near"), "headphones": ("ahoge", "hair_clip_star")}
+# Props with a handle: the point of the drawing she grips, the turn (deg) that lines its handle up
+# with the hollow of the fist (which leans 12 deg to her right), flipped or not
+FIST = (277.0, 600.0)                 # middle of the hollow in "rock_R"
+GRIPS = {"P:magnifier": (-45.0, 46.0, -46.0, False), "P:flag": (40.0, 62.0, -20.0, True)}
+SIGN_TEXTS = ("喵~", "加油!", "摸鱼中", "看我!", "休息一下")
+# Jetpack: hover height, when the engines catch and when her soles touch down again, nozzles (canvas)
+FLY_HOP = 46.0
+JET_IGNITE, JET_LIFT, JET_TOUCH = 1.25, 1.65, 0.62
+# (x, y, angle): the fire splays away from her legs and skirt
+JET_NOZZLES = {"front": ((252.0, 752.0, 7.0), (612.0, 752.0, -7.0)), "side": ((282.0, 752.0, 17.0),)}
+JET_WIDE = 1.26                       # front: the rockets stand out past her sleeves
+JET_BACK = -56.0                      # side: the pack sits further off her back
+HANDS_FACE, HANDS_CHEST = 418.0, 655.0   # rows of her hands when she holds the goggles there
+RPS_SHOW = 1.5                        # rock-paper-scissors: when the hand is shown
+SNEEZE_AT = 1.15
+GESTURE_IN, GESTURE_OUT = 0.24, 0.2   # seconds to swing into / out of a gesture
 # 3/4 face (side pack): the near eye is narrowed toward its outer corner so it reads as turned,
 # the irises follow the gaze inside the eye whites (the far one barely moves sideways), and the
 # closed "w" mouth is foreshortened: near lobe full size, far lobe narrowed to SIDE_MOUTH_FAR.
@@ -96,15 +156,22 @@ EXPRESSIONS = {
     "shock": {"eye": "shock", "mouth": "shock", "brow": "up", "sweat": 1.0},
     "surprised": {"eye": None, "iris": "small", "mouth": "o", "brow": "up"},
     "worry": {"eye": None, "mouth": "pout", "brow": "worry", "sweat": 1.0},
-    "angry": {"eye": "half", "mouth": "pout", "brow": "angry"},
-    "sleepy": {"eye": "half", "mouth": None, "brow": None},
-    "shy": {"eye": "half", "mouth": "pout", "brow": "worry", "blush": 1.0},
+    "angry": {"eye": None, "mouth": "pout", "brow": "angry"},
+    "sleepy": {"eye": None, "mouth": None, "brow": None},
+    "shy": {"eye": None, "mouth": "pout", "brow": "worry", "blush": 1.0},
 }
+# Expressions with lowered lids: how open the eyes stay (the lid itself moves, see _lid_frame)
+EXPRESSIONS["cry"] = {"eye": None, "mouth": "cry", "brow": "worry", "blush": 0.8}
+EXPRESSIONS["sneeze"] = {"eye": "squeeze", "mouth": "sneeze", "brow": None, "blush": 0.8}
+EXPRESSIONS["drowsy"] = {"eye": None, "mouth": None, "brow": None}
+LID_OPEN = {"cry": 0.72, "drowsy": 0.45, "sleepy": 0.5, "angry": 0.66, "shy": 0.62, "effort": 0.6, "helpless": 0.68}
+LID_LEVELS = 24                        # steps between open and shut (cached per eye)
+BLINK_DUR = 0.2
 EXPRESSIONS["think"] = {"eye": None, "mouth": "pout", "brow": None}
 EXPRESSIONS["yawn"] = {"eye": None, "mouth": "o", "brow": None}
 EXPRESSIONS["asleep"] = {"eye": None, "mouth": None, "brow": None}
-EXPRESSIONS["effort"] = {"eye": "half", "mouth": "pout", "brow": "angry", "sweat": 1.0}
-EXPRESSIONS["helpless"] = {"eye": "half", "mouth": "pout", "brow": "worry", "sweat": 1.0}
+EXPRESSIONS["effort"] = {"eye": None, "mouth": "pout", "brow": "angry", "sweat": 1.0}
+EXPRESSIONS["helpless"] = {"eye": None, "mouth": "pout", "brow": "worry", "sweat": 1.0}
 VISEMES = ("a", "o", "e", "i", "u")
 
 # Actions the rig can play instead of the old frame packs: name -> length in seconds
@@ -114,7 +181,11 @@ ACTIONS = {"idle": None, "happy": 2.2, "shocked": 1.9, "thinking": None, "dangli
            "walk": None, "walk_slow": None, "ninja_run": None,
            "sleep_enter": 2.8, "sleep_loop": None, "sleep_wake": 2.2,
            "push_start": 1.4, "push_loop": None, "push_end": 1.3,
-           "sit_enter": 0.9, "sit_loop": None, "sit_exit": 0.7}
+           "sit_enter": 0.9, "sit_loop": None, "sit_exit": 0.7,
+           "wave": 2.4, "hips": 2.8, "heart": 2.8, "shy": 3.0, "point": 2.4,
+           "jetpack_start": 2.5, "jetpack_fly": None, "jetpack_end": 2.6,
+           "rps": 3.6, "rub_eye": 2.8, "hide": 3.4, "poke": 2.2, "cry": 4.5, "sneeze": 2.6,
+           "sign": 6.0, "game": 12.0, "read": 12.0, "popcorn": 10.0, "tea": 9.0, "fish": 6.0, "flag": 4.0, "inspect": 5.0}
 # Peek: horizontal body offsets (canvas px). The old peek packs put the body centre at logical
 # x 570 while peeking and 532 when coming out (see dynamic_pet_widget), i.e. this many canvas px
 # right of the idle centre at the pet's 301 px / 1086 canvas px scale.
@@ -172,6 +243,44 @@ def _about(px: float, py: float, rot: float = 0.0, sx: float = 1.0, sy: float = 
 
 def _move(dx: float, dy: float) -> QTransform:
     return QTransform.fromTranslate(dx, dy)
+
+
+def _mix(a: QTransform, b: QTransform, k: float) -> QTransform:
+    """Transform part of the way (k) from a to b; fine for the few degrees the head moves."""
+    if k <= 0.0:
+        return a
+    def m(f):
+        return f(a) + (f(b) - f(a)) * k
+    return QTransform(m(QTransform.m11), m(QTransform.m12), m(QTransform.m21), m(QTransform.m22),
+                      m(QTransform.dx), m(QTransform.dy))
+
+
+class _Swap:
+    """Eases between drawings: `name` is the one being shown, `k` (0..1) how far it is in. A change
+    first takes the current drawing out, then brings the new one in."""
+
+    __slots__ = ("name", "k")
+
+    def __init__(self):
+        self.name, self.k = None, 0.0
+
+    def step(self, want, dt: float, t_in: float = GESTURE_IN, t_out: float = GESTURE_OUT):
+        if self.name is not None and want != self.name:
+            self.k = max(0.0, self.k - dt / t_out)
+            if self.k <= 0.0:
+                self.name = None
+        if self.name is None and want is not None:
+            self.name, self.k = want, 0.0
+        if self.name is not None and want == self.name:
+            self.k = min(1.0, self.k + dt / t_in)
+
+    def new(self) -> float:
+        """Opacity of the swapped-in drawing. It is solid before the old one starts to go, so she
+        is never see-through in between."""
+        return _ease((self.k - 0.35) / 0.2) if self.name is not None else 0.0
+
+    def old(self) -> float:
+        return 1.0 - _ease((self.k - 0.5) / 0.15) if self.name is not None else 1.0
 
 
 
@@ -330,6 +439,30 @@ def _smooth(cur: float, target: float, rate: float, dt: float) -> float:
     return cur + (target - cur) * (1.0 - math.exp(-rate * dt))
 
 
+# Changing action eases from the pose she was in (as shown, so an interrupted blend carries on
+# smoothly) to the new action's pose over this long (s). Startles stay snappy.
+POSE_BLEND = {"shocked": 0.08, "dangling": 0.12, "happy": 0.16, "sleep_enter": 0.45, "sleep_wake": 0.3}
+POSE_BLEND_DEFAULT = 0.3
+_BLEND_SCALARS = ("hop", "squash", "lean", "tilt", "plant", "tail_amp", "tail_freq", "ear", "closed", "fly")
+_BLEND_PAIRS = ("legs", "lift")
+# Turning between the front and the side view: both views squeeze toward the body's centre
+# line and cross-fade around the midpoint, with a small dip, like a quick turn on the spot.
+TURN_DUR = 0.3
+TURN_SQUEEZE = 0.42
+TURN_DIP = 0.018
+
+
+def _blend_pose(src: dict, dst: dict, w: float) -> dict:
+    """dst with its continuous joint values moved back toward src by (1 - w)."""
+    out = dict(dst)
+    for k in _BLEND_SCALARS:
+        out[k] = src[k] + (dst[k] - src[k]) * w
+    for k in _BLEND_PAIRS:
+        out[k] = tuple(a + (b - a) * w for a, b in zip(src[k], dst[k]))
+    out["arm"] = {s: tuple(a + (b - a) * w for a, b in zip(src["arm"][s], dst["arm"][s])) for s in ("L", "R")}
+    return out
+
+
 class HagemiRig:
     def __init__(self, pack_dir: str = PACK_DIR_DEFAULT):
         with open(os.path.join(pack_dir, "rig.json"), encoding="utf-8") as f:
@@ -353,6 +486,16 @@ class HagemiRig:
             self.side_order = [p["id"] for p in sorted(self.side["parts"], key=lambda p: p["zIndex"])]
             for pid in self.side_order:
                 self._paths["S:" + pid] = os.path.join(side_dir, "parts", pid + ".png")
+        # Gesture pack: texture cache keys "G:<id>"
+        self.gest = {}
+        gest_dir = os.path.join(os.path.dirname(pack_dir), "hagemi_gesture")
+        if "leg_L" in self.parts and os.path.exists(os.path.join(gest_dir, "rig.json")):
+            with open(os.path.join(gest_dir, "rig.json"), encoding="utf-8") as f:
+                for part in json.load(f)["parts"]:
+                    path = os.path.join(gest_dir, "parts", part["file"] + ".png")
+                    if os.path.exists(path):
+                        self.gest[part["id"]] = part
+                        self._paths["G:" + part["id"]] = path
         self._walk_ph = 0.0
         self._walk_speed = 0.0
         self.ground_speed = 0.0        # canvas px/s the window is moving (set by the widget)
@@ -367,7 +510,10 @@ class HagemiRig:
         self.talk_level = 0.0          # 0..1 mouth opening request
         self.facing_left = False
         self._iris_small_k = 0.0       # 0 normal iris -> 1 shrunk (surprised), eased both ways
-        self._eye_ov_k = 0.0           # cross-fade to a whole-eye override (shock, half...)
+        self._lid_expr = 1.0           # lid height asked for by the expression (LID_OPEN), eased
+        self._arc_k = 0.0              # 0..1 open eye -> lids shut -> smiling arcs
+        self.lid = 1.0                 # resulting openness: blink, expression, sleep and smile
+        self._eye_ov_k = 0.0           # fade of a whole-eye drawing over the eye (shock)
         self._eye_ov_last = None
         self.sit_style = "edge"        # "edge" (window edge, legs dangling) or "floor" (legs out flat)
         self.sit_line = FEET_Y         # canvas row of what she sits on (see SIT_STYLES)
@@ -419,6 +565,34 @@ class HagemiRig:
         self._side_settle_dur = 0.44
         self._side_settle_from_ninja = False
         self.pose = self._rest_pose()
+        self._blend_from = None        # pose shown when the action last changed
+        self._blend_t = 0.0
+        self._blend_dur = POSE_BLEND_DEFAULT
+        self._view = "front"           # view being turned to (or shown)
+        self._turn_u = 1.0             # 0..1 progress of the turn into _view; 1 = not turning
+        self._side_still = False       # draw the side view standing still (turning away from it)
+        self._gesture = _Swap()        # arm drawing (GESTURES key)
+        self._ear_shape = _Swap()      # "flat" / "droop"
+        self._puff = _Swap()           # bristling tail
+        self._sit_body = _Swap()       # drawn seated body
+        self.headwear = None           # key of HEADWEAR, or None
+        self.scarf = False
+        self.sleep_cap = True          # puts the nightcap on by herself while asleep
+        self._hat = _Swap()            # headwear being shown
+        self._scarf = _Swap()
+        self.sign_text = ""            # what the sign says (empty: one of SIGN_TEXTS)
+        self._rps = "rock"             # what she will show this round
+        self.fly_v = (0.0, 0.0)        # flying speed (forward, up), each about -1..1, set by the widget
+        self.fly_carry = False         # flying with a window held over her head
+        self._fv = [0.0, 0.0]          # the same, smoothed
+        self._fly_side = False         # flying mostly sideways: shown side-on
+        self._jet = _Swap()            # jetpack on her back
+        self._goggles = 0.0            # eased pose["goggles"]
+        self._gog_at = 0.0             # where they are: 0 on her eyes, 1 held at her chest
+        self._thrust = 0.0
+        self.palette = {}              # colour group -> "#rrggbb" or "rgb" (see rig_palette)
+        self._tints = {}               # (texture key, mirrored) -> rig_palette.Tint
+        self._frame = 0                # frames painted (the rainbow repaints half the parts in each)
         self._fx_src = {}
         self._fx_pix = {}
         self._load_images()
@@ -430,8 +604,9 @@ class HagemiRig:
             if img.isNull():
                 raise FileNotFoundError(pid)
             self._src[pid] = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-        fx_dir = os.path.join(self.pack_dir, "fx")
-        if os.path.isdir(fx_dir):
+        for fx_dir in (os.path.join(self.pack_dir, "fx"), os.path.join(os.path.dirname(self.pack_dir), "hagemi_gesture", "fx")):
+            if not os.path.isdir(fx_dir):
+                continue
             for fn in os.listdir(fx_dir):
                 if fn.endswith(".png"):
                     img = QImage(os.path.join(fx_dir, fn))
@@ -480,6 +655,9 @@ class HagemiRig:
                     self._pix_swap[pid] = QPixmap.fromImage(_recolor_iris_pixels(iris_img[pid], iris_img[own], iris_img[ref]))
                 except Exception as e:
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
+        self._tints.clear()
+        if self.palette:
+            self._apply_palette()
         self._src.clear()  # keep only the display-sized copies in memory
         self._eye_buf.clear()
         self._fx_pix.clear()
@@ -489,6 +667,53 @@ class HagemiRig:
             if name in FX_HALO:
                 img = _with_halo(img, max(2, round(fx_px * 0.05)))
             self._fx_pix[name] = QPixmap.fromImage(img)
+
+    # ------------------------------------------------------------------ colours
+    def set_palette(self, palette):
+        """{"hair" | "eye_R" | "eye_L" | "clothes": "#rrggbb" or "rgb"}; left out: as drawn."""
+        from ui.rig_palette import clean
+        new = clean(palette)
+        if new != self.palette:
+            self.palette = new
+            if self._pix:
+                self._apply_palette()
+
+    def _apply_palette(self):
+        from ui.rig_palette import RGB, Tint, group_of, other_eye
+        try:
+            for mirrored, table in ((False, self._pix), (True, self._pix_swap)):
+                for pid in table:
+                    own = group_of(pid)
+                    group = other_eye(own) if mirrored else own
+                    colour, tint = self.palette.get(group), self._tints.get((pid, mirrored))
+                    if colour is None:
+                        if tint is not None:
+                            table[pid] = tint.original
+                            del self._tints[(pid, mirrored)]
+                        continue
+                    if tint is None:
+                        r = self._part_rect(pid)
+                        tint = Tint(table[pid], group, "iris" in pid, r.y(), r.height())
+                        self._tints[(pid, mirrored)] = tint
+                    table[pid] = tint.rainbow(self._rgb_phase()) if colour == RGB else tint.solid(colour)
+        except Exception as e:  # colours are cosmetic; never let them break the rig
+            print(f"[Live2DRig] recolouring failed: {e}")
+
+    def _rgb_phase(self) -> float:
+        from ui.rig_palette import RGB_PERIOD
+        return self.t / RGB_PERIOD
+
+    def _texture(self, pid: str) -> QPixmap:
+        """Texture to draw now: mirrored eye colours, and the rainbow moved on if it is due."""
+        mirrored = self.facing_left and pid in self._pix_swap
+        table = self._pix_swap if mirrored else self._pix
+        tint = self._tints.get((pid, mirrored)) if self._tints else None
+        if tint is not None and tint.phase is not None:
+            phase = self._rgb_phase()
+            # Every other frame, half the parts each: one frame apart is far too little to see
+            if phase != tint.phase and ((self._frame + len(pid)) % 2 == 0 or abs(phase - tint.phase) > 0.006):
+                table[pid] = tint.rainbow(phase)
+        return table[pid]
 
     def texture_bytes(self) -> int:
         return sum(p.width() * p.height() * 4 for p in list(self._pix.values()) + list(self._fx_pix.values()))
@@ -511,15 +736,30 @@ class HagemiRig:
             elif name in SIDE_ACTIONS:
                 self._side_settle_t = 0.0
             # otherwise a settle already under way (idle -> thinking mid-brake) carries on
+            if self.action == "dangling" and not name.startswith("sleep") and self._blink_t < 0:
+                self._blink_t = 0.0             # put down: one blink, then the eyes open wide again
+                self._double_blink = False
+            self._blend_from = self.pose
+            self._blend_t = 0.0
+            self._blend_dur = POSE_BLEND.get(name, POSE_BLEND_DEFAULT)
             self.action = name
             self.action_t = 0.0
+            if name == "jetpack_start":
+                self._fly_side = False
+            if name == "rps":
+                self._rps = random.choice(("rock", "paper", "scissors"))
+            elif name == "sign" and not self.sign_text:
+                self.sign_text = random.choice(SIGN_TEXTS)
 
     @staticmethod
     def _rest_pose() -> dict:
         return {"dx": 0.0, "hop": 0.0, "squash": 0.0, "lean": 0.0, "tilt": 0.0,
                 "arm": {"L": (0.0, 0.0, 0.0), "R": (0.0, 0.0, 0.0)},  # (raise outward, elbow, wrist) deg
                 "legs": (0.0, 0.0), "lift": (0.0, 0.0), "plant": 0.0, "side": False, "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
-                "expr": None, "gaze": None, "gaze_c": None, "closed": 0.0, "fx": [], "push": None, "sit": None}
+                "expr": None, "gaze": None, "gaze_c": None, "closed": 0.0, "fx": [], "push": None, "sit": None,
+                "gesture": None, "ears": None, "puff": False,
+                # jetpack: how airborne, pack on, goggles (0 / 1) and where (see _gog_at), fire, smoke puffs
+                "fly": 0.0, "jet": False, "goggles": 0.0, "gog_at": None, "thrust": 0.0, "smoke": []}
 
     def _sleep_carry(self, p: dict, k: float):
         """Carried while asleep: the dangling sway, but limp and slow, and she stays asleep."""
@@ -555,6 +795,8 @@ class HagemiRig:
             wave = math.sin(u * 13.0)
             p["arm"] = {"L": (60.0 * env, -25.0 * env, 12.0 * wave * env),
                         "R": (60.0 * env, -25.0 * env, -12.0 * wave * env)}
+            if 0.05 < u < 1.95:
+                p["gesture"] = "cheer"
             p["legs"] = (-spread, spread)   # closed on takeoff/landing, open in mid-air
             p["tail_amp"], p["tail_freq"] = 1.0 + 1.3 * env, 1.0 + 1.6 * env
             p["ear"] = -6.0 * env
@@ -576,16 +818,23 @@ class HagemiRig:
             p["tail_amp"], p["tail_freq"] = 0.35, 2.5
             p["ear"] = -14.0 * jolt * (1.0 - 0.5 * settle)
             p["expr"] = "shock"
+            p["ears"], p["puff"] = "flat", True
             pop = _ease(u / 0.15) * _ease((1.9 - u) / 0.3)
             p["fx"] = [("fx_exclaim", 610.0, 150.0 - 10.0 * _ease(u / 0.2), pop, 0.6 + 0.5 * _ease(u / 0.12))]
         elif a == "thinking":
             env = _ease(u / 0.4)
             p["tilt"] = 7.0 * env
             p["lean"] = 1.2 * math.sin(t * 0.9) * env
-            # Arms sit behind the torso, so a hand-to-chin pose would vanish: one hand lifts
-            # a little at the side instead, tapping slowly.
-            p["arm"] = {"L": (6.0 * env, 0.0, 0.0),
-                        "R": (14.0 * env, -38.0 * env, (-14.0 + 6.0 * math.sin(t * 3.0)) * env)}
+            if "chin_R" in self.gest:
+                # Chin in her hand, head leaning onto it
+                p["gesture"] = "chin"
+                p["tilt"] = (-4.0 + 1.5 * math.sin(t * 0.9)) * env
+                p["arm"] = {"L": (6.0 * env, 0.0, 0.0), "R": (0.0, 0.0, 0.0)}
+            else:
+                # The jointed arms sit behind the torso, so a hand-to-chin pose would vanish: one
+                # hand lifts a little at the side instead, tapping slowly.
+                p["arm"] = {"L": (6.0 * env, 0.0, 0.0),
+                            "R": (14.0 * env, -38.0 * env, (-14.0 + 6.0 * math.sin(t * 3.0)) * env)}
             p["tail_amp"], p["tail_freq"] = 0.7, 0.7
             p["expr"] = "think"
             # Eyes follow the cursor while it moves; otherwise she looks up, lost in thought
@@ -604,6 +853,7 @@ class HagemiRig:
             p["squash"] = -0.010 * env  # gentle hanging stretch without thinning chibi proportions
             p["tail_amp"], p["tail_freq"] = 1.6, 1.8
             p["ear"] = 8.0 * env
+            p["ears"] = "droop"
             p["expr"] = "helpless"
         elif a == "peek_enter":
             if u < 1.1:
@@ -694,6 +944,53 @@ class HagemiRig:
             p["squash"] = -0.03 * stretch
             p["ear"] = 10.0 * (1.0 - wake) - 6.0 * stretch
             p["expr"] = "happy" if stretch > 0.4 else None
+            if stretch > 0.25:
+                p["gesture"] = "cheer"
+        elif a in ("wave", "hips", "heart", "shy", "point"):
+            # Held gestures: the drawn arms do the work, the body adds a little life
+            length = ACTIONS[a]
+            env = _ease(u / 0.3) * _ease((length - u) / 0.35)
+            p["gesture"] = a if u < length - GESTURE_OUT - 0.05 else None
+            if a == "wave":
+                p["tilt"] = 4.0 * env
+                p["arm"]["L"] = (40.0 * env, -20.0 * env, 14.0 * math.sin(u * 11.0) * env)
+                p["squash"] = -0.012 * env * abs(math.sin(u * 5.5))
+                p["tail_amp"], p["tail_freq"] = 1.0 + 0.8 * env, 1.0 + env
+                p["expr"] = "happy" if 0.2 < u < length - 0.4 else None
+            elif a == "hips":
+                p["lean"] = -1.5 * env
+                p["tilt"] = -4.0 * env
+                p["squash"] = -0.02 * env * _ease(u / 0.4) + 0.03 * max(0.0, 1.0 - abs(u - 0.25) / 0.15)
+                p["tail_amp"], p["tail_freq"] = 1.5, 1.5
+                p["ear"] = -5.0 * env
+            elif a == "heart":
+                beat = max(0.0, math.sin(u * 7.0)) ** 2
+                p["tilt"] = 5.0 * math.sin(u * 2.2) * env
+                p["squash"] = -0.012 * beat * env
+                p["expr"] = "happy" if 0.2 < u < length - 0.4 else None
+                p["tail_amp"], p["tail_freq"] = 1.6, 1.8
+                for i_, (x_, d_) in enumerate(((190.0, 0.4), (680.0, 0.8), (250.0, 1.25))):
+                    v = (u - d_) / 1.15
+                    if 0.0 < v < 1.0:
+                        p["fx"].append(("fx_heart", x_ + 16.0 * math.sin(v * 6.0 + i_), 560.0 - 300.0 * v,
+                                        _ease(v / 0.15) * _ease((1.0 - v) / 0.4), 0.45 + 0.3 * v))
+            elif a == "shy":
+                p["tilt"] = 4.0 * math.sin(u * 4.2) * env
+                p["lean"] = 1.2 * math.sin(u * 4.2 + 0.6) * env
+                p["squash"] = 0.018 * env
+                p["expr"] = "shy"
+                p["ears"] = "droop"
+                p["tail_amp"], p["tail_freq"] = 1.3, 2.0
+            else:
+                p["lean"] = -2.0 * env
+                p["tilt"] = -3.0 * env
+                p["gaze_c"] = (-0.85, 0.0) if 0.1 < u < length - 0.3 else None
+                p["ear"] = -6.0 * env
+        elif a in ("rps", "rub_eye", "hide", "poke", "cry", "sneeze", "sign", "game", "read", "popcorn", "tea", "fish",
+                   "flag", "inspect"):
+            self._second_batch_pose(a, u, t, p)
+        elif a in ("jetpack_start", "jetpack_fly", "jetpack_end"):
+            self._jetpack_pose(a, u, t, p)
         elif a in ("push_start", "push_loop", "push_end"):
             # She faces the window (canvas +x), leans in and holds out the arm on that side.
             if a == "push_start":
@@ -733,7 +1030,191 @@ class HagemiRig:
             p["side"] = self.side is not None
             p["sit"] = k
             p["tail_amp"], p["tail_freq"] = 0.6, 0.6
+            if a == "sit_loop" and self._sit_body.name == "S:body_laptop":
+                p["gaze_c"] = (0.75, -0.55)      # eyes on the screen
+            elif a == "sit_loop" and self._sit_body.name == "S:body_hug":
+                p["ears"] = "droop"
         return p
+
+    def _jetpack_pose(self, a: str, u: float, t: float, p: dict):
+        """Goggles down, ignition and lift-off; flying; touch-down and packing up."""
+        def puffs(x, y, t0, dur, size, seed):
+            v = (u - t0) / dur
+            if 0.0 < v < 1.0:
+                p["smoke"].append((x, y, v, size, seed))
+        vx, vy = self._fv
+        if a == "jetpack_start":
+            p["jet"] = u > 0.12
+            # Goggles held at her chest, then lifted to her eyes
+            p["goggles"] = 1.0 if u > 0.3 else 0.0
+            p["gog_at"] = 1.0 - _ease((u - 0.55) / 0.32)
+            if 0.12 < u < 0.98:
+                p["gesture"] = "goggles"
+            p["closed"] = _ease((u - 0.6) / 0.12) * _ease((0.98 - u) / 0.14)
+            up = _ease((u - JET_LIFT) / 0.7)
+            crouch = _ease((u - 1.15) / 0.3) * (1.0 - _ease((u - JET_LIFT) / 0.15))
+            p["hop"] = FLY_HOP * up
+            p["fly"] = up
+            p["squash"] = 0.05 * crouch + 0.03 * max(0.0, 1.0 - abs(u - 0.2) / 0.1) \
+                - 0.035 * max(0.0, 1.0 - abs(u - JET_LIFT - 0.2) / 0.2)
+            shake = _ease((u - JET_IGNITE) / 0.1) * (1.0 - up)
+            p["dx"] = 2.0 * math.sin(u * 71.0) * shake
+            p["thrust"] = (0.0 if u < JET_IGNITE else 0.22 + 0.08 * math.sin(u * 40.0) if u < JET_LIFT
+                           else 1.0 - 0.35 * _ease((u - JET_LIFT - 0.35) / 0.4))
+            p["arm"] = {s: (24.0 * _ease((u - 1.1) / 0.4), -8.0 * up, 0.0) for s in ("L", "R")}
+            p["gaze"] = (0.0, 0.7) if u > 1.1 else (0.0, 0.0)
+            p["ear"] = -6.0 * up
+            for i in range(7):
+                side = -1.0 if i % 2 else 1.0
+                puffs(432.0 + side * (150.0 + 34.0 * (i // 2)), FEET_Y - 14.0, JET_IGNITE + 0.09 * i, 0.95, 1.5 + 0.15 * i, i * 1.3)
+        elif a == "jetpack_fly":
+            side = (abs(vx) > (0.4 if self._fly_side else 0.6) * math.hypot(vx, vy) and math.hypot(vx, vy) > 0.15
+                    and self.side is not None and not self.fly_carry)
+            self._fly_side = side
+            p["side"] = side
+            p["fly"], p["jet"], p["goggles"], p["gog_at"] = 1.0, True, 1.0, 0.0
+            p["hop"] = FLY_HOP + 9.0 * math.sin(t * 2.7)
+            p["thrust"] = max(0.28, min(1.0, 0.62 + 0.38 * vy + 0.12 * abs(vx) + 0.05 * math.sin(t * 5.3)))
+            p["lean"] = 9.0 * vx + 1.2 * math.sin(t * 1.9)
+            out = 26.0 - 14.0 * vy + 5.0 * math.sin(t * 3.1)
+            p["arm"] = {"L": (out, -10.0, 6.0 * math.sin(t * 4.0)), "R": (out + 4.0 * math.sin(t * 2.3), -10.0, -6.0 * math.sin(t * 4.0))}
+            if self.fly_carry:
+                p["gesture"] = "cheer"                       # both hands up, under the window
+            kick = math.sin(t * 3.6)
+            p["legs"] = (-3.5 - 2.5 * kick, 3.5 - 2.5 * kick)
+            p["lift"] = (12.0 + 9.0 * kick, 12.0 - 9.0 * kick)
+            p["tilt"] = 2.0 * math.sin(t * 1.6)
+            p["gaze_c"] = (0.7 * min(1.0, abs(vx) * 1.4), 0.65 * vy)
+            p["tail_amp"], p["tail_freq"] = 1.3, 1.6
+            p["ear"] = -8.0 * max(0.0, vy) + 8.0 * max(0.0, -vy)
+        else:
+            down = _ease(u / JET_TOUCH)
+            p["hop"] = FLY_HOP * (1.0 - down)
+            p["fly"] = 1.0 - down
+            p["thrust"] = (0.55 - 0.2 * down) * (1.0 - _ease((u - JET_TOUCH) / 0.18))
+            p["squash"] = 0.07 * max(0.0, 1.0 - abs(u - JET_TOUCH - 0.08) / 0.13)
+            p["arm"] = {s: (26.0 * (1.0 - _ease((u - JET_TOUCH) / 0.3)), 0.0, 0.0) for s in ("L", "R")}
+            # Takes the goggles in both hands, pulls them down off her face and puts them away
+            if 0.8 < u < 1.85:
+                p["gesture"] = "goggles"
+            p["gog_at"] = _ease((u - 1.14) / 0.34)
+            p["goggles"] = 1.0 if u < 1.66 else 0.0
+            p["closed"] = _ease((u - 1.08) / 0.1) * _ease((1.5 - u) / 0.14)
+            p["tilt"] = -2.5 * math.sin(math.pi * max(0.0, min(1.0, (u - 1.1) / 0.45)))
+            if p["gog_at"] > 0.9:
+                p["gaze"] = (0.0, -0.7)
+            p["jet"] = u < 1.72
+            if u < JET_TOUCH:
+                p["gaze"] = (0.0, -0.4)
+            p["expr"] = "happy" if 1.85 < u < 2.4 else None
+            for i in range(6):
+                side = -1.0 if i % 2 else 1.0
+                puffs(432.0 + side * (130.0 + 34.0 * (i // 2)), FEET_Y - 14.0, JET_TOUCH - 0.2 + 0.07 * i, 0.85, 1.3 + 0.12 * i, i * 1.7)
+            for i, x in enumerate((245.0, 619.0)):           # the pack goes up in a puff
+                puffs(x, 640.0, 1.67 + 0.05 * i, 0.65, 1.9, 4.0 + i)
+
+    def _second_batch_pose(self, a: str, u: float, t: float, p: dict):
+        """Games, faces and things she holds (drawn arms and props, see GESTURES)."""
+        length = ACTIONS[a]
+        env = _ease(u / 0.3) * _ease((length - u) / 0.35)
+        if u < length - GESTURE_OUT - 0.05:
+            p["gesture"] = {"rub_eye": "rub", "hide": "cover", "cry": None, "sneeze": None}.get(a, a)
+
+        def rise(name, x, y, t0, dur, size):
+            v = (u - t0) / dur
+            if 0.0 < v < 1.0:
+                p["fx"].append((name, x, y - 60.0 * v, _ease(v / 0.15) * _ease((1.0 - v) / 0.3), size))
+        if a == "rps":
+            # Three shakes, then she shows her hand
+            if u < RPS_SHOW:
+                p["hop"] = 7.0 * max(0.0, -math.sin(u / RPS_SHOW * 3.0 * 2 * math.pi)) * env
+                p["tilt"] = 2.0 * math.sin(u * 5.0) * env
+            else:
+                k = _ease((u - RPS_SHOW) / 0.15)
+                p["lean"] = 2.0 * k * env
+                p["tilt"] = -5.0 * k * env
+                p["expr"] = "happy" if 0.5 < u - RPS_SHOW and u < length - 0.4 else None
+            p["tail_amp"], p["tail_freq"] = 1.5, 1.8
+        elif a == "rub_eye":
+            p["tilt"] = (-4.0 + 1.5 * math.sin(u * 9.0)) * env
+            p["expr"] = "drowsy"
+            p["closed"] = 0.5 * env
+            p["ears"] = "droop"
+            p["tail_amp"], p["tail_freq"] = 0.5, 0.6
+        elif a == "hide":
+            look = _ease((u - 1.9) / 0.25) * _ease((length - u) / 0.3)      # then a peek between the hands
+            p["tilt"] = 2.5 * math.sin(u * 3.5) * env
+            p["squash"] = 0.02 * env * (1.0 - look)
+            p["closed"] = 0.0 if u > 1.7 else _ease(u / 0.2)
+            p["ears"] = "droop" if look < 0.5 else None
+            p["tail_amp"], p["tail_freq"] = 1.3, 1.8
+        elif a == "poke":
+            jab = max(0.0, math.sin(u * 9.5)) ** 2 * env
+            p["lean"] = 1.5 * jab
+            p["squash"] = 0.012 * jab
+            p["gaze"] = (0.0, 0.0)
+            p["ear"] = -6.0 * jab
+        elif a == "cry":
+            p["expr"] = "cry"
+            p["ears"] = "droop"
+            p["tilt"] = 3.0 * math.sin(u * 2.2) * env
+            p["squash"] = (0.015 + 0.01 * max(0.0, math.sin(u * 7.5))) * env        # sobs
+            p["gaze"] = (0.0, -0.35)
+            p["tail_amp"], p["tail_freq"] = 0.4, 0.5
+        elif a == "sneeze":
+            build = _ease(u / 0.9) * (1.0 if u < SNEEZE_AT else 0.0)         # head goes back, eyes half shut
+            blow = _ease((u - SNEEZE_AT) / 0.05) * _ease((SNEEZE_AT + 0.7 - u) / 0.35)
+            p["lean"] = -3.0 * build
+            p["tilt"] = 5.0 * build - 8.0 * blow
+            p["squash"] = -0.02 * build + 0.05 * blow
+            if u < SNEEZE_AT:
+                p["expr"] = "yawn" if u > 0.25 else None
+                p["closed"] = 0.55 * build
+            elif blow > 0.45:
+                p["expr"] = "sneeze"
+                p["ears"], p["puff"] = "flat", True
+                p["fx"] = [("fx_sweat_drops", 735.0, 215.0 - 20.0 * blow, blow, 0.9)]
+            else:
+                p["expr"] = "drowsy" if u < length - 0.5 else None
+        else:
+            p["tail_amp"], p["tail_freq"] = 0.9, 0.9
+            down = (0.0, -0.55)
+            if a == "sign":
+                p["tilt"] = 4.0 * math.sin(u * 2.6) * env
+                p["hop"] = 5.0 * abs(math.sin(u * 5.2)) * env
+                p["expr"] = "happy" if u % 3.0 < 1.2 and u < length - 0.4 else None
+            elif a == "game":
+                p["lean"] = 2.5 * math.sin(u * 2.1) * env
+                p["tilt"] = -4.0 * math.sin(u * 2.1) * env
+                p["gaze"] = down
+                p["expr"] = "angry" if 3.0 < u < 6.5 else "happy" if 8.0 < u < length - 0.5 else None
+                p["ear"] = -6.0 * env
+                rise("fx_sparkle", 735.0, 235.0, 8.1, 1.6, 0.8)
+            elif a == "read":
+                p["tilt"] = 2.0 * math.sin(u * 0.9) * env
+                p["gaze"] = (0.5 * math.sin(u * 2.0), -0.6)
+                rise("fx_bulb", 735.0, 235.0, 6.5, 1.8, 0.8)
+            elif a in ("popcorn", "fish"):
+                p["gaze"] = down if u % 3.2 > 1.6 else None
+                p["tilt"] = 2.5 * math.sin(u * 1.7) * env
+                p["expr"] = "happy" if u % 3.2 < 1.4 and 0.4 < u < length - 0.4 else None
+                rise("fx_heart", 735.0, 235.0, 0.9, 1.4, 0.6)
+            elif a == "tea":
+                sip = _ease((u % 4.5 - 1.2) / 0.5) * _ease((3.2 - u % 4.5) / 0.5) * env
+                p["tilt"] = -2.0 * sip
+                p["closed"] = 0.9 * sip
+                p["gaze"] = None if sip > 0.1 else down
+            elif a == "flag":
+                p["hop"] = 12.0 * abs(math.sin(u * 5.0)) * env
+                p["tilt"] = 4.0 * math.sin(u * 5.0) * env
+                p["expr"] = "happy" if 0.2 < u < length - 0.4 else None
+                p["tail_amp"], p["tail_freq"] = 1.8, 2.0
+            elif a == "inspect":
+                p["lean"] = (-2.0 + 2.0 * math.sin(u * 1.6)) * env
+                p["tilt"] = -5.0 * env
+                p["gaze"] = (-0.4 + 0.4 * math.sin(u * 1.6), -0.3)
+                rise("fx_question", 735.0, 235.0, 0.7, 1.4, 0.8)
+                rise("fx_exclaim", 735.0, 235.0, 3.2, 1.3, 0.8)
 
     # ------------------------------------------------------------------ events
     def pat(self):
@@ -769,19 +1250,55 @@ class HagemiRig:
         # Action pose for this frame
         self.action_t += dt
         self._carry_k = _smooth(self._carry_k, 1.0 if self.carried else 0.0, 5.0, dt)
-        pz = self.pose = self._action_pose()
+        pz = self._action_pose()
+        if self._blend_from is not None:
+            self._blend_t += dt
+            if self._blend_t < self._blend_dur:
+                pz = _blend_pose(self._blend_from, pz, _ease(self._blend_t / self._blend_dur))
+            else:
+                self._blend_from = None
+        self.pose = pz
+        # Drawn arms, ears, tail and seated body
+        shown = "happy" if self.pat_amt > 0.3 else (pz["expr"] or self.expression)
+        ears = pz["ears"] or ("flat" if self.pat_amt > 0.3 or shown in ("shock", "surprised")
+                              else "droop" if shown in ("worry", "shy", "cry") else None)
+        self._ear_shape.step(ears if "ear_flat_R" in self.gest else None, dt, 0.16, 0.26)
+        self._puff.step("puff" if (pz["puff"] or shown in ("shock", "surprised")) and "tail_puff" in self.gest else None,
+                        dt, 0.12, 0.35)
+        g = GESTURES.get(pz["gesture"])
+        ok = g is not None and all(g[s_] in self.gest for s_ in ("L", "R", "both") if s_ in g)
+        self._gesture.step(pz["gesture"] if ok else None, dt)
+        body = SIT_STYLES.get(self.sit_style, {}).get("body") if (pz["sit"] or 0.0) > 0.94 else None
+        self._sit_body.step(body if body in self.gest else None, dt, 0.3, 0.22)
+        hat = self.headwear
+        if hat is None and self.sleep_cap and self.action in ("sleep_enter", "sleep_loop") and (self.action_t > 1.4 or self.action == "sleep_loop"):
+            hat = "nightcap"
+        self._hat.step(hat if "O:%s" % hat in self.gest else None, dt, 0.25, 0.2)
+        for i in (0, 1):
+            self._fv[i] = _smooth(self._fv[i], self.fly_v[i] if self.action == "jetpack_fly" else 0.0, 4.5, dt)
+        self._jet.step("pack" if pz["jet"] and "J:pack" in self.gest else None, dt, 0.26, 0.16)
+        step = dt / 0.22
+        self._goggles += max(-step, min(step, pz["goggles"] - self._goggles))
+        if pz["gog_at"] is not None:             # (interrupted: they fade out where they are)
+            self._gog_at = pz["gog_at"]
+        self._thrust = _smooth(self._thrust, pz["thrust"], 11.0, dt)
+        self._scarf.step("scarf" if self.scarf and "O:scarf" in self.gest else None, dt, 0.25, 0.2)
         # Pupils snap small fast and widen again more slowly; whole-eye overrides cross-fade
         ex = EXPRESSIONS.get(pz["expr"] or self.expression, {})
         tgt = 1.0 if ex.get("iris") == "small" else 0.0
         self._iris_small_k += (tgt - self._iris_small_k) * (1.0 - math.exp(-(18.0 if tgt > self._iris_small_k else 6.0) * dt))
         ov = ex.get("eye")
-        ov = ov if ov and ov != "happy" else None
+        ov = ov if ov not in ("happy", "squeeze") else None
         if ov:
             if ov != self._eye_ov_last and self._eye_ov_k > 0.05:
                 self._eye_ov_k = 0.0           # one override straight to another: start that fade afresh
             self._eye_ov_last = ov
-        tgt = 1.0 if ov else 0.0
-        self._eye_ov_k += (tgt - self._eye_ov_k) * (1.0 - math.exp(-(16.0 if tgt > self._eye_ov_k else 9.0) * dt))
+        elif self._eye_ov_k > 0.9 and self._blink_t < 0:
+            self._blink_t = 0.0                # startled eyes go back to normal behind a blink
+        # Practically a cut (two blended drawings look like double eyes); on the way back the startled
+        # eyes are held until the blink has begun to close
+        if ov or self.blink < 0.75 or self._eye_ov_k < 0.9:
+            self._eye_ov_k = max(0.0, min(1.0, self._eye_ov_k + (dt if ov else -dt) / 0.015))
         # Canvas row of the edge or floor she sits on: the widget lines it up with the window edge
         st = SIT_STYLES.get(self.sit_style, SIT_STYLES["edge"])
         self.sit_line = FEET_Y - st["line"] * (pz.get("sit") or 0.0)
@@ -794,7 +1311,7 @@ class HagemiRig:
         # Side-view walk cycle: cadence and stride follow how fast the window moves, so the
         # foot on the ground roughly keeps pace with it (no moonwalking).
         if pz["side"]:
-            default = SIDE_WALK_SPEED[self.action]
+            default = SIDE_WALK_SPEED.get(self.action, 0.0)
             target = self.ground_speed if self.ground_speed > 20.0 else default
             self._walk_speed = _smooth(self._walk_speed or target, target, 3.0, dt)
             self._walk_ph += dt * 2 * math.pi * self._walk_freq()
@@ -805,6 +1322,13 @@ class HagemiRig:
                 self._walk_ph += dt * 2 * math.pi * self._walk_freq() * 0.35
         else:
             self._walk_speed = 0.0
+        # Front <-> side turn
+        view = "side" if (self.side is not None and (pz["side"] or self._side_settle_t > 0.0)) else "front"
+        if view != self._view:
+            self._view = view
+            self._turn_u = 1.0 - self._turn_u if self._turn_u < 1.0 else 0.0  # reverse a turn mid-way
+        elif self._turn_u < 1.0:
+            self._turn_u = min(1.0, self._turn_u + dt / TURN_DUR)
 
         # Gaze: irises lead, head follows more slowly with a smaller range.
         if pz["gaze_c"] is not None:  # canvas-space look direction (toward where she faces)
@@ -824,7 +1348,7 @@ class HagemiRig:
                 self._double_blink = random.random() < 0.18
         else:
             self._blink_t += dt
-            p = self._blink_t / 0.16
+            p = self._blink_t / BLINK_DUR
             if p >= 1.0:
                 self._blink_t = -1.0
                 self.blink = 1.0
@@ -834,7 +1358,8 @@ class HagemiRig:
                 else:
                     self._next_blink = random.uniform(2.2, 5.5)
             else:
-                self.blink = abs(1.0 - 2.0 * p) ** 0.7
+                # Shuts fast, stays shut for a moment, opens a little slower
+                self.blink = 1.0 - _ease(p / 0.35) if p < 0.35 else _ease((p - 0.48) / 0.52)
 
         # Head pat: happy closed eyes, ears flatten, little head bob.
         pat_amt = 0.0
@@ -845,6 +1370,13 @@ class HagemiRig:
             else:
                 u = self._pat_t
                 pat_amt = min(1.0, u / 0.12) * min(1.0, (1.3 - u) / 0.3)
+
+        # Eyelids
+        shown = pz["expr"] or self.expression
+        self._lid_expr = _smooth(self._lid_expr, LID_OPEN.get(shown, 1.0), 13.0, dt)
+        smile = pat_amt > 0.3 or shown == "happy"
+        self._arc_k = max(0.0, min(1.0, self._arc_k + (dt if smile else -dt) / 0.2))
+        self.lid = self.blink * self._lid_expr * (1.0 - min(1.0, pz["closed"])) * (1.0 - _ease(self._arc_k / 0.6))
 
         # Ear twitch now and then.
         if self._ear_twitch_t < 0:
@@ -914,19 +1446,232 @@ class HagemiRig:
 
     # ------------------------------------------------------------------ draw
     def _part_rect(self, pid: str) -> QRectF:
-        b = (self.side_parts[pid[2:]] if pid.startswith("S:") else self.parts[pid])["bounds"]
+        b = (self.gest[pid[2:]] if pid.startswith("G:") else
+             self.side_parts[pid[2:]] if pid.startswith("S:") else self.parts[pid])["bounds"]
         return QRectF(b["x"], b["y"], b["w"], b["h"])
 
     def _draw(self, painter: QPainter, pid: str, tf: QTransform, opacity: float = 1.0):
         if opacity <= 0.003:
             return
-        pix = (self._pix_swap.get(pid) if self.facing_left else None) or self._pix[pid]
+        pix = self._texture(pid)
         painter.setTransform(tf)
         if opacity < 1.0:
             painter.setOpacity(opacity)
         painter.drawPixmap(self._part_rect(pid), pix, QRectF(pix.rect()))
         if opacity < 1.0:
             painter.setOpacity(1.0)
+
+    def _draw_gesture(self, painter: QPainter, base: QTransform, body_t: QTransform, head_t: QTransform):
+        """The drawn arms of the current gesture. body_t / head_t: canvas transforms before `base`."""
+        sw = self._gesture
+        op = sw.new()
+        if op <= 0.003:
+            return
+        g, t, e = GESTURES[sw.name], self.t, _ease(sw.k)
+        ride = _mix(_move(0, -2.0 * self.breath) * body_t, head_t, g["head"])
+        if sw.name == "goggles":
+            self._draw_goggle_hands(painter, base, body_t, head_t, op, e)
+            return
+        if "prop" in g:
+            ride = self._draw_prop(painter, base, sw.name, ride, op, e)
+        for side in ("L", "R", "both"):
+            pid = g.get(side)
+            if pid is None:
+                continue
+            s = -1.0 if side == "R" else 1.0
+            pv = self.gest[pid]["pivot"]
+            rot, sc = 0.0, 1.0
+            if side != "both":
+                rot = s * 0.45 * g["swing"] * (1.0 - e)        # arrives from the resting side
+            if sw.name == "rps":
+                show = self.action == "rps" and self.action_t >= RPS_SHOW
+                if show:
+                    pid = self._rps + "_R"
+                    sc = 1.0 + 0.16 * math.sin(math.pi * min(1.0, (self.action_t - RPS_SHOW) / 0.25))
+                elif self.action == "rps":
+                    rot += 11.0 * math.sin(self.action_t / RPS_SHOW * 3.0 * 2 * math.pi) * e
+                pid = pid if pid in self.gest else g[side]
+            elif sw.name == "rub":
+                rot += 4.0 * math.sin(t * 9.0) * e
+            elif sw.name == "cover":
+                u = self.action_t if self.action == "hide" else 0.0
+                rot += s * 13.0 * _ease((u - 1.9) / 0.25)           # opens up to peek
+            elif sw.name == "poke":
+                sc = 1.0 + 0.14 * max(0.0, math.sin(self.action_t * 9.5)) ** 2 * e
+            elif sw.name == "game":
+                rot += s * 1.6 * math.sin(t * (13.0 if s > 0 else 11.0)) * e
+            elif sw.name == "cheer":
+                rot += s * 4.0 * math.sin(t * 11.0) * e
+            elif sw.name == "wave":
+                rot += 3.0 * math.sin(t * 10.0 - 0.6) * e
+            elif sw.name == "point":
+                rot += 2.0 * math.sin(t * 3.2) * e
+            elif sw.name == "heart":
+                sc = (0.9 + 0.1 * e) * (1.0 + 0.035 * max(0.0, math.sin(self.action_t * 7.0)) ** 2)
+            elif sw.name == "hips":
+                rot += s * 0.8 * math.sin(t * 1.7) * e
+            arm = _about(pv[0], pv[1], rot=rot, sx=sc, sy=sc) * ride
+            if sw.name == "wave" and "wave_hand_L" in self.gest:     # waves from the wrist, behind the cuff
+                hv = self.gest["wave_hand_L"]["pivot"]
+                self._draw(painter, "G:wave_hand_L", _about(hv[0], hv[1], rot=17.0 * math.sin(t * 10.0) * e) * arm * base, op)
+            self._draw(painter, "G:" + pid, arm * base, op)
+
+    def _draw_prop(self, painter: QPainter, base: QTransform, name: str, ride: QTransform, op: float, e: float) -> QTransform:
+        """The thing she holds, behind her fists. Returns the transform the arms should move with."""
+        pid, x, y = GESTURES[name]["prop"]
+        u, t = self.action_t, self.t
+        if name in ("flag", "inspect"):                    # swings round the fist
+            # Fist and handle turn as one from the shoulder; the magnifier is raised to her eye
+            rot = (9.0 * math.sin(u * 10.0) if name == "flag" else 38.0 + 5.0 * math.sin(u * 1.6)) * e
+            ride = _about(352.0, 588.0, rot=rot) * ride
+            gx, gy, turn, flip = GRIPS[pid]
+            hold = QTransform.fromScale(-1.0 if flip else 1.0, 1.0) * _move(-gx, -gy)
+            self._draw(painter, "G:" + pid, hold * _about(0.0, 0.0, rot=turn) * _move(*FIST) * ride * base, op)
+            return ride
+        elif name == "tea":                                # up to her lips and down again
+            sip = _ease((u % 4.5 - 1.2) / 0.5) * _ease((3.2 - u % 4.5) / 0.5) * e
+            ride = _move(0.0, -70.0 * sip) * ride
+            local = _about(x, y, rot=-9.0 * sip)
+        else:
+            amp, f = {"sign": (2.5, 2.6), "game": (3.0, 5.0), "read": (1.0, 0.9)}.get(name, (2.0, 1.7))
+            local = _about(x, y, rot=amp * math.sin((u if name == "sign" else t) * f) * e)
+        k = 0.8 + 0.2 * e
+        tf = QTransform.fromScale(k, k) * _move(x, y) * local * ride * base
+        self._draw(painter, "G:" + pid, tf, op)
+        if name == "sign" and self.sign_text:
+            if self.facing_left:
+                tf = QTransform.fromScale(-1.0, 1.0) * tf          # keep the writing readable
+            painter.setTransform(tf)
+            painter.setOpacity(op)
+            font = QFont("Microsoft YaHei")
+            font.setBold(True)
+            text = self.sign_text
+            if len(text) > 3:                                  # two short lines read better than a tiny one
+                cut = (len(text) + 1) // 2
+                text = text[:cut] + "\n" + text[cut:]
+            font.setPixelSize(int(min(86.0 if "\n" not in text else 64.0, 270.0 / max(len(x) for x in text.split("\n")))))
+            painter.setFont(font)
+            painter.setPen(QColor(74, 52, 128))
+            painter.drawText(QRectF(-150.0, -105.0, 300.0, 158.0), int(Qt.AlignmentFlag.AlignCenter), text)
+            painter.setOpacity(1.0)
+        elif name == "tea":
+            pen = QPen(QColor(255, 255, 255), 7.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setTransform(tf)
+            painter.setPen(pen)
+            for i in range(3):                               # steam
+                v = (t * 0.5 + i / 3.0) % 1.0
+                painter.setOpacity(0.75 * op * math.sin(math.pi * v))
+                x0, y0 = -30.0 + 22.0 * i, -60.0 - 45.0 * v
+                path = QPainterPath(QPointF(x0, y0))
+                path.cubicTo(QPointF(x0 + 12, y0 - 12), QPointF(x0 - 12, y0 - 24), QPointF(x0, y0 - 36))
+                painter.drawPath(path)
+            painter.setOpacity(1.0)
+        return ride
+
+    def _draw_outfit(self, painter: QPainter, pid: str, before: int, tf_hat: QTransform, tf_scarf: QTransform, scarf_at: str):
+        """Headwear or scarf whose turn it is just below layer `pid` (before: 0 front, 1 side view)."""
+        pre = "G:O:S:" if before else "G:O:"
+        hat, sc = self._hat, self._scarf
+        if hat.name is not None and HEADWEAR[hat.name][before] == pid:
+            k = _ease(hat.k)                             # drops into place
+            self._draw(painter, pre + hat.name, _move(0.0, -26.0 * (1.0 - k)) * tf_hat, k)
+        if sc.name is not None and pid == scarf_at:
+            self._draw(painter, pre + "scarf", tf_scarf, _ease(sc.k))
+
+    # ------------------------------------------------------------------ jetpack
+    def _draw_jet(self, painter: QPainter, view: str, body: QTransform):
+        """Fire and pack, behind her body and in front of the long hair."""
+        if self._jet.name is None:
+            return
+        from ui.rig_jet import draw_flame, draw_glow
+        k = _ease(self._jet.k)
+        side = view == "side"
+        vx, vy = self._fv
+        bend = -70.0 * vx * (0.35 if side else 1.0)
+        for i, (x, y, ang) in enumerate(JET_NOZZLES[view]):
+            draw_glow(painter, body, x, y + 30.0, 120.0, self._thrust * k)
+            draw_flame(painter, _about(x, y, rot=ang) * body, x, y, self._thrust * k, bend, self.t, 2.1 * i, 1.1)
+        pid = "J:S:pack" if side else "J:pack"
+        pv = self.gest[pid]["pivot"]
+        size = 0.7 + 0.3 * k + 0.1 * math.sin(math.pi * k)
+        buzz = 1.1 * math.sin(self.t * 83.0) * self._thrust
+        self._draw(painter, "G:" + pid, _about(pv[0], pv[1], rot=4.0 if side else 0.0, sx=size * (1.0 if side else JET_WIDE), sy=size)
+                   * _move(JET_BACK if side else 0.0, buzz) * body, min(1.0, 1.6 * k))
+
+    def _draw_straps(self, painter: QPainter, view: str, body: QTransform):
+        if self._jet.name is not None:
+            for pid in (("J:S:strap",) if view == "side" else ("J:strap_L", "J:strap_R")):
+                self._draw(painter, "G:" + pid, body, _ease(self._jet.k))
+
+    def _draw_goggles(self, painter: QPainter, view: str, head: QTransform, body: QTransform, worn: bool):
+        """worn: on her face, under the fringe. Otherwise in her hands, in front of everything,
+        on their way between her face and her chest (self._gog_at, 0..1)."""
+        g, at = _ease(self._goggles), self._gog_at
+        pid = "J:S:goggles" if view == "side" else "J:goggles"
+        if g <= 0.01 or pid not in self.gest:
+            return
+        over = _ease(at / 0.05)
+        op = g * (1.0 - over if worn else over)
+        if op <= 0.003:
+            return
+        if worn:
+            self._draw(painter, "G:" + pid, head, op)
+            return
+        pv = self.gest[pid]["pivot"]
+        s = (1.0 - 0.2 * at) * (0.75 + 0.25 * g)
+        tf = _about(pv[0], pv[1], sx=s, sy=s) * _move(0.0, self._hand_y(at) - HANDS_FACE - 8.0 * at) * _mix(head, body, at)
+        painter.save()                           # the loose strap ends would show
+        painter.setTransform(tf)
+        b = self.gest[pid]["bounds"]
+        painter.setClipRect(QRectF(b["x"] + 64.0, b["y"], b["w"] - 128.0, b["h"]), Qt.ClipOperation.IntersectClip)
+        self._draw(painter, "G:" + pid, tf, op)
+        painter.restore()
+
+    @staticmethod
+    def _hand_y(at: float) -> float:
+        """Canvas row of her hands while they hold the goggles: 0 at her eyes, 1 at her chest."""
+        return HANDS_FACE + (HANDS_CHEST - HANDS_FACE) * at
+
+    def _draw_goggle_hands(self, painter: QPainter, base: QTransform, body_t: QTransform, head_t: QTransform,
+                           op: float, e: float):
+        """Both arms between "hands at her eyes" and "fists at her chest": each drawing foreshortens
+        toward the shoulder, and they change over where both are shortest."""
+        at = self._gog_at
+        y = self._hand_y(at)
+        ride = _mix(_move(0, -2.0 * self.breath) * body_t, head_t, 0.85 * (1.0 - at))
+        low = _ease((y - 566.0) / 18.0)
+        for side, s in (("L", 1.0), ("R", -1.0)):
+            for pid, root, hand, least, k in (("cover_" + side, 600.0, HANDS_FACE, 0.35, 1.0 - low),
+                                              ("hold_" + side, 588.0, HANDS_CHEST, 0.45, low)):
+                if k <= 0.003:
+                    continue
+                sy = max(least, (y - root) / (hand - root))
+                pv = self.gest[pid]["pivot"]
+                arm = _about(pv[0], root, sy=sy) * _about(pv[0], pv[1], rot=s * 11.0 * (1.0 - e)) \
+                    * _move(0.0, y - (root + (hand - root) * sy))
+                self._draw(painter, "G:" + pid, arm * ride * base, op * k)
+
+    def _draw_smoke(self, painter: QPainter, base: QTransform):
+        if self.pose["smoke"]:
+            from ui.rig_jet import draw_puff
+            for x, y, age, size, seed in self.pose["smoke"]:
+                draw_puff(painter, base, x, y, age, size, seed)
+
+    def _draw_tears(self, painter: QPainter, tf: QTransform):
+        painter.setTransform(tf)
+        painter.setPen(QPen(QColor(255, 255, 255, 210), 2.5))
+        painter.setBrush(QColor(140, 200, 255, 225))
+        for x, ph in ((338.0, 0.0), (522.0, 0.45), (352.0, 0.55), (508.0, 0.95)):
+            v = (self.t * 0.75 + ph) % 1.0
+            painter.setOpacity(min(1.0, v / 0.15, (1.0 - v) / 0.2))
+            y = 458.0 + 62.0 * v * v
+            path = QPainterPath(QPointF(x, y - 13.0))
+            path.cubicTo(QPointF(x + 3, y - 5), QPointF(x + 8, y), QPointF(x + 7, y + 5))
+            path.cubicTo(QPointF(x + 5, y + 12), QPointF(x - 5, y + 12), QPointF(x - 7, y + 5))
+            path.cubicTo(QPointF(x - 8, y), QPointF(x - 3, y - 5), QPointF(x, y - 13.0))
+            painter.drawPath(path)
+        painter.setOpacity(1.0)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
 
     @staticmethod
     def _eye_ids(side: str):
@@ -979,6 +1724,155 @@ class HagemiRig:
         self._eye_buf[key] = img
         return img
 
+    def _lid_ids(self, side: str):
+        """(upper lashes, closed line) part ids of an eye."""
+        if side.startswith("S:"):
+            return "S:eye_%s_lashes" % side[2:], "S:eye_%s_closed" % side[2:]
+        return "eye_%s_lashes_upper" % side, "eye_%s_closed" % side
+
+    def _lid_curves(self, side: str):
+        """Textures and curves the lid frames are built from, in pixels of the lid rect `er`."""
+        key = "lidsrc_" + side
+        if key in self._eye_buf:
+            return self._eye_buf[key]
+        import numpy as np
+        lash, shut = self._lid_ids(side)
+        er = self._eye_rect(side)
+        rect = er.united(self._part_rect(lash)).united(self._part_rect(shut))
+        smile = None if side.startswith("S:") else "eye_%s_happy" % side
+        if smile not in self._pix:
+            smile = None
+        if smile:
+            rect = rect.united(self._part_rect(smile))
+        rect = rect.adjusted(-2, -2, 2, 2)
+        k = max(0.4, self._pix_scale)           # fine enough to trace the strokes on a tiny pet
+        w, h = max(1, round(rect.width() * k)), max(1, round(rect.height() * k))
+
+        def arr(draw):
+            img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(0)
+            p = QPainter(img)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            p.setTransform(_move(-rect.x(), -rect.y()) * QTransform.fromScale(w / rect.width(), h / rect.height()))
+            draw(p)
+            p.end()
+            return np.frombuffer(img.constBits().asstring(img.sizeInBytes()), np.uint8).reshape(h, w, 4).astype(np.float32)
+
+        def part(pid):
+            return arr(lambda p: p.drawPixmap(self._part_rect(pid), self._pix[pid], QRectF(self._pix[pid].rect())))
+
+        base = self._eye_base(side)
+        a_lash, a_shut = part(lash), part(shut)
+        a_eye = arr(lambda p: p.drawImage(er, base, QRectF(base.rect())))
+        xs = np.arange(w, dtype=np.float32)
+
+        def centre(a):
+            """Smooth curve through the middle of the thickest stroke of each column."""
+            px, py = [], []
+            solid = min(110.0, 0.4 * float(a[..., 3].max()))
+            for x in range(w):
+                on = np.flatnonzero(a[:, x, 3] > solid)
+                if len(on):
+                    runs = np.split(on, np.flatnonzero(np.diff(on) > 1) + 1)
+                    run = max(runs, key=len)
+                    if len(run) >= max(2, 3.5 * k):
+                        px.append(x)
+                        py.append((run[0] + run[-1]) / 2.0)
+            if len(px) < 8:
+                return np.full(w, h * 0.6)      # unreadable drawing: a level lid still works
+            px, py = np.array(px, float), np.array(py, float)
+            m = np.ones(len(px), bool)
+            for _ in range(3):
+                f = np.polyfit(px[m], py[m], 2)
+                err = np.abs(np.polyval(f, px) - py)
+                m = err <= max(1.5, 2.0 * float(np.median(err)))
+            return np.polyval(f, np.clip(xs, px[0], px[-1]))
+
+        c_open, c_shut = centre(a_lash), centre(a_shut)
+        on = a_eye[..., 3] > 60
+        has = on.any(0)
+        top = np.where(has, on.argmax(0), h)
+        bottom = np.where(has, h - on[::-1].argmax(0), 0)
+        if not side.startswith("S:"):
+            # The front lash drawings carry a sliver of iris outline; it must not ride down with the lid
+            ir = self._part_rect(self._eye_ids(side)[1])
+            x0, x1 = (ir.left() - 6.0 - rect.x()) * k, (ir.right() + 6.0 - rect.x()) * k
+            yy = np.arange(h, dtype=np.float32)[:, None]
+            keep = np.clip(c_open[None, :] + 9.0 * k - yy + 0.5, 0.0, 1.0)
+            a_lash = a_lash * np.where((xs >= x0) & (xs <= x1), keep, 1.0)[..., None]
+        a_arc = part(smile) if smile else None
+        c_arc = centre(a_arc) if smile else None
+        out = (rect, er, w, h, a_lash, a_shut, c_open, c_shut, np.minimum(c_open, top), bottom, a_arc, c_arc)
+        self._eye_buf[key] = out
+        return out
+
+    def _lid_frame(self, side: str, level: int):
+        """(rect, lashes image, eye mask image) with the lid `level`/LID_LEVELS of the way down;
+        negative levels bend the closed line into the smiling arc (-LID_LEVELS).
+
+        The lashes slide and bend from the open curve to the closed line, the eye is cut off
+        along them, and near the end the lower lid comes up to meet them."""
+        key = "lid_%s_%d" % (side, level)
+        if key in self._eye_buf:
+            return self._eye_buf[key]
+        import numpy as np
+        rect, er, w, h, a_lash, a_shut, c_open, c_shut, top, bottom, a_arc, c_arc = self._lid_curves(side)
+        u = level / LID_LEVELS
+        if level < 0:                           # same bend, from the closed line to the smile
+            a_lash, a_shut, c_open, c_shut, u = a_shut, a_arc, c_shut, c_arc, -u
+        yy = np.arange(h, dtype=np.float32)[:, None]
+
+        def shifted(a, dy):
+            src = yy - dy[None, :]
+            y0 = np.floor(src).astype(int)
+            f = (src - y0)[..., None]
+            cols = np.arange(w)[None, :]
+
+            def take(y):
+                return a[np.clip(y, 0, h - 1), cols] * ((y >= 0) & (y < h))[..., None]
+            return take(y0) * (1.0 - f) + take(y0 + 1) * f
+
+        # Lashes bend down; the closed line fades in solid on top, then they go
+        f0 = 0.62 if level > 0 else 0.4
+        new, old = min(1.0, max(0.0, (u - f0) / 0.2)), 1.0 - min(1.0, max(0.0, (u - f0 - 0.18) / 0.2))
+        img = shifted(a_lash, u * (c_shut - c_open)) * old
+        if new > 0.0:
+            s_ = shifted(a_shut, (u - 1.0) * (c_shut - c_open)) * new
+            img = s_ + img * (1.0 - s_[..., 3:] / 255.0)
+        upper = top + (c_shut - top) * u
+        lower = bottom + 1.0 + (c_shut - bottom - 1.0) * u ** 2.5
+        m = np.clip(yy - upper[None, :] + 0.5, 0.0, 1.0) * np.clip(lower[None, :] - yy + 0.5, 0.0, 1.0)
+        mask = np.repeat((m * 255.0)[..., None], 4, axis=2)
+
+        def qimg(a):
+            buf = np.ascontiguousarray(np.clip(a + 0.5, 0, 255).astype(np.uint8))
+            return QImage(buf.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
+        out = (rect, qimg(img), qimg(mask))
+        self._eye_buf[key] = out
+        return out
+
+    def _draw_lidded_eye(self, painter: QPainter, side: str, tf: QTransform, img: QImage, openness: float):
+        """Eye image cut off by the lid, with the lashes lying on the cut."""
+        level = min(LID_LEVELS, max(0, round((1.0 - openness) * LID_LEVELS)))
+        rect, lash, mask = self._lid_frame(side, level)
+        er = self._eye_rect(side)
+        painter.setTransform(tf)
+        if level < LID_LEVELS:
+            p = QPainter(img)                   # (the buffer is refilled on every frame)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            p.setTransform(_move(-er.x(), -er.y()) * QTransform.fromScale(img.width() / er.width(), img.height() / er.height()))
+            p.drawImage(rect, mask, QRectF(mask.rect()))
+            p.end()
+            painter.drawImage(er, img, QRectF(img.rect()))
+        painter.drawImage(rect, lash, QRectF(lash.rect()))
+
+    def _draw_smile_lid(self, painter: QPainter, side: str, tf: QTransform, v: float):
+        """Shut eye, bent `v` (0..1) of the way from the closed line to the smiling arc."""
+        rect, lash, _ = self._lid_frame(side, -max(1, round(v * LID_LEVELS)))
+        painter.setTransform(tf)
+        painter.drawImage(rect, lash, QRectF(lash.rect()))
+
     def _eye_image(self, side: str, gx: float, gy: float, iris: str | None = None, scale: float = 1.0) -> QImage:
         """Eye backdrop with the iris and highlight clipped to it (canvas-space gaze)."""
         base = self._eye_base(side)
@@ -1008,7 +1902,7 @@ class HagemiRig:
             if scale != 1.0:
                 c = r.center()
                 r = QRectF(c.x() - r.width() * scale / 2.0, c.y() - r.height() * scale / 2.0, r.width() * scale, r.height() * scale)
-            pix = (self._pix_swap.get(pid) if self.facing_left else None) or self._pix[pid]
+            pix = self._texture(pid)
             p.drawPixmap(QRectF(r.x() * k, r.y() * k, r.width() * k, r.height() * k), pix, QRectF(pix.rect()))
         p.end()
         return buf
@@ -1046,7 +1940,9 @@ class HagemiRig:
             )
             # Ankle roll: flat stance + gentle push-off; mild trail in swing
             if swing <= 0.0:
-                foot = -(hip + knee) + 4.0 * (max(0.0, -fwd) ** 2.0)
+                # Push-off fades with the stride: standing or seated (stride 0) it would otherwise
+                # snap 4 deg -> 0 every cycle, and the sole grounding bounces the whole body with it
+                foot = -(hip + knee) + 4.0 * stride_scale * (max(0.0, -fwd) ** 2.0)
             else:
                 foot = -(hip + knee) * 0.45
             foot = max(-20.0, min(20.0, foot))
@@ -1066,15 +1962,20 @@ class HagemiRig:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         j = self.side["joints"]
-        settling = (not self.pose["side"]) and (self._side_settle_t > 0.0)
-        rem = (self._side_settle_t / max(1e-3, self._side_settle_dur)) if settling else 1.0
+        settling = (not self.pose["side"]) and (self._side_settle_t > 0.0 or self._side_still)
+        rem = 0.0 if self._side_still else (self._side_settle_t / max(1e-3, self._side_settle_dur)) if settling else 1.0
         # First ~68% of settle smoothly brakes to upright side-standing; remaining ~32% holds cleanly
         move_k = _ease((rem - 0.32) / 0.68) if settling else 1.0
         ninja = (self.action == "ninja_run") or (settling and self._side_settle_from_ninja)
         a = self._walk_stride()
         push = None if settling else self.pose.get("push")
         sit = None if settling else self.pose.get("sit")
-        if sit is not None:
+        fly = self.pose["fly"] if sit is None and not push else 0.0
+        if fly > 0.01:
+            move_k = 0.0
+            lean = 0.0
+            bob_amp = 0.0
+        elif sit is not None:
             move_k = 0.0                      # standing still; the sit pose is built below
             lean = 0.0
             bob_amp = 0.0
@@ -1131,7 +2032,35 @@ class HagemiRig:
             legs = self._side_legs(body, stride_scale=move_k, is_ninja=ninja, lean=lean)
 
         order = self.side_order
-        if sit is not None:
+        if fly > 0.01:
+            # Flying: leaning into it from the hips, legs trailing, one arm ahead and one swept back
+            k, t = fly, self.t
+            vx, vy = self._fv
+            kick = math.sin(t * 3.4)
+            lean = (7.0 + 15.0 * vx + 1.2 * math.sin(t * 1.9)) * k
+            body = _about(432.0, 800.0, rot=lean) * _move(self.side.get("offsetX", 0.0), -self.pose["hop"])
+            legs = {}
+            for side_, th_, kn_, ph in (("near", 15.0, 24.0, 1.0), ("far", 5.0, 16.0, -1.0)):
+                th = _about(*j["hip_" + side_], rot=(th_ + 4.0 * kick * ph) * k) * body
+                sh = _about(*j["knee_" + side_], rot=(kn_ - 6.0 * kick * ph) * k) * th
+                legs[side_] = {"thigh": th, "shin": sh, "foot": _about(*j["ankle_" + side_], rot=16.0 * k) * sh, "fwd": 0.0}
+            flut = 2.5 * math.sin(t * 6.1) * k
+            arm_n = _about(*j["shoulder_near"], rot=40.0 * k + flut) * body
+            fore_n = _about(*j["elbow_near"], rot=6.0 * k) * arm_n
+            hand_n = _about(*j["wrist_near"], rot=6.0 * k) * fore_n
+            arm_f = _about(*j["shoulder_far"], rot=14.0 - 62.0 * k - flut) * body
+            fore_f = _about(*j["elbow_far"], rot=-8.0 * k) * arm_f
+            hand_f = _about(*j["wrist_far"], rot=-8.0 * k) * fore_f
+            head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.75 - 5.0 * vy * k) * body
+            t1 = _about(*j["tail_1"], rot=16.0 * k - self.tail.x * 0.5) * body
+            t2 = _about(*j["tail_2"], rot=5.0 * k - self.tail2.x * 0.6) * t1
+            t3 = _about(*j["tail_3"], rot=4.0 * k - self.tail3.x * 0.7) * t2
+            skirt = _about(455.0, 690.0, rot=(5.0 + 5.0 * vx + 1.2 * math.sin(t * 7.0)) * k + 0.5 * self.skirt.x) * body
+            back_hair_rot = (3.0 + 8.0 * vx + 1.3 * math.sin(t * 5.7)) * k + self.hair.x * 0.4
+            ahoge_rot = 10.0 * vx * k + self.ahoge.x * 0.6
+            ear_n_rot = 8.0 * vx * k + self.ear_l.x * 0.5
+            ear_f_rot = -6.0 * vx * k + self.ear_r.x * 0.5
+        elif sit is not None:
             # Seated: the thighs come forward level, the hips sink onto the sit line; on a window
             # edge the lower legs hang over it and swing by turns, on the floor they lie out flat.
             # Blended in by `sit` (0 standing -> 1 seated); the legs stay behind the skirt.
@@ -1149,7 +2078,7 @@ class HagemiRig:
                             + (wiggle if side_ == "near" else -wiggle)) * sh
                 legs[side_] = {"thigh": th, "shin": sh, "foot": ft, "fwd": 0.0}
             hip_mid = ((j["hip_near"][0] + j["hip_far"][0]) / 2.0, (j["hip_near"][1] + j["hip_far"][1]) / 2.0)
-            lean = P["lean"] * k + 1.0 * breathe
+            lean = P["lean"] * k + (0.3 if P.get("body") else 1.0) * breathe
             torso = _about(*hip_mid, rot=lean) * pelvis
             body = torso
             arm_n = _about(*j["shoulder_near"], rot=P["arm_n"] * k - 0.8 * breathe) * torso
@@ -1246,14 +2175,13 @@ class HagemiRig:
                 painter.drawLine(QPointF(x0, sy), QPointF(x1, sy))
             painter.restore()
 
-        openness = min(self.blink, 1.0 - self.pat_amt, 1.0 - self.pose["closed"])
+        openness = min(self.lid, 1.0 - self.pat_amt)
         mouth_open = max(0.0, min(1.0, self.mouth))
         expr = "happy" if self.pat_amt > 0.5 else (self.pose["expr"] or self.expression)
         happy = expr == "happy"
         o_mouth = expr in ("surprised", "yawn")
         blush = max(SIDE_BLUSH_BASE, self.pat_amt, self.blush_level, EXPRESSIONS.get(expr, {}).get("blush", 0.0))
-        closed = openness < 0.35
-        half = expr in ("sleepy", "angry", "shy", "effort") or (not closed and openness < 0.72)
+        lidded = openness < 1.0 - 0.5 / LID_LEVELS
 
         tf = {
             "tail_1": t1, "tail_2": t2, "tail_3": t3,
@@ -1268,18 +2196,68 @@ class HagemiRig:
             "arm_near_upper": arm_n, "arm_near_lower": fore_n, "hand_near": hand_n,
             "bangs_front": _about(*j["neck"], rot=0.3 * self.bangs.x) * head,
         }
+        # Drawn seated body: follows the hips as she sinks, and breathes with a slight stretch
+        bsw = self._sit_body
+        b_new, b_old = (bsw.new(), bsw.old()) if sit is not None else (0.0, 1.0)
+        body_tf = None
+        if b_new > 0.003:
+            P = SIT_STYLES["floor"]
+            sway = SIT_BODY_LEAN - 0.3 * math.sin(self.t * 1.7)
+            root = _move(self.side.get("offsetX", 0.0), fix)
+            body_tf = _about(432.0, FEET_Y + 20.0, sy=1.0 - 0.0035 * sway) * root.inverted()[0] \
+                * _move(0.0, P["drop"] * (sit - 1.0)) * root
+        e_new, e_old = self._ear_shape.new(), self._ear_shape.old()
+        e_k = _ease(self._ear_shape.k)
+        p_new, p_old = self._puff.new(), self._puff.old()
         sign = -1.0 if self.facing_left else 1.0
         near_eye = _about(*SIDE_NEAR_EYE_PIVOT, sx=SIDE_NEAR_EYE_SX)
         for pid in order:
             t = tf.get(pid, head)
             op = 1.0
+            if pid == "ear_far":
+                self._draw_jet(painter, "side", body * base)
+            elif pid == "blush":
+                self._draw_straps(painter, "side", body * base)
+            elif pid == "ear_near":
+                self._draw_goggles(painter, "side", head * base, body * base, True)
+            # (the hat rides with the head; the scarf goes over the collar, i.e. below the next layer)
+            self._draw_outfit(painter, pid, 1, head * base, body * base, "blush")
+            if pid == "back_hair" and p_new > 0.003:
+                pv = self.gest["S:tail_puff"]["pivot"]
+                g_ = 0.88 + 0.12 * _ease(self._puff.k)
+                self._draw(painter, "G:S:tail_puff", _about(pv[0], pv[1], sx=g_, sy=g_) * t1 * base, p_new)
+            if pid == "collar" and body_tf is not None:     # over the face layer, which carries the neck
+                self._draw(painter, "G:" + bsw.name, body_tf * base, b_new)
+                if bsw.name == "S:body_laptop":
+                    # Bursts of typing with short pauses to read what she wrote
+                    busy = _ease((math.sin(self.t * 0.9) + math.sin(self.t * 0.37 + 1.0) + 0.9) / 0.5)
+                    for hand, ph in (("S:hand_type_far", 1.9), ("S:hand_type_near", 0.0)):
+                        pv = self.gest[hand]["pivot"]
+                        tap = max(0.0, math.sin(self.t * (17.0 if ph else 14.5) + ph)) * busy
+                        self._draw(painter, "G:" + hand, _about(pv[0], pv[1], rot=-6.0 * tap) * body_tf * base, b_new)
+            if pid in ("tail_2", "tail_3"):
+                op = p_old
+            elif pid in SIT_BODY_HIDES:
+                op = b_old
+            elif pid in ("ear_near", "ear_far") and self._ear_shape.name is not None:
+                out = -1.0 if pid == "ear_near" else 1.0       # they fold outward, away from the crown
+                gid = "S:ear_flat_near" if pid == "ear_near" else "S:ear_flat_far"
+                pv = self.gest[gid]["pivot"]
+                spring = self.ear_l.x if pid == "ear_near" else self.ear_r.x
+                self._draw(painter, "G:" + gid, _about(pv[0], pv[1], rot=-out * 30.0 * (1.0 - e_k)
+                                                      + max(-4.0, min(4.0, 0.25 * spring))) * head * base, e_new)
+                t = _about(*j[pid], rot=out * 30.0 * e_k) * t
+                op = e_old
             if pid.startswith("eye_near_"):
                 t = near_eye * t
-            if pid in ("eye_near_sclera", "eye_far_sclera") and not (closed or half):
+            if pid in ("eye_near_sclera", "eye_far_sclera"):
                 # Eye white with the iris clipped inside it, following the gaze
                 side_ = "S:" + pid[4:-7]
                 fx, fy = SIDE_GAZE[pid[4:-7]]
                 img = self._eye_image(side_, self.gx * sign * fx, self.gy * fy)
+                if lidded:
+                    self._draw_lidded_eye(painter, side_, t * base, img, openness)
+                    continue
                 painter.setTransform(t * base)
                 painter.drawImage(self._eye_rect(side_), img, QRectF(img.rect()))
                 continue
@@ -1293,24 +2271,11 @@ class HagemiRig:
                     local = _about(pv[0], pv[1], sx=-k_ * sq, sy=k_) * _move(cx - pv[0], cy - pv[1])
                     self._draw(painter, "hair_clip_star", local * t * base)
                 continue
-            if pid in ("eye_near_sclera", "eye_near_iris", "eye_near_lashes"):
-                if closed or half:
-                    continue
-            elif pid == "eye_near_closed":
-                if not closed:
-                    continue
-            elif pid == "eye_near_half":
-                if closed or not half:
-                    continue
-            elif pid in ("eye_far_sclera", "eye_far_iris", "eye_far_lashes"):
-                if closed or half:
-                    continue
-            elif pid == "eye_far_closed":
-                if not closed:
-                    continue
-            elif pid == "eye_far_half":
-                if closed or not half:
-                    continue
+            if pid in ("eye_near_lashes", "eye_far_lashes"):
+                if lidded:
+                    continue                      # drawn with the lid above
+            elif pid in ("eye_near_closed", "eye_far_closed", "eye_near_half", "eye_far_half"):
+                continue                          # the closed line is part of the lid frames
             elif pid == "blush":
                 if blush <= 0.01:
                     continue
@@ -1336,9 +2301,63 @@ class HagemiRig:
         """Draw the character. `base` maps rig canvas px to painter device coords."""
         if not self._pix:
             return
-        if self.pose["side"] or self._side_settle_t > 0.0:
-            self._paint_side(painter, base)
+        self._frame += 1
+        u = self._turn_u
+        if u >= 1.0:
+            self._paint_view(painter, base, self._view)
             return
+        # Mid-turn: the old view squeezes away and fades out, the new one grows in
+        old = "front" if self._view == "side" else "side"
+        e = _ease(u)
+        dip = 1.0 - TURN_DIP * math.sin(math.pi * u)
+        cx = 432.0 + (self.side.get("offsetX", 0.0) * 0.5 if self.side else 0.0)
+        fade = _ease((u - 0.35) / 0.3)
+        # Only the view on top is ever see-through, so where both overlap she stays solid
+        # (two half-faded layers would let the background show through mid-turn).
+        layers = [(old, 1.0 - TURN_SQUEEZE * e), (self._view, 1.0 - TURN_SQUEEZE * (1.0 - e))]
+        if fade < 0.5:
+            order = [(layers[0], 1.0), (layers[1], 2.0 * fade)]
+        else:
+            order = [(layers[1], 1.0), (layers[0], 2.0 * (1.0 - fade))]
+        for (v, sx), op in order:
+            if op <= 0.003:
+                continue
+            tf = _about(cx, FEET_Y, sx=sx, sy=dip) * base
+            if op >= 0.997:
+                self._paint_view(painter, tf, v)
+            else:
+                self._paint_layer(painter, tf, v, op)
+
+    def _paint_view(self, painter: QPainter, base: QTransform, view: str):
+        if view == "side":
+            # Turning away from the side view: she has already stopped, so draw her standing
+            self._side_still = not (self.pose["side"] or self._side_settle_t > 0.0)
+            try:
+                self._paint_side(painter, base)
+            finally:
+                self._side_still = False
+        else:
+            self._paint_front(painter, base)
+
+    def _paint_layer(self, painter: QPainter, base: QTransform, view: str, opacity: float):
+        """Draw a view through an offscreen layer so it fades as one picture, not part by part."""
+        dev = painter.device()
+        dpr = dev.devicePixelRatioF() or 1.0
+        img = QImage(max(1, int(dev.width() * dpr + 0.5)), max(1, int(dev.height() * dpr + 0.5)),
+                     QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(Qt.GlobalColor.transparent)
+        lp = QPainter(img)
+        lp.setClipRect(QRectF(0, 0, dev.width(), dev.height()))
+        self._paint_view(lp, base, view)
+        lp.end()
+        painter.save()
+        painter.resetTransform()
+        painter.setOpacity(opacity)
+        painter.drawImage(QPointF(0, 0), img)
+        painter.restore()
+
+    def _paint_front(self, painter: QPainter, base: QTransform):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1374,7 +2393,7 @@ class HagemiRig:
 
         mouth_open = max(0.0, min(1.0, self.mouth))
         happy = self.pat_amt
-        openness = min(self.blink, 1.0 - happy, 1.0 - pose["closed"])
+        openness = self.lid
         parts = self.parts
         chain = {}  # v2 joint chains: id -> canvas transform (before `base`)
 
@@ -1386,6 +2405,11 @@ class HagemiRig:
             ph = 0.0 if s > 0 else 1.7
             up, lo, hd = "arm_%s_upper" % side, "arm_%s_lower" % side, "hand_%s_open" % side
             raise_, elbow, wrist = pose["arm"][side]
+            g = GESTURES.get(self._gesture.name)
+            if g and (side in g or "both" in g):     # swings out toward the drawn arm before the swap
+                e = _ease(self._gesture.k)
+                raise_ += (g["swing"] - raise_) * e
+                elbow, wrist = elbow * (1.0 - e), wrist * (1.0 - e)
             ru = s * (-1.2 * breath + 0.8 * math.sin(self.t * 1.05 + ph) - raise_)
             rl = s * (0.9 * math.sin(self.t * 1.05 + ph + 0.7) - 0.6 * breath - elbow)
             rh = s * (1.6 * math.sin(self.t * 1.05 + ph + 1.3) - wrist)
@@ -1414,17 +2438,14 @@ class HagemiRig:
             ov_k = 0.0
         talking = mouth_open > 0.04
         mouth_ov = None if talking else expr.get("mouth")
-        if mouth_ov and "mouth_" + mouth_ov not in parts:
+        gest_mouth = "mouth_%s" % mouth_ov if "mouth_%s" % mouth_ov in self.gest else None
+        if mouth_ov and "mouth_" + mouth_ov not in parts and not gest_mouth:
             mouth_ov = None
         v2_mouth = "mouth_a" in parts
-        open_alpha = max(0.0, min(1.0, (openness - 0.22) / 0.12))
-        closed_alpha = 1.0 - max(0.0, min(1.0, (openness - 0.16) / 0.12))
-        if eye_ov == "happy":  # already a closed-eye arc: no blink, no open eye
-            open_alpha = closed_alpha = 0.0
-
-        def eye_squash(side):
-            c = self.rig["eyeLCenter" if side == "L" else "eyeRCenter"]
-            return _about(c[0], c[1] + 20.0, sy=max(0.05, openness))
+        # Smile: the lids shut first, then the closed line turns into the upward arc
+        has_arc = "eye_R_happy" in parts
+        arc = _ease((self._arc_k - 0.6) / 0.4) if has_arc else 0.0
+        lidded = openness < 1.0 - 0.5 / LID_LEVELS
 
         def overlay(pid):
             if pid == "blush":
@@ -1435,10 +2456,13 @@ class HagemiRig:
                 if expr.get("sweat"):
                     drip = 4.0 * ((self.t * 0.8) % 1.0)
                     self._draw(painter, pid, head_layer("brow", _move(0, drip)))
-            elif pid.startswith("eye_") and eye_ov == "happy" and pid.endswith("_happy"):
-                self._draw(painter, pid, head_layer("eye"))
+            elif pid.startswith("eye_") and pid.endswith("_happy"):
+                if arc >= 1.0:
+                    self._draw(painter, pid, head_layer("eye"))
+                elif arc > 0.0:
+                    self._draw_smile_lid(painter, pid[4], head_layer("eye"), arc)
             elif pid.startswith("eye_") and ov_k > 0.0 and pid.endswith("_" + ov_name):
-                self._draw(painter, pid, head_layer("eye", eye_squash(pid[4])), open_alpha * ov_k)
+                self._draw(painter, pid, head_layer("eye"), ov_k)
             elif pid.startswith("brow_"):
                 if expr.get("brow") and pid.endswith("_" + expr["brow"]):
                     self._draw(painter, pid, head_layer("brow"))
@@ -1453,18 +2477,68 @@ class HagemiRig:
                     self._draw(painter, pid, head_layer("mouth"))
             # iris_*_small is drawn inside the eye buffer
 
+        gsw = self._gesture
+        slot = GESTURES[gsw.name]["slot"] if gsw.name is not None else None
+        head_t = lean * _about(nx, ny, rot=self.roll.x * sign) * body_t
+        arm_op = {"L": 1.0, "R": 1.0}
+        if gsw.name is not None:
+            g = GESTURES[gsw.name]
+            arm_op = {s_: gsw.old() if (s_ in g or "both" in g) else 1.0 for s_ in ("L", "R")}
+        ear_old, ear_k = self._ear_shape.old(), _ease(self._ear_shape.k)
+        lid_img = {}                              # eye images waiting for their lid
+        puff_new, puff_old = self._puff.new(), self._puff.old()
+
+        hat_tf = head_layer("hair_bangs", _about(*piv("bangs_front"), rot=self.bangs.x)) if "bangs_front" in parts else head
+        if self._hat.name == "nightcap":
+            hat_tf = head_layer("head_fin_L")
+        squeeze = expr.get("eye") == "squeeze" and "eye_R_squeeze" in self.gest
         for pid in self.order:
             if pid in self.overlays:
                 overlay(pid)
                 continue
+            if pid == "skirt_back":
+                self._draw_jet(painter, "front", body)
+            elif pid == "face_base":
+                self._draw_straps(painter, "front", body)
+            elif pid == "hair_side_R":
+                self._draw_goggles(painter, "front", head_layer("eye"), body, True)
+            self._draw_outfit(painter, pid, 0, hat_tf, body, "face_base")
+            if pid == "back_hair_center" and puff_new > 0.003:
+                pv = self.gest["tail_puff"]["pivot"]
+                g_ = 0.88 + 0.12 * _ease(self._puff.k)
+                self._draw(painter, "G:tail_puff", _about(pv[0], pv[1], sx=g_, sy=g_) * chain["tail_1"] * base, puff_new)
+            elif pid == "face_base":
+                # Layers between the buns and the face: folded ears and arms held up beside the head
+                if self._ear_shape.name is not None:
+                    for s_, side in ((1.0, "L"), (-1.0, "R")):
+                        gid = "ear_%s_%s" % (self._ear_shape.name, side)
+                        pv = self.gest[gid]["pivot"]
+                        spring = self.ear_l if side == "L" else self.ear_r
+                        rot = -s_ * 28.0 * (1.0 - ear_k) + max(-4.0, min(4.0, 0.25 * spring.x))
+                        self._draw(painter, "G:" + gid, head_layer("head_fin_" + side, _about(pv[0], pv[1], rot=rot)),
+                                   self._ear_shape.new())
+                if slot == "mid":
+                    self._draw_gesture(painter, base, body_t, head_t)
             if pid in chain:
-                self._draw(painter, pid, chain[pid] * base)
+                op = 1.0
+                if pid.startswith(("arm_", "hand_")):
+                    op = arm_op[pid.split("_")[1]]
+                elif pid in ("tail_2", "tail_3"):
+                    op = puff_old
+                self._draw(painter, pid, chain[pid] * base, op)
             elif pid in ("back_hair_center", "back_hair_L", "back_hair_R"):
                 raw_rot = self.hair.x + (
                     self.hair_l.x if pid == "back_hair_L" else
                     self.hair_r.x if pid == "back_hair_R" else 0.0
                 )
-                extra = _about(*piv(pid), rot=max(-3.2, min(3.2, 0.45 * raw_rot)))
+                rot = max(-3.2, min(3.2, 0.45 * raw_rot))
+                wind = 0.0
+                if pose["fly"] > 0.01:           # streams down when she climbs, spreads when she sinks
+                    wind = pose["fly"] * self._fv[1]
+                    out = {"L": -1.0, "R": 1.0}.get(pid[-1], 0.0)
+                    rot += pose["fly"] * (out * (1.0 - 4.0 * self._fv[1]) + 2.5 * self._fv[0]
+                                          + 0.9 * math.sin(self.t * 8.0 + 2.0 * out))
+                extra = _about(*piv(pid), rot=rot, sy=1.0 + 0.035 * wind)
                 self._draw(painter, pid, head_layer("back_hair", extra))
             elif pid in ("leg_L", "leg_R"):
                 ang = self.leg_l_angle if pid == "leg_L" else self.leg_r_angle
@@ -1511,42 +2585,43 @@ class HagemiRig:
                 spring = self.ear_l if pid == "head_fin_L" else self.ear_r
                 base_y = self.parts[pid]["bounds"]["y"] + self.parts[pid]["bounds"]["h"]
                 px = pv[0] - 24.0 if pid == "head_fin_L" else pv[0] + 24.0
-                self._draw(painter, pid, head_layer(pid, _about(px, base_y - 12, rot=spring.x)))
+                fold = (1.0 if pid == "head_fin_L" else -1.0) * 28.0 * ear_k if self._ear_shape.name is not None else 0.0
+                self._draw(painter, pid, head_layer(pid, _about(px, base_y - 12, rot=spring.x + fold)), ear_old)
             elif pid == "face_base":
                 self._draw(painter, pid, head_layer("face_base"))
             elif pid.endswith("_sclera"):
                 side = pid[4]
-                # Blink squashes the open eye toward the lower lid, then the closed line takes over.
-                sq = eye_squash(side)
-                if open_alpha * (1.0 - ov_k) > 0.003 and eye_ov != "happy":
+                if arc <= 0.0 and not squeeze:
                     # Surprise shrinks the iris to the small iris's size, eased (no sudden swap)
                     shrink = 1.0
                     small = "iris_%s_small" % side
                     if self._iris_small_k > 0.003 and small in parts:
                         shrink = 1.0 - (1.0 - parts[small]["bounds"]["w"] / parts["eye_%s_iris" % side]["bounds"]["w"]) * self._iris_small_k
-                    img = self._eye_image(side, gx_c, self.gy, None, shrink)
-                    tf = head_layer("eye", sq)
-                    painter.setTransform(tf)
-                    painter.setOpacity(open_alpha * (1.0 - ov_k))
-                    painter.drawImage(self._eye_rect(side), img, QRectF(img.rect()))
-                    painter.setOpacity(1.0)
+                    lid_img[side] = img = self._eye_image(side, gx_c, self.gy, None, shrink)
+                    if not lidded:
+                        painter.setTransform(head_layer("eye"))
+                        painter.drawImage(self._eye_rect(side), img, QRectF(img.rect()))
             elif "_iris" in pid or "_highlight" in pid:
                 continue  # drawn inside the eye buffer
             elif pid.endswith("_lashes_upper"):
-                if eye_ov != "happy":
-                    self._draw(painter, pid, head_layer("eye", eye_squash(pid[4])), open_alpha * (1.0 - ov_k))
+                if squeeze:
+                    self._draw(painter, "G:eye_%s_squeeze" % pid[4], head_layer("eye"))
+                elif arc <= 0.0:
+                    if lidded:                    # eye and lashes together, the lid over the iris
+                        self._draw_lidded_eye(painter, pid[4], head_layer("eye"), lid_img[pid[4]], openness)
+                    else:
+                        self._draw(painter, pid, head_layer("eye"))
             elif pid.endswith("_closed") and pid.startswith("eye"):
-                # Happy (pat) eyes on v1: flip the closed line into an upward arc.
-                extra = None
-                if happy > 0.5 and not eye_ov:
-                    r = self._part_rect(pid)
-                    extra = _about(r.center().x(), r.center().y(), sy=-1.0)
-                self._draw(painter, pid, head_layer("eye", extra), closed_alpha)
+                continue                          # part of the lid frames
             elif pid.startswith("brow"):
                 if not expr.get("brow"):
                     lift = -3.0 * happy
                     self._draw(painter, pid, head_layer("brow", _move(0, lift)))
             elif pid == "mouth_closed":
+                if gest_mouth:
+                    self._draw(painter, "G:" + gest_mouth, head_layer("mouth"))
+                if (pose["expr"] or self.expression) == "cry" and happy <= 0.5:
+                    self._draw_tears(painter, head_layer("eye"))
                 if not mouth_ov:
                     self._draw(painter, pid, head_layer("mouth"), 1.0 - min(1.0, mouth_open * 3.0))
             elif pid in ("mouth_cavity", "mouth_tongue"):
@@ -1567,6 +2642,10 @@ class HagemiRig:
                 pid = "brow_%s_%s" % (side, expr["brow"])
                 if pid in parts:
                     self._draw(painter, pid, head_layer("brow"), 0.5)
+        self._draw_goggles(painter, "front", head_layer("eye"), body, False)
+        if slot == "top":
+            self._draw_gesture(painter, base, body_t, head_t)
+        self._draw_smoke(painter, base)
         # Effect icons (heart, "!", "?") float by the head; drawn upright even when mirrored.
         for name, fx, fy, alpha, scale in pose["fx"]:
             pix = self._fx_pix.get(name)

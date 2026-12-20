@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 import time
 from typing import Callable, Optional
 from PyQt6.QtWidgets import (
@@ -11,6 +12,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QObject, QEvent
 from PyQt6.QtGui import QFont, QIcon, QPixmap, QTextCursor, QKeySequence
 
+import antigravity_watch
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
@@ -281,13 +283,13 @@ class SettingsWindow(QMainWindow):
         lbl_ver.setStyleSheet("color: #7d7594; font-size: 11px; font-weight: bold; padding-left: 8px;")
         bottom_bar.addWidget(lbl_ver)
 
-        self.btn_check_update = QPushButton("🔄 检查更新与公告", self)
+        self.btn_check_update = QPushButton("检查更新与公告", self)
         self.btn_check_update.setObjectName("SecondaryBtn")
         self.btn_check_update.setToolTip("查看最新版本更新公告，或一键检查是否有新版本发布")
         self.btn_check_update.clicked.connect(self.open_update_dialog)
         bottom_bar.addWidget(self.btn_check_update)
 
-        self.btn_feedback = QPushButton("💬 意见反馈", self)
+        self.btn_feedback = QPushButton("意见反馈", self)
         self.btn_feedback.setObjectName("SecondaryBtn")
         self.btn_feedback.setToolTip("打开意见反馈与交流中心（QQ群 1135775083 / 邮箱 / GitHub Issue）")
         self.btn_feedback.clicked.connect(self.open_feedback_dialog)
@@ -463,7 +465,7 @@ class SettingsWindow(QMainWindow):
         self.btn_reset_timeout.clicked.connect(lambda: self.spin_timeout.setValue(35))
         timeout_h.addWidget(self.btn_reset_timeout)
 
-        lbl_timeout_desc = QLabel("💡 默认参考值: 35秒；中转站/代理网络慢或使用思考大模型 (如 gemini-4-argon) 建议设为 60~120秒")
+        lbl_timeout_desc = QLabel("默认参考值: 35秒；中转站/代理网络慢或使用思考大模型 (如 gemini-4-argon) 建议设为 60~120秒")
         lbl_timeout_desc.setWordWrap(True)
         lbl_timeout_desc.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         lbl_timeout_desc.setStyleSheet("color: #a49cb8; font-size: 11px;")
@@ -473,7 +475,7 @@ class SettingsWindow(QMainWindow):
         box_api_l.setColumnStretch(1, 1)
 
         # Vertex Tips Hint
-        self.lbl_vertex_hint = QLabel("💡 提示：使用 Google Cloud Vertex AI 时，推荐模型填入 gemini-4-argon（前沿推理大模型）或 gemini-3.8-flash；区域推荐 global（全球调度，抗429更稳定）；服务账号需在 GCP 控制台赋予 Vertex AI User (roles/aiplatform.user) 权限。")
+        self.lbl_vertex_hint = QLabel("提示：使用 Google Cloud Vertex AI 时，推荐模型填入 gemini-4-argon（前沿推理大模型）或 gemini-3.8-flash；区域推荐 global（全球调度，抗429更稳定）；服务账号需在 GCP 控制台赋予 Vertex AI User (roles/aiplatform.user) 权限。")
         self.lbl_vertex_hint.setWordWrap(True)
         self.lbl_vertex_hint.setStyleSheet("color: #ff99bb; font-size: 11px;")
         box_api_l.addWidget(self.lbl_vertex_hint, 8, 0, 1, 4)
@@ -602,7 +604,7 @@ class SettingsWindow(QMainWindow):
         self.btn_check_balance.clicked.connect(self._check_balance_async)
         box_tok_l.addWidget(self.btn_check_balance, 4, 3)
 
-        lbl_tok_disclaimer = QLabel("⚠️ 注：以上 Token 统计与费用预估仅作大致参考，不作为官方实际账单依据（实际扣费请以各 API 平台账单为准）。")
+        lbl_tok_disclaimer = QLabel("注：以上 Token 统计与费用预估仅作大致参考，不作为官方实际账单依据（实际扣费请以各 API 平台账单为准）。")
         lbl_tok_disclaimer.setWordWrap(True)
         lbl_tok_disclaimer.setStyleSheet("color: #f1fa8c; font-size: 11px;")
         box_tok_l.addWidget(lbl_tok_disclaimer, 5, 0, 1, 4)
@@ -650,15 +652,23 @@ class SettingsWindow(QMainWindow):
         move_h.addStretch()
         box_dev_l.addLayout(move_h, 2, 0, 1, 4)
 
-        self.chk_eye_tracking = QCheckBox("开启视线/微视差跟随鼠标 (Eye Tracking · 暂未完善，敬请期待)")
-        self.chk_eye_tracking.setEnabled(False)
-        self.chk_eye_tracking.setStyleSheet("QCheckBox:disabled { color: #6e6782; } QCheckBox::indicator:disabled { background-color: #161224; border: 1px solid #2c2440; }")
-        box_dev_l.addWidget(self.chk_eye_tracking, 3, 0, 1, 4)
+        self.chk_ai_intent = QCheckBox("让 AI 自己决定看哪里、去哪里、做什么动作 (点评时顺带决定，不额外消耗请求)")
+        box_dev_l.addWidget(self.chk_ai_intent, 4, 0, 1, 4)
+        self.chk_ai_idle_think = QCheckBox("自由活动：没人理她时自己决定做什么 (会额外发送少量纯文字请求)")
+        self.spin_ai_idle_minutes = QSpinBox()
+        self.spin_ai_idle_minutes.setRange(2, 120)
+        self.spin_ai_idle_minutes.setSuffix(" 分钟一次")
+        idle_h = QHBoxLayout()
+        idle_h.addWidget(self.chk_ai_idle_think)
+        idle_h.addWidget(self.spin_ai_idle_minutes)
+        idle_h.addStretch()
+        box_dev_l.addLayout(idle_h, 5, 0, 1, 4)
+        self.chk_ai_intent.toggled.connect(lambda on: (self.chk_ai_idle_think.setEnabled(on), self.spin_ai_idle_minutes.setEnabled(on)))
 
         layout.addWidget(box_dev)
 
         # Dedicated Dev Experimental Box (Default OFF, Disclaimer Required)
-        box_dev_agent = QGroupBox("🧪 Dev 实验性功能：桌面互动与 Agent 控制（默认关闭 · 需免责确认）")
+        box_dev_agent = QGroupBox("Dev 实验性功能：桌面互动与 Agent 控制（默认关闭 · 需免责确认）")
         box_dev_agent_l = QGridLayout(box_dev_agent)
 
         self._dev_disclaimer_accepted = bool(self.config_mgr.get("dev_agent_disclaimer_accepted", False))
@@ -687,7 +697,7 @@ class SettingsWindow(QMainWindow):
         win_h.addStretch()
         box_dev_agent_l.addLayout(win_h, 2, 0, 1, 4)
 
-        lbl_dev_note = QLabel("💡 关闭总开关时完全不影响现有稳定功能；开启后可在桌宠右键「🧪 Dev 互动测试」中体验并随时一键急停或恢复窗口原位。")
+        lbl_dev_note = QLabel("关闭总开关时完全不影响现有稳定功能；开启后可在桌宠右键「窗口互动」中体验并随时一键急停或恢复窗口原位。")
         lbl_dev_note.setWordWrap(True)
         lbl_dev_note.setStyleSheet("color: #9e96b8; font-size: 11px;")
         box_dev_agent_l.addWidget(lbl_dev_note, 3, 0, 1, 4)
@@ -831,7 +841,7 @@ class SettingsWindow(QMainWindow):
         box_voice_l.addWidget(self.lbl_tts_model, 10, 0)
         box_voice_l.addWidget(self.input_tts_model, 10, 1, 1, 2)
 
-        self.lbl_gemini_hint = QLabel("💡 提示: 自动复用上方配置的 Gemini API Key，采用 Google 最新端到端原生拟真音色！")
+        self.lbl_gemini_hint = QLabel("提示: 自动复用上方配置的 Gemini API Key，采用 Google 最新端到端原生拟真音色！")
         self.lbl_gemini_hint.setStyleSheet("color: #ff94ba; font-size: 11px;")
         box_voice_l.addWidget(self.lbl_gemini_hint, 11, 0, 1, 3)
 
@@ -952,10 +962,15 @@ class SettingsWindow(QMainWindow):
         mode = self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else "dynamic"
         is_dyn = (mode == "dynamic")
         self.is_dynamic = is_dyn
-        for w_name in ("slider_fps", "chk_low_mem", "chk_walk_enabled", "chk_jetpack_enabled"):
+        for w_name in ("slider_fps", "chk_low_mem", "chk_walk_enabled", "chk_jetpack_enabled",
+                       "chk_ai_intent", "chk_ai_idle_think", "spin_ai_idle_minutes"):
             w = getattr(self, w_name, None)
             if w is not None:
                 w.setEnabled(is_dyn)
+        if hasattr(self, "chk_ai_intent"):
+            on = is_dyn and self.chk_ai_intent.isChecked()
+            self.chk_ai_idle_think.setEnabled(on)
+            self.spin_ai_idle_minutes.setEnabled(on)
         self._sync_dev_agent_controls()
         if hasattr(self, "lbl_pet_mode_hint"):
             if is_dyn:
@@ -1000,7 +1015,13 @@ class SettingsWindow(QMainWindow):
         box_sense_l.addLayout(scene_h, 3, 0, 1, 2)
 
         self.chk_autostart = QCheckBox("开机自动在后台启动哈Gemi (Windows 自启动)")
-        box_sense_l.addWidget(self.chk_autostart, 4, 0, 1, 2)
+        self.chk_with_antigravity = QCheckBox("打开 Antigravity 时自动启动哈Gemi")
+        self.chk_with_antigravity.setToolTip("登录 Windows 后在后台等 Antigravity 打开，再把哈Gemi 叫出来。\n关闭 Antigravity 不会关掉哈Gemi；手动退出哈Gemi 后，下次重新打开 Antigravity 时才会再启动。")
+        self.chk_with_antigravity.setVisible(sys.platform == "win32")
+        autostart_v = QVBoxLayout()
+        autostart_v.addWidget(self.chk_autostart)
+        autostart_v.addWidget(self.chk_with_antigravity)
+        box_sense_l.addLayout(autostart_v, 4, 0, 1, 2)
 
         self.chk_memory = QCheckBox("开启长期记忆 (跨会话/开机后依然记住前情，保存在本地 memory.json)")
         box_sense_l.addWidget(self.chk_memory, 5, 0, 1, 2)
@@ -1057,7 +1078,7 @@ class SettingsWindow(QMainWindow):
 
         # Tencent Cloud console link and copy button
         tencent_link_h = QHBoxLayout()
-        lbl_tencent_url = QLabel("🔗 腾讯云密钥控制台: <a href='https://console.cloud.tencent.com/cam/capi' style='color:#ff7aa6;'>https://console.cloud.tencent.com/cam/capi</a>")
+        lbl_tencent_url = QLabel("腾讯云密钥控制台: <a href='https://console.cloud.tencent.com/cam/capi' style='color:#ff7aa6;'>https://console.cloud.tencent.com/cam/capi</a>")
         lbl_tencent_url.setOpenExternalLinks(True)
         lbl_tencent_url.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         tencent_link_h.addWidget(lbl_tencent_url)
@@ -1431,10 +1452,17 @@ class SettingsWindow(QMainWindow):
             self._custom_capture_rect = cfg.get("custom_capture_rect", [])
             if isinstance(self._custom_capture_rect, list) and len(self._custom_capture_rect) == 4:
                 self.lbl_custom_region.setText(f"当前框选区域: X={self._custom_capture_rect[0]}, Y={self._custom_capture_rect[1]}, {self._custom_capture_rect[2]}x{self._custom_capture_rect[3]}")
-            self.chk_eye_tracking.setChecked(False)
             legacy_wander = bool(cfg.get("wandering_enabled", False))
             self.chk_walk_enabled.setChecked(bool(cfg.get("walk_enabled", legacy_wander)))
             self.chk_jetpack_enabled.setChecked(bool(cfg.get("jetpack_fly_enabled", legacy_wander)))
+            self.chk_ai_intent.setChecked(bool(cfg.get("ai_intent_enabled", True)))
+            self.chk_ai_idle_think.setChecked(bool(cfg.get("ai_idle_think_enabled", False)))
+            try:
+                self.spin_ai_idle_minutes.setValue(int(cfg.get("ai_idle_think_minutes", 8)))
+            except (TypeError, ValueError):
+                self.spin_ai_idle_minutes.setValue(8)
+            self.chk_ai_idle_think.setEnabled(self.chk_ai_intent.isChecked())
+            self.spin_ai_idle_minutes.setEnabled(self.chk_ai_intent.isChecked())
             self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
             self.chk_dev_agent_enabled.blockSignals(True)
             self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
@@ -1474,6 +1502,7 @@ class SettingsWindow(QMainWindow):
             self.chk_work.setChecked(cfg.get("comment_on_work", True))
 
             self.chk_autostart.setChecked(self.config_mgr.is_autostart_enabled())
+            self.chk_with_antigravity.setChecked(bool(antigravity_watch.registered_command()))
             self.chk_memory.setChecked(cfg.get("enable_persistent_memory", True))
             self.chk_auto_update.setChecked(cfg.get("auto_check_update", True))
             um_idx = self.combo_auto_update_mode.findData(cfg.get("auto_update_mode", "download_prompt"))
@@ -1788,7 +1817,7 @@ class SettingsWindow(QMainWindow):
         if not is_agy:
             self.input_key.setEnabled(True)
             self.btn_show_key.setVisible(True)
-            if self.input_key.text().startswith("✅ 已自动识别"):
+            if self.input_key.text().startswith("已自动识别"):
                 self.input_key.setText(self.config_mgr.get("api_key", ""))
                 self.input_key.setEchoMode(QLineEdit.EchoMode.Password)
 
@@ -1808,7 +1837,7 @@ class SettingsWindow(QMainWindow):
             else:
                 self.combo_model.setCurrentIndex(0)
         elif is_vertex:
-            self.lbl_vertex_hint.setText("💡 提示：使用 Google Cloud Vertex AI 时，推荐模型填入 gemini-4-argon（前沿推理大模型）或 gemini-3.8-flash；区域推荐 global（全球调度，抗429更稳定）；服务账号需在 GCP 控制台赋予 Vertex AI User (roles/aiplatform.user) 权限。")
+            self.lbl_vertex_hint.setText("提示：使用 Google Cloud Vertex AI 时，推荐模型填入 gemini-4-argon（前沿推理大模型）或 gemini-3.8-flash；区域推荐 global（全球调度，抗429更稳定）；服务账号需在 GCP 控制台赋予 Vertex AI User (roles/aiplatform.user) 权限。")
             self.lbl_key.setText("API Key / Token (可选):")
             self.input_key.setPlaceholderText("若使用服务账号 JSON 则此处留空；或填入 Vertex API Key / ya29 Access Token")
             items = [
@@ -1829,11 +1858,11 @@ class SettingsWindow(QMainWindow):
             probe_helper = AntigravityEngineHelper(config_mgr=self.config_mgr)
             found_bin = probe_helper._find_agy_binary(self.input_agy_path.text().strip())
             if found_bin:
-                status_tip = f"✅ 已自动识别本机 Antigravity CLI ({os.path.basename(found_bin)})"
-                self.lbl_vertex_hint.setText(f"💡 提示：Antigravity 订阅通道完全免 Key！已成功适配本机 agy 命令行：{found_bin}，直接消耗会员算力，免受 429 限流。")
+                status_tip = f"已自动识别本机 Antigravity CLI ({os.path.basename(found_bin)})"
+                self.lbl_vertex_hint.setText(f"提示：Antigravity 订阅通道完全免 Key！已成功适配本机 agy 命令行：{found_bin}，直接消耗会员算力，免受 429 限流。")
             else:
-                status_tip = "⚠️ 未在标准目录找到 agy 命令行，请在下方点击「浏览」指定"
-                self.lbl_vertex_hint.setText("💡 提示：若未在默认目录找到 agy，请在下方「Antigravity CLI 路径」点击「浏览」选中您的 agy.exe / agy 路径即可。")
+                status_tip = "未在标准目录找到 agy 命令行，请在下方点击「浏览」指定"
+                self.lbl_vertex_hint.setText("提示：若未在默认目录找到 agy，请在下方「Antigravity CLI 路径」点击「浏览」选中您的 agy.exe / agy 路径即可。")
 
             self.lbl_key.setText("本地订阅凭据:")
             self.input_key.setEnabled(False)
@@ -1873,10 +1902,6 @@ class SettingsWindow(QMainWindow):
             else:
                 self.combo_model.setCurrentIndex(0)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._refresh_log_display()
-
     def _on_persona_preset_changed(self, text: str):
         self._update_persona_desc(text)
         if getattr(self, "_is_loading", False):
@@ -1893,7 +1918,7 @@ class SettingsWindow(QMainWindow):
     def _refresh_models_async(self, silent: bool = False):
         prov = self.combo_provider.currentData()
         key = self.input_key.text().strip()
-        if not key or key.startswith("✅") or key.startswith("⚠️"):
+        if not key or key.startswith(("已自动识别", "未在标准目录")):
             key = self.config_mgr.get("api_key", "").strip()
         base_url = self.input_api_url.text().strip() or "https://openrouter.ai/api/v1"
 
@@ -2109,7 +2134,7 @@ class SettingsWindow(QMainWindow):
         self.lbl_api_balance.setText("正在向接口查询剩余额度...")
         provider = self.combo_provider.currentData() or "gemini"
         key = self.input_key.text().strip()
-        if key.startswith("✅ 已自动识别"):
+        if key.startswith("已自动识别"):
             key = self.config_mgr.get("api_key", "")
         custom_url = self.input_api_url.text().strip()
         import threading
@@ -2158,7 +2183,7 @@ class SettingsWindow(QMainWindow):
     def _test_api_connection(self):
         prov = self.combo_provider.currentData()
         key = self.input_key.text().strip()
-        if key.startswith("✅ 已自动识别"):
+        if key.startswith("已自动识别"):
             key = self.config_mgr.get("api_key", "")
         model = self.combo_model.currentText().strip()
         custom_url = self.input_api_url.text().strip()
@@ -2241,7 +2266,7 @@ class SettingsWindow(QMainWindow):
         model = self.input_tts_model.text().strip()
 
         gemini_key = self.input_key.text().strip()
-        if gemini_key.startswith("✅ 已自动识别"):
+        if gemini_key.startswith("已自动识别"):
             gemini_key = self.config_mgr.get("api_key", "")
         if not gemini_key:
             gemini_key = self.config_mgr.get("api_key", "")
@@ -2356,7 +2381,7 @@ class SettingsWindow(QMainWindow):
         api_provider = self.combo_provider.currentData()
         custom_api_url = self.input_api_url.text().strip() or "https://openrouter.ai/api/v1"
         key = self.input_key.text().strip()
-        if key.startswith("✅ 已自动识别"):
+        if key.startswith("已自动识别"):
             key = self.config_mgr.get("api_key", "")
         model = self.combo_model.currentText().strip()
         vertex_project_id = self.input_vertex_project.text().strip()
@@ -2446,9 +2471,11 @@ class SettingsWindow(QMainWindow):
             "capture_mode": self.combo_capture_mode.currentData() or "primary",
             "custom_capture_rect": getattr(self, "_custom_capture_rect", []),
             "pet_mode": self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else self.config_mgr.get("pet_mode", "dynamic"),
-            "eye_tracking_enabled": False,
             "walk_enabled": self.chk_walk_enabled.isChecked(),
             "jetpack_fly_enabled": self.chk_jetpack_enabled.isChecked(),
+            "ai_intent_enabled": self.chk_ai_intent.isChecked(),
+            "ai_idle_think_enabled": self.chk_ai_idle_think.isChecked(),
+            "ai_idle_think_minutes": self.spin_ai_idle_minutes.value(),
             "dev_desktop_agent_enabled": self.chk_dev_agent_enabled.isChecked() and bool(getattr(self, "_dev_disclaimer_accepted", False)),
             "dev_agent_disclaimer_accepted": bool(getattr(self, "_dev_disclaimer_accepted", False)),
             "dev_agent_permission_level": self.combo_dev_permission.currentData() or "observe_only",
@@ -2494,6 +2521,8 @@ class SettingsWindow(QMainWindow):
 
         # Autostart
         self.config_mgr.set_autostart(self.chk_autostart.isChecked())
+        if sys.platform == "win32":
+            antigravity_watch.set_enabled(self.chk_with_antigravity.isChecked())
 
         # Notify running app
         self._refresh_token_stats_label()
@@ -2505,3 +2534,4 @@ class SettingsWindow(QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         self._refresh_token_stats_label()
+        self._refresh_log_display()
