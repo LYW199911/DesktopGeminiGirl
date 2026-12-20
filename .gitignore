@@ -38,3 +38,8 @@ desktop.ini
 
 docs/ref_inspiration/
 
+
+# Personal data written by the pet
+activity.db
+activity.db-journal
+my_profile_report.md

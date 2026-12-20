@@ -259,6 +259,9 @@ class SettingsWindow(QMainWindow):
         self.tabs.addTab(self.tab_voice, "语音与外观")
         self.tabs.addTab(self.tab_avatar, "立绘与表情工坊")
         self.tabs.addTab(self.tab_persona, "人设与口癖调教")
+        from .tags_tab import TagsTab
+        self.tab_tags = TagsTab(self.config_mgr)
+        self.tabs.addTab(self.tab_tags, "我的标签")
         self.tabs.addTab(self.tab_community, "QQ群与社区")
         self.tabs.addTab(self.tab_logs, "实时日志与记录")
 

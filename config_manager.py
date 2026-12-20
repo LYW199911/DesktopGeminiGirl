@@ -82,6 +82,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "comment_on_videos": True,
     "comment_on_work": True,
     "enable_persistent_memory": True,
+    "activity_log_enabled": False,     # "我的标签": log what is in the foreground and for how long (local only)
+    "activity_retention_days": 90,     # keep the details this long (0 = for ever); older ones become monthly totals
+    "activity_blocklist": [],          # never log windows whose title or program contains one of these
+    "activity_intro_shown": False,     # she has announced the feature once
     "auto_check_update": True,
     "auto_update_mode": "download_prompt",
     "show_qq_group_popup": True,

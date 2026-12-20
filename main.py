@@ -39,6 +39,7 @@ from tts.edge_speaker import EdgeSpeaker
 from perception.window_tracker import get_foreground_window_info
 from perception.screen_capture import capture_screen_jpeg, last_capture_region
 from brain.intent import parse_intent
+from brain.activity_log import ActivityLog
 from perception.hotkey_listener import GlobalHotkeyManager
 from perception.voice_controller import VoiceInputMixin
 
@@ -157,6 +158,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         )
         self.hotkeys.start()
 
+        # "我的标签": what is in the foreground and for how long (off unless the user turns it on)
+        self.activity = ActivityLog.instance()
+
         # Desktop perception timer (2.5s)
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._check_desktop_state)
@@ -185,6 +189,19 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 QTimer.singleShot(1800, self._check_update_on_startup)
             elif self.config_mgr.get("show_qq_group_popup", True):
                 QTimer.singleShot(1800, self._show_qq_group_popup)
+            if not self.config_mgr.get("activity_intro_shown", False):
+                QTimer.singleShot(180000, self._announce_activity_log)
+
+    def _announce_activity_log(self):
+        """Once: tell the user about "我的标签" (it is off until they turn it on)."""
+        if self.config_mgr.get("activity_intro_shown", False) or self.activity.enabled():
+            return
+        if self._is_analyzing or getattr(self, "_is_sleeping", False):
+            QTimer.singleShot(60000, self._announce_activity_log)
+            return
+        self.config_mgr.save({"activity_intro_shown": True})
+        self.critique_ready.emit("[curious] 新功能喵！本喵可以帮你记下爱看什么、玩了多久，整理成你的专属标签。"
+                                 "默认是关着的，数据只存在你电脑上，想试试就去设置中心「我的标签」打开~")
 
     def _bind_pet_signals(self, pet):
         if hasattr(pet, "set_audio_playing_checker"):
@@ -479,9 +496,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
     }
 
     def _check_desktop_state(self):
+        info = None
+        if self.activity.enabled():
+            info = get_foreground_window_info()
+            self.activity.feed(info)
+        else:
+            self.activity.feed({})              # closes a running session when it was just turned off
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
-        info = get_foreground_window_info()
+        info = info or get_foreground_window_info()
         scene = info["scene"]
         title = info["title"]
         proc = info["process"]
@@ -848,6 +871,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if sleeping:
             if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
                 self.monitor_timer.stop()
+            self.activity.feed({})              # sleeping pauses the activity log too: close the session
             if getattr(self, "_voice_recording", False):
                 self._finish_voice_recording()
             try:
@@ -951,6 +975,10 @@ def main():
         QTimer.singleShot(2500, app.quit)
 
     exit_code = app.exec()
+    try:
+        ActivityLog.instance().close()
+    except Exception as e:
+        print(f"[ActivityLog] close failed: {e}", flush=True)
 
     if sys.platform == "win32" and mutex:
         ctypes.windll.kernel32.CloseHandle(mutex)
