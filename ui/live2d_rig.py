@@ -25,7 +25,9 @@ import random
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 
-_RIG_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "live2d_rig")
+from app_paths import ASSETS_DIR
+
+_RIG_ROOT = os.path.join(ASSETS_DIR, "live2d_rig")
 PACK_DIR_V1 = os.path.join(_RIG_ROOT, "hagemi")
 PACK_DIR_V2 = os.path.join(_RIG_ROOT, "hagemi_v2")
 # Side view (3/4, facing +x) used while walking, built by tools/rig_proto/import_side_parts.py
