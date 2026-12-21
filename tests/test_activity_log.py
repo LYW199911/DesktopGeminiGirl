@@ -46,6 +46,40 @@ class Private(unittest.TestCase):
         self.assertTrue(is_private("chrome.exe", "Updates about your Visa application - Google Chrome"))
         self.assertFalse(is_private("chrome.exe", "猫猫视频"))
 
+    def test_latin_words_need_word_edges(self):
+        for t in ("UI design inspiration - YouTube - Google Chrome", "Product catalog index - Mozilla Firefox",
+                  "Weather outlook for Tokyo - Google Chrome", "Daily Mail - Latest news - Google Chrome",
+                  "blogin tutorial - Google Chrome", "Python 密码学入门 - 知乎 - Google Chrome"):
+            self.assertFalse(is_private("chrome.exe", t), t)
+        for t in ("Sign in - Google Accounts", "用户login页面", "Log-in | Example", "Mail - Lin - Outlook",
+                  "Outlook", "我的密码 - Google Chrome", "Reset your passwords"):
+            self.assertTrue(is_private("chrome.exe", t), t)
+
+    def test_mac_private_apps(self):
+        for proc in ("Keychain Access", "钥匙串访问", "Mail", "Microsoft Outlook", "loginwindow"):
+            self.assertTrue(is_private(proc, "anything"), proc)
+
+
+class MacNames(unittest.TestCase):
+    def test_mac_display_names(self):
+        self.assertEqual(clean_title("Google Chrome", "【猫猫】第一次见到雪_哔哩哔哩_bilibili"), ("哔哩哔哩", "【猫猫】第一次见到雪"))
+        self.assertEqual(clean_title("Safari", "Some page")[0], "Safari")
+        self.assertEqual(clean_title("Code", "main.py — gemini_desktop_pet"), ("VS Code", "gemini_desktop_pet"))
+        self.assertEqual(clean_title("Cursor", "gemini_desktop_pet"), ("Cursor", "gemini_desktop_pet"))
+        self.assertEqual(clean_title("code.exe", "gemini_desktop_pet - Visual Studio Code"), ("VS Code", "gemini_desktop_pet"))
+
+    def test_idle_on_mac_uses_core_graphics(self):
+        import types
+        from unittest import mock
+        import brain.activity_log as al
+        fake = types.SimpleNamespace(kCGEventSourceStateHIDSystemState=1, kCGAnyInputEventType=0xFFFFFFFF,
+                                     CGEventSourceSecondsSinceLastEventType=lambda s, t: 42.0)
+        with mock.patch.object(al.sys, "platform", "darwin"), mock.patch.dict(sys.modules, {"Quartz": fake}), \
+                mock.patch.object(al, "_cg_idle", None):
+            self.assertEqual(al.last_input_idle_seconds(), 42.0)
+        with mock.patch.object(al.sys, "platform", "linux"):
+            self.assertIsNone(al.last_input_idle_seconds())
+
 
 class Log(unittest.TestCase):
     def setUp(self):

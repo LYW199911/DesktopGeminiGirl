@@ -7,6 +7,16 @@ from unittest import mock
 import brain.user_profile as up
 
 
+class CleanItems(unittest.TestCase):
+    def test_ordinary_interests_kept(self):
+        keep = ["喜欢UI design inspiration", "关心老百姓生活", "研究密码学", "学习IP地址和网络", "常开电话会议",
+                "常用Outlook写周报", "在玩原神", "爱看猫猫视频"]
+        self.assertEqual(up.clean_items(keep), keep)
+
+    def test_personal_lines_dropped(self):
+        drop = ["姓林", "银行卡尾号1234", "住址在东京", "电话 090-1234", "账号密码是abc", "申请在留资格", "Gmail收件箱"]
+        self.assertEqual(up.clean_items(drop), [])
+
 class FakeCfg:
     def __init__(self, **kw):
         self.config = {"enable_persistent_memory": True, "activity_blocklist": []}

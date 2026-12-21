@@ -9,8 +9,9 @@ from .activity_log import is_private
 
 # Lines that must never stay in the profile: it is sent to the AI with every critique and reply.
 SENSITIVE_ITEM = re.compile(
-    r"信用卡|银行卡|储蓄卡|卡号|会员号|签证|在留|护照|身份证|驾照|住址|地址|电话|手机号|邮箱|报销|工资|薪水|收入|"
-    r"存款|贷款|欠款|负债|生病|疾病|诊断|吃药|住院|密码|账号|姓[\u4e00-\u9fff]|名叫|真名|\bvisa\b|passport|credit card|salary", re.I)
+    r"信用卡|银行卡|储蓄卡|卡号|会员号|签证|在留|护照|身份证|驾照|住址|(?<!IP)(?<!网络)地址|电话(?!会议)|手机号|邮箱|报销|"
+    r"工资|薪水|收入|存款|贷款|欠款|负债|生病|疾病|诊断|吃药|住院|密码(?!学)|账号|(?<![百老])姓(?=[\u4e00-\u9fff])|名叫|"
+    r"真名|\bvisa\b|passport|credit card|salary", re.I)
 
 
 def clean_items(items: List[str]) -> List[str]:

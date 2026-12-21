@@ -43,6 +43,7 @@ _SITES = [
 ]
 _EDITORS = {"code": "VS Code", "cursor": "Cursor", "antigravity": "Antigravity", "windsurf": "Windsurf",
             "sublime_text": "Sublime Text", "zed": "Zed"}
+_EDITOR_SUFFIX = r"(?:Visual Studio Code(?: - Insiders)?|Cursor|Antigravity|Windsurf|Sublime Text|Zed)(?:\s*\[.*\])?"
 _JETBRAINS = {"pycharm64": "PyCharm", "idea64": "IntelliJ IDEA", "clion64": "CLion", "webstorm64": "WebStorm",
               "goland64": "GoLand", "rider64": "Rider", "studio64": "Android Studio"}
 _PLAYERS = {"potplayermini64": "PotPlayer", "potplayer64": "PotPlayer", "potplayer": "PotPlayer", "vlc": "VLC",
@@ -56,17 +57,33 @@ _APP_NAMES = {"chrome": "Chrome", "msedge": "Edge", "firefox": "Firefox", "brave
               "chatgpt": "ChatGPT", "notepad": "记事本", "taskmgr": "任务管理器", "mumunxdevice": "MuMu模拟器",
               "mumuplayer": "MuMu模拟器", "yuanshen": "原神", "genshinimpact": "原神", "starrail": "崩坏：星穹铁道",
               "zenlesszonezero": "绝区零", "r5apex": "Apex Legends", "hyp": "米哈游启动器", "eadesktop": "EA",
-              "epicgameslauncher": "Epic", "wegame": "WeGame", **_EDITORS, **_JETBRAINS, **_PLAYERS}
+              "epicgameslauncher": "Epic", "wegame": "WeGame",
+              # macOS reports the app's display name (NSRunningApplication.localizedName), not an .exe
+              "google chrome": "Chrome", "microsoft edge": "Edge", "safari": "Safari", "arc": "Arc",
+              "finder": "访达", "访达": "访达", "terminal": "终端", "终端": "终端", "iterm2": "iTerm2",
+              "微信": "微信", "企业微信": "企业微信", "钉钉": "钉钉", "飞书": "飞书", "网易云音乐": "网易云音乐",
+              "microsoft word": "Word", "microsoft excel": "Excel", "microsoft powerpoint": "PowerPoint",
+              "pages": "Pages", "numbers": "Numbers", "keynote": "Keynote", "preview": "预览", "预览": "预览",
+              "visual studio code": "VS Code", "quicktime player": "QuickTime", "music": "音乐", "音乐": "音乐",
+              **_EDITORS, **_JETBRAINS, **_PLAYERS}
 
-PRIVATE_PROCESSES = {"keepass", "keepassxc", "1password", "bitwarden", "lastpass", "dashlane", "logonui",
-                     "credentialuibroker", "consent", "lockapp"}
-PRIVATE_TITLE_WORDS = ("inprivate", "incognito", "private browsing", "无痕", "隐身窗口", "隐私浏览", "隐私窗口",
-                       "password", "密码", "sign in", "log in", "login", "登录", "登陆", "verification", "验证码",
-                       "两步验证", "网上银行", "网银", "online banking", "支付宝", "alipay", "paypal", "银行",
-                       "信用卡", "credit card", "カード会員", "签证", "visa application", "在留", "护照", "passport",
-                       "gmail", "收件箱", "inbox", "outlook", "邮件", "mail -", "报销", "交通費", "業務報告",
-                       "missav", "pornhub", "xvideos", "xhamster", "onlyfans", "麻豆", "成人视频", "18禁", "av在线")
-
+PRIVATE_PROCESSES = {"keepass", "keepassxc", "1password", "1password 7", "bitwarden", "lastpass", "dashlane",
+                     "logonui", "credentialuibroker", "consent", "lockapp",
+                     # mail programs (Windows / macOS display names)
+                     "outlook", "microsoft outlook", "olk", "hxoutlook", "thunderbird", "foxmail", "mail", "邮件", "spark", "airmail",
+                     # macOS: keychain, password and sign-in screens
+                     "keychain access", "钥匙串访问", "passwords", "密码", "loginwindow", "securityagent",
+                     "screensaverengine", "coreautha", "authorizationhost"}
+# Plain substrings (CJK has no word boundaries)
+PRIVATE_TITLE_WORDS = ("无痕", "隐身窗口", "隐私浏览", "隐私窗口", "登录", "登陆", "验证码", "两步验证", "网上银行", "网银",
+                       "支付宝", "银行", "信用卡", "カード会員", "签证", "在留", "护照", "收件箱", "邮件", "报销", "交通費",
+                       "業務報告", "麻豆", "成人视频", "18禁", "av在线")
+# Latin words, matched as whole words so "design inspiration" is not "sign in" and "catalog index" not "log in"
+PRIVATE_TITLE_RE = re.compile(
+    r"(?<![a-z0-9])(?:inprivate|incognito|private browsing|passwords?|sign[ -]?in|log[ -]?in|verification|online banking|alipay|"
+    r"paypal|credit card|visa application|passport|gmail|inbox|missav|pornhub|xvideos|xhamster|onlyfans)(?![a-z0-9])"   # not \b: Chinese letters count as word characters there
+    r"|密码(?!学)"
+    r"|(?:^|[-—–|·]\s*)outlook(?:\s*(?:[-—–|·]|$))", re.I)   # Outlook as a part of the title, not "weather outlook"
 
 def process_stem(process: str) -> str:
     p = (process or "").strip().lower()
@@ -84,7 +101,7 @@ def is_private(process: str, title: str, blocklist: Optional[List[str]] = None) 
     if stem in PRIVATE_PROCESSES:
         return True
     low = (title or "").lower()
-    if any(w in low for w in PRIVATE_TITLE_WORDS):
+    if any(w in low for w in PRIVATE_TITLE_WORDS) or PRIVATE_TITLE_RE.search(low):
         return True
     for w in blocklist or ():
         w = str(w).strip().lower()
@@ -101,11 +118,10 @@ def clean_title(process: str, title: str, scene: str = "general") -> Tuple[str, 
     t = re.sub(r"^[●•*]\s*", "", t)                          # unsaved-file markers
     if stem in _EDITORS:                                     # "file.py - project - Visual Studio Code"
         parts = [x.strip() for x in re.split(r"\s[-—–]\s", t) if x.strip()]
-        if len(parts) >= 3:
-            return _EDITORS[stem], parts[-2]
-        if len(parts) == 2:
-            return _EDITORS[stem], parts[0]
-        return _EDITORS[stem], t
+        if len(parts) >= 2 and re.fullmatch(_EDITOR_SUFFIX, parts[-1], flags=re.I):
+            parts = parts[:-1]                               # Windows / Linux add the editor's name
+        # macOS has no suffix: "file.py — project"; either way the project is the last part left
+        return _EDITORS[stem], parts[-1] if parts else t
     if stem in _JETBRAINS:                                   # "project – file.py"
         return _JETBRAINS[stem], re.split(r"\s[–—-]\s", t)[0].strip()
     if stem in _PLAYERS:
@@ -134,7 +150,9 @@ def clean_title(process: str, title: str, scene: str = "general") -> Tuple[str, 
 
 
 def last_input_idle_seconds() -> Optional[float]:
-    """Seconds since the last keyboard or mouse input (Windows), else None."""
+    """Seconds since the last keyboard or mouse input (Windows, macOS), else None."""
+    if sys.platform == "darwin":
+        return _mac_idle_seconds()
     if sys.platform != "win32":
         return None
     try:
@@ -151,6 +169,30 @@ def last_input_idle_seconds() -> Optional[float]:
     except Exception:
         return None
 
+
+_cg_idle = None
+
+
+def _mac_idle_seconds() -> Optional[float]:
+    """CGEventSourceSecondsSinceLastEventType(HID system state, any input): needs no permission."""
+    global _cg_idle
+    try:
+        if _cg_idle is None:
+            try:
+                import Quartz          # pyobjc, already used by perception/window_tracker.py
+                _cg_idle = lambda: Quartz.CGEventSourceSecondsSinceLastEventType(  # noqa: E731
+                    Quartz.kCGEventSourceStateHIDSystemState, Quartz.kCGAnyInputEventType)
+            except Exception:
+                import ctypes
+                cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+                fn = cg.CGEventSourceSecondsSinceLastEventType
+                fn.restype, fn.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
+                _cg_idle = lambda: fn(1, 0xFFFFFFFF)  # noqa: E731  (kCGEventSourceStateHIDSystemState, kCGAnyInputEventType)
+        v = float(_cg_idle())
+        return v if v >= 0 else None
+    except Exception:
+        _cg_idle = lambda: None  # noqa: E731  (not available: stop trying, behave like other systems)
+        return None
 
 def period_start(period: str, now: Optional[float] = None) -> float:
     """Start (epoch) of "today", "week" (from Monday), "month" or "all"."""
