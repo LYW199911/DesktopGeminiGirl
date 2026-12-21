@@ -302,7 +302,11 @@ class TagsTab(QWidget):
         if not key:
             return
         scene, source, content = key
-        self.log.delete_item(scene, source, content)
+        try:
+            self.log.delete_item(scene, source, content)
+        except Exception as e:                  # an exception escaping a Qt slot would abort the whole app
+            QMessageBox.warning(self, "删除失败", str(e))
+            return
         if block:
             words = self.log.blocklist()
             if content not in words:
@@ -341,7 +345,10 @@ class TagsTab(QWidget):
                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                    QMessageBox.StandardButton.No)
         if ret == QMessageBox.StandardButton.Yes:
-            self.log.clear()
+            try:
+                self.log.clear()
+            except Exception as e:
+                QMessageBox.warning(self, "清空失败", str(e))
             self.refresh()
 
     def showEvent(self, e):
