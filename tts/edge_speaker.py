@@ -40,6 +40,9 @@ class EdgeSpeaker:
         gemini_api_key: str = "",
         gemini_voice: str = "Aoede",
         gemini_model: str = "gemini-3.8-flash-tts",
+        hachimic_url: str = "http://127.0.0.1:8794",
+        hachimic_voice: str = "kimi",
+        hachimic_speed: float = 1.0,
         volume: int = 100
     ):
         self.voice = voice or "zh-CN-XiaoyiNeural"
@@ -54,6 +57,12 @@ class EdgeSpeaker:
         self.gemini_api_key = (gemini_api_key or "").strip()
         self.gemini_voice = (gemini_voice or "Aoede").strip()
         self.gemini_model = (gemini_model or "gemini-3.8-flash-tts").strip()
+        self.hachimic_url = (hachimic_url or "http://127.0.0.1:8794").strip().rstrip("/")
+        self.hachimic_voice = (hachimic_voice or "kimi").strip()
+        try:
+            self.hachimic_speed = max(0.7, min(1.5, float(hachimic_speed)))
+        except Exception:
+            self.hachimic_speed = 1.0
 
         self._temp_dir = os.path.join(tempfile.gettempdir(), "gemini_pet_tts")
         os.makedirs(self._temp_dir, exist_ok=True)
@@ -116,6 +125,9 @@ class EdgeSpeaker:
         gemini_api_key: Optional[str] = None,
         gemini_voice: Optional[str] = None,
         gemini_model: Optional[str] = None,
+        hachimic_url: Optional[str] = None,
+        hachimic_voice: Optional[str] = None,
+        hachimic_speed: Optional[float] = None,
         volume: Optional[int] = None
     ):
         if voice is not None:
@@ -140,6 +152,15 @@ class EdgeSpeaker:
             self.gemini_voice = gemini_voice.strip()
         if gemini_model is not None:
             self.gemini_model = gemini_model.strip()
+        if hachimic_url is not None:
+            self.hachimic_url = hachimic_url.strip().rstrip("/") or "http://127.0.0.1:8794"
+        if hachimic_voice is not None:
+            self.hachimic_voice = hachimic_voice.strip() or "kimi"
+        if hachimic_speed is not None:
+            try:
+                self.hachimic_speed = max(0.7, min(1.5, float(hachimic_speed)))
+            except Exception:
+                pass
         if volume is not None:
             self.volume = max(0, min(100, int(volume)))
 
@@ -269,6 +290,14 @@ class EdgeSpeaker:
                         audio_path = os.path.join(self._temp_dir, f"speech_{unique_id}.mp3")
                         self._generate_edge_tts(text, audio_path)
 
+                # Mode 1.5: HachiMic (哈基麦本地声音工作室)
+                elif self.engine_type == "hachimic":
+                    audio_path = self._generate_hachimic_tts(text, unique_id)
+                    if not audio_path:
+                        print("[TTS] HachiMic generation failed, falling back to Edge-TTS", flush=True)
+                        audio_path = os.path.join(self._temp_dir, f"speech_{unique_id}.mp3")
+                        self._generate_edge_tts(text, audio_path)
+
                 # Mode 2: OpenAI-compatible custom TTS endpoint (GPT-SoVITS / CosyVoice / Fish Audio)
                 elif self.engine_type == "openai_tts" and self.api_url and requests:
                     try:
@@ -372,6 +401,120 @@ class EdgeSpeaker:
             print(f"[TTS] Gemini TTS API returned {resp.status_code}: {resp.text[:120]}", flush=True)
         except Exception as e:
             print(f"[TTS] Gemini TTS request error: {e}", flush=True)
+        return None
+
+    @staticmethod
+    def fetch_hachimic_voices(base_url: str = "http://127.0.0.1:8794", timeout: float = 3.0):
+        """Queries HachiMic /api/status on loopback and returns (ok, [(id, label)], error_msg)."""
+        if not requests:
+            return False, [], "缺少 requests 库"
+        url = (base_url or "http://127.0.0.1:8794").strip().rstrip("/")
+        headers = {
+            "X-Voice-Studio": "1",
+            "Origin": url,
+            "Sec-Fetch-Site": "same-origin",
+        }
+        try:
+            resp = requests.get(
+                f"{url}/api/status",
+                headers=headers,
+                proxies={"http": None, "https": None},
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                return False, [], f"HTTP {resp.status_code}"
+            data = resp.json()
+            if not isinstance(data, dict) or data.get("app") != "voice-studio":
+                return False, [], "目标端口不是 HachiMic 哈基麦服务"
+            voices = []
+            for v in data.get("voices", []):
+                if isinstance(v, dict) and v.get("id"):
+                    vid = str(v["id"])
+                    vname = str(v.get("name") or vid)
+                    voices.append((vid, f"{vname} ({vid})"))
+            if not voices:
+                voices = [("kimi", "预设音色1-哈基米 (kimi)")]
+            return True, voices, ""
+        except Exception as e:
+            return False, [], str(e)
+
+    def _generate_hachimic_tts(self, text: str, unique_id: str) -> Optional[str]:
+        """Generates transient WAV speech via local HachiMic HTTP API (/api/render -> /api/job -> /api/audio/<id>)."""
+        if not requests:
+            print("[TTS] requests library is not installed, cannot use HachiMic", flush=True)
+            return None
+
+        base_url = (self.hachimic_url or "http://127.0.0.1:8794").strip().rstrip("/")
+        headers = {
+            "X-Voice-Studio": "1",
+            "Origin": base_url,
+            "Sec-Fetch-Site": "same-origin",
+            "Content-Type": "application/json",
+        }
+        no_proxy = {"http": None, "https": None}
+        text_chunk = text.strip()[:300]
+        if not text_chunk:
+            return None
+
+        speed = round(max(0.7, min(1.5, float(self.hachimic_speed))), 2)
+        payload = {
+            "voice": self.hachimic_voice or "kimi",
+            "text": text_chunk,
+            "speed": speed,
+            "temporary": True,
+        }
+
+        try:
+            resp = requests.post(
+                f"{base_url}/api/render",
+                json=payload,
+                headers=headers,
+                proxies=no_proxy,
+                timeout=10,
+            )
+            if resp.status_code != 200:
+                print(f"[TTS] HachiMic /api/render failed ({resp.status_code}): {resp.text[:120]}", flush=True)
+                return None
+            job = resp.json()
+            job_id = job.get("id")
+            if not job_id:
+                return None
+
+            deadline = time.monotonic() + 45.0
+            state = job.get("state", "queued")
+            while state not in ("done", "error", "cancelled"):
+                if self._stop_event.is_set() or not self.enabled or time.monotonic() >= deadline:
+                    return None
+                time.sleep(0.15)
+                jr = requests.post(
+                    f"{base_url}/api/job",
+                    json={"id": job_id},
+                    headers=headers,
+                    proxies=no_proxy,
+                    timeout=6,
+                )
+                if jr.status_code != 200:
+                    return None
+                jdata = jr.json()
+                state = jdata.get("state", "error")
+                if state in ("error", "cancelled"):
+                    print(f"[TTS] HachiMic job {job_id} {state}: {jdata.get('error', '')}", flush=True)
+                    return None
+
+            ar = requests.get(
+                f"{base_url}/api/audio/{job_id}",
+                headers={"X-Voice-Studio": "1", "Origin": base_url, "Sec-Fetch-Site": "same-origin"},
+                proxies=no_proxy,
+                timeout=15,
+            )
+            if ar.status_code == 200 and ar.content.startswith(b"RIFF"):
+                out_path = os.path.join(self._temp_dir, f"speech_{unique_id}.wav")
+                with open(out_path, "wb") as f:
+                    f.write(ar.content)
+                return out_path
+            print(f"[TTS] HachiMic /api/audio/{job_id} failed ({ar.status_code})", flush=True)
+        except Exception as e:
+            print(f"[TTS] HachiMic request error: {e}", flush=True)
         return None
 
     def _generate_edge_tts(self, text: str, output_path: str):

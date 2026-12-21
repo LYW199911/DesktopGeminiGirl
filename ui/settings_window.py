@@ -752,6 +752,7 @@ class SettingsWindow(QMainWindow):
         self.combo_tts_engine = QComboBox()
         self.combo_tts_engine.addItem("Edge-TTS (微软云端神经网络 / 免费免配置)", "edge_tts")
         self.combo_tts_engine.addItem("Gemini 3.8 Flash TTS (Google 官方拟真创意音色 · 极速)", "gemini_tts")
+        self.combo_tts_engine.addItem("HachiMic 哈基麦 (本地免费声音复刻 / 哈基米预设)", "hachimic")
         self.combo_tts_engine.addItem("自定义兼容接口 (GPT-SoVITS / CosyVoice / Fish Audio / OpenAI)", "openai_tts")
         self.combo_tts_engine.currentIndexChanged.connect(self._on_tts_engine_changed)
         box_voice_l.addWidget(self.combo_tts_engine, 1, 1, 1, 2)
@@ -848,6 +849,28 @@ class SettingsWindow(QMainWindow):
         self.lbl_gemini_hint.setStyleSheet("color: #ff94ba; font-size: 11px;")
         box_voice_l.addWidget(self.lbl_gemini_hint, 11, 0, 1, 3)
 
+        # HachiMic (哈基麦本地声音工作室) controls
+        self._hachimic_voices = [("kimi", "预设音色1-哈基米 (kimi)")]
+        self.hachimic_panel = QWidget()
+        hm_vbox = QVBoxLayout(self.hachimic_panel)
+        hm_vbox.setContentsMargins(0, 0, 0, 0)
+        hm_vbox.setSpacing(6)
+        hm_row = QHBoxLayout()
+        hm_row.setContentsMargins(0, 0, 0, 0)
+        hm_row.addWidget(QLabel("HachiMic 地址:"))
+        self.input_hachimic_url = QLineEdit()
+        self.input_hachimic_url.setPlaceholderText("http://127.0.0.1:8794")
+        hm_row.addWidget(self.input_hachimic_url)
+        self.btn_refresh_hachimic = QPushButton("刷新音色")
+        self.btn_refresh_hachimic.setObjectName("SecondaryBtn")
+        self.btn_refresh_hachimic.clicked.connect(self._refresh_hachimic_voices)
+        hm_row.addWidget(self.btn_refresh_hachimic)
+        hm_vbox.addLayout(hm_row)
+        self.lbl_hachimic_hint = QLabel("提示: 请先在本地启动 HachiMic 哈基麦（默认 8794 端口），可点「刷新音色」读取已复刻角色。")
+        self.lbl_hachimic_hint.setStyleSheet("color: #9dd6ff; font-size: 11px;")
+        hm_vbox.addWidget(self.lbl_hachimic_hint)
+        box_voice_l.addWidget(self.hachimic_panel, 11, 0, 1, 3)
+
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(80)
@@ -920,8 +943,201 @@ class SettingsWindow(QMainWindow):
         box_voice_l.addWidget(self.combo_idle_style, 17, 1, 1, 2)
 
         layout.addWidget(box_voice)
+        layout.addWidget(self._create_local_tts_launcher_box())
         layout.addWidget(self._create_asr_box())
         layout.addStretch()
+
+    def _detect_local_tts_dir(self, kind: str) -> str:
+        app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        parent_root = os.path.dirname(app_root)
+        if kind == "ronova":
+            saved = (self.input_ronova_dir.text().strip() if hasattr(self, "input_ronova_dir") else "") or self.config_mgr.get("ronova_tts_dir", "")
+            candidates = [
+                saved,
+                os.path.join(parent_root, "CosyVoice-Ronova"),
+                os.path.join(app_root, "CosyVoice-Ronova"),
+                os.path.expanduser("~/CosyVoice-Ronova"),
+                r"F:\CosyVoice-Ronova",
+                r"F:\若娜瓦-CosyVoice3-语音包\Ronova-CosyVoice3",
+            ]
+            markers = ("start_ronova.bat", "start_ronova.sh", "api_server.py")
+        else:
+            saved = (self.input_hachimic_dir.text().strip() if hasattr(self, "input_hachimic_dir") else "") or self.config_mgr.get("hachimic_dir", "")
+            candidates = [
+                saved,
+                r"F:\HachiMic",
+                os.path.join(parent_root, "HachiMic"),
+                os.path.join(app_root, "HachiMic"),
+                os.path.expanduser("~/HachiMic"),
+                os.path.expanduser("~/Documents/HachiMic"),
+                os.path.expanduser("~/Downloads/HachiMic"),
+            ]
+            markers = ("voice.cmd", "voice", "launcher.py")
+
+        for c in candidates:
+            c = (c or "").strip()
+            if c and os.path.isdir(c) and any(os.path.isfile(os.path.join(c, m)) for m in markers):
+                return c
+        return ""
+
+    def _create_local_tts_launcher_box(self):
+        box = QGroupBox("本地语音服务 · 一键启动（若娜瓦 CosyVoice 3 / HachiMic）")
+        vbox = QVBoxLayout(box)
+        vbox.setSpacing(8)
+
+        # Row 1: 若娜瓦语音 (CosyVoice-Ronova)
+        row_ronova = QHBoxLayout()
+        lbl_r = QLabel("若娜瓦语音:")
+        lbl_r.setFixedWidth(96)
+        row_ronova.addWidget(lbl_r)
+        self.input_ronova_dir = QLineEdit()
+        self.input_ronova_dir.setPlaceholderText("自动探测 CosyVoice-Ronova 目录，或点「浏览」指定")
+        row_ronova.addWidget(self.input_ronova_dir)
+        btn_r_browse = QPushButton("浏览")
+        btn_r_browse.setObjectName("SecondaryBtn")
+        btn_r_browse.clicked.connect(self._browse_ronova_dir)
+        row_ronova.addWidget(btn_r_browse)
+        btn_r_start = QPushButton("一键启动")
+        btn_r_start.clicked.connect(self._launch_ronova_tts)
+        row_ronova.addWidget(btn_r_start)
+        btn_r_web = QPushButton("控制台")
+        btn_r_web.setObjectName("SecondaryBtn")
+        btn_r_web.clicked.connect(lambda: self._open_url("http://127.0.0.1:9880"))
+        row_ronova.addWidget(btn_r_web)
+        vbox.addLayout(row_ronova)
+
+        # Row 2: HachiMic 哈基麦
+        row_hm = QHBoxLayout()
+        lbl_h = QLabel("HachiMic 哈基麦:")
+        lbl_h.setFixedWidth(96)
+        row_hm.addWidget(lbl_h)
+        self.input_hachimic_dir = QLineEdit()
+        self.input_hachimic_dir.setPlaceholderText("自动探测 HachiMic 目录，或点「浏览」指定")
+        row_hm.addWidget(self.input_hachimic_dir)
+        btn_h_browse = QPushButton("浏览")
+        btn_h_browse.setObjectName("SecondaryBtn")
+        btn_h_browse.clicked.connect(self._browse_hachimic_dir)
+        row_hm.addWidget(btn_h_browse)
+        btn_h_start = QPushButton("一键启动")
+        btn_h_start.clicked.connect(self._launch_hachimic_tts)
+        row_hm.addWidget(btn_h_start)
+        btn_h_web = QPushButton("工作室")
+        btn_h_web.setObjectName("SecondaryBtn")
+        btn_h_web.clicked.connect(lambda: self._open_url((self.input_hachimic_url.text().strip() or "http://127.0.0.1:8794")))
+        row_hm.addWidget(btn_h_web)
+        vbox.addLayout(row_hm)
+
+        self.lbl_local_tts_status = QLabel("提示: 一键启动会自动在独立终端拉起本地服务，并将上方语音引擎切换为对应接口。")
+        self.lbl_local_tts_status.setStyleSheet("color: #b7b3d6; font-size: 11px;")
+        vbox.addWidget(self.lbl_local_tts_status)
+        return box
+
+    def _open_url(self, url: str):
+        try:
+            from PyQt6.QtGui import QDesktopServices
+            from PyQt6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl(url))
+        except Exception as e:
+            QMessageBox.warning(self, "提示", f"无法打开地址 {url}: {e}")
+
+    def _browse_ronova_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "选择 CosyVoice-Ronova 目录", self.input_ronova_dir.text().strip() or "")
+        if d:
+            self.input_ronova_dir.setText(d)
+
+    def _browse_hachimic_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "选择 HachiMic (哈基麦) 目录", self.input_hachimic_dir.text().strip() or "")
+        if d:
+            self.input_hachimic_dir.setText(d)
+
+    def _launch_ronova_tts(self):
+        import subprocess
+        folder = self._detect_local_tts_dir("ronova")
+        if not folder:
+            QMessageBox.information(self, "未找到若娜瓦语音目录", "未检测到 CosyVoice-Ronova 目录，请先点击「浏览」选择包含 start_ronova.bat 的文件夹。")
+            self._browse_ronova_dir()
+            folder = self._detect_local_tts_dir("ronova")
+            if not folder:
+                return
+        self.input_ronova_dir.setText(folder)
+        try:
+            if sys.platform == "win32":
+                bat = os.path.join(folder, "start_ronova.bat")
+                if os.path.isfile(bat):
+                    subprocess.Popen(["cmd", "/c", "start", "", bat], cwd=folder)
+                else:
+                    subprocess.Popen(["cmd", "/c", "start", "Ronova TTS", "cmd", "/k", "python api_server.py --port 9880"], cwd=folder)
+            elif sys.platform == "darwin":
+                sh = os.path.join(folder, "start_ronova.sh")
+                if os.path.isfile(sh):
+                    subprocess.Popen(["open", "-a", "Terminal", sh], cwd=folder)
+                else:
+                    subprocess.Popen(["bash", "-lc", "python3 api_server.py --port 9880"], cwd=folder)
+            else:
+                subprocess.Popen(["bash", "-lc", "python3 api_server.py --port 9880"], cwd=folder)
+
+            # Switch TTS engine to OpenAI-compatible pointing to Ronova 9880
+            idx = self.combo_tts_engine.findData("openai_tts")
+            if idx >= 0:
+                self.combo_tts_engine.setCurrentIndex(idx)
+            self.input_tts_url.setText("http://127.0.0.1:9880/v1/audio/speech")
+            if not self.input_tts_model.text().strip():
+                self.input_tts_model.setText("ronova")
+            self.config_mgr.save({"ronova_tts_dir": folder})
+            self.lbl_local_tts_status.setText(f"已启动若娜瓦语音 ({folder})，已自动填入 http://127.0.0.1:9880/v1/audio/speech。")
+            self.lbl_local_tts_status.setStyleSheet("color: #98f5b1; font-size: 11px;")
+        except Exception as e:
+            QMessageBox.warning(self, "启动失败", f"无法启动若娜瓦语音: {e}")
+
+    def _launch_hachimic_tts(self):
+        import subprocess
+        folder = self._detect_local_tts_dir("hachimic")
+        if not folder:
+            msg = QMessageBox(self)
+            msg.setWindowTitle("未找到 HachiMic 目录")
+            msg.setIcon(QMessageBox.Icon.Information)
+            msg.setText("本机尚未检测到 HachiMic（哈基麦）目录。\n你可以选择已下载的本地目录，或打开 GitHub 页面下载。")
+            btn_pick = msg.addButton("选择目录", QMessageBox.ButtonRole.AcceptRole)
+            btn_gh = msg.addButton("打开 GitHub 下载", QMessageBox.ButtonRole.ActionRole)
+            msg.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            msg.exec()
+            if msg.clickedButton() == btn_pick:
+                self._browse_hachimic_dir()
+                folder = self._detect_local_tts_dir("hachimic")
+                if not folder:
+                    return
+            elif msg.clickedButton() == btn_gh:
+                self._open_url("https://github.com/Hajimi0721owo/HachiMic")
+                return
+            else:
+                return
+
+        self.input_hachimic_dir.setText(folder)
+        try:
+            if sys.platform == "win32":
+                cmd_file = os.path.join(folder, "voice.cmd")
+                if os.path.isfile(cmd_file):
+                    subprocess.Popen(["cmd", "/c", "start", "HachiMic", "cmd", "/k", "voice.cmd start"], cwd=folder)
+                else:
+                    subprocess.Popen(["cmd", "/c", "start", "HachiMic", "cmd", "/k", "python launcher.py"], cwd=folder)
+            elif sys.platform == "darwin":
+                sh = os.path.join(folder, "voice")
+                if os.path.isfile(sh):
+                    subprocess.Popen(["bash", "-lc", "./voice start"], cwd=folder)
+                else:
+                    subprocess.Popen(["python3", "launcher.py"], cwd=folder)
+            else:
+                subprocess.Popen(["bash", "-lc", "./voice start"], cwd=folder)
+
+            idx = self.combo_tts_engine.findData("hachimic")
+            if idx >= 0:
+                self.combo_tts_engine.setCurrentIndex(idx)
+            self.config_mgr.save({"hachimic_dir": folder})
+            self.lbl_local_tts_status.setText(f"已启动 HachiMic ({folder})，已切换引擎为 HachiMic（3.5 秒后自动刷新音色）。")
+            self.lbl_local_tts_status.setStyleSheet("color: #98f5b1; font-size: 11px;")
+            QTimer.singleShot(3500, self._refresh_hachimic_voices)
+        except Exception as e:
+            QMessageBox.warning(self, "启动失败", f"无法启动 HachiMic: {e}")
 
     def _select_idle_style(self, style):
         idx = self.combo_idle_style.findData(str(style or "classic").strip().lower())
@@ -1525,6 +1741,14 @@ class SettingsWindow(QMainWindow):
             tts_engine = cfg.get("tts_engine", "edge_tts")
             self._saved_edge_voice = cfg.get("tts_voice", "zh-CN-XiaoyiNeural")
             self._saved_gemini_voice = cfg.get("gemini_tts_voice", "Aoede")
+            self._saved_hachimic_voice = cfg.get("hachimic_voice", "kimi")
+            if self._saved_hachimic_voice and all(v[0] != self._saved_hachimic_voice for v in self._hachimic_voices):
+                self._hachimic_voices.append((self._saved_hachimic_voice, self._saved_hachimic_voice))
+            self.input_hachimic_url.setText(cfg.get("hachimic_url", "http://127.0.0.1:8794"))
+            if hasattr(self, "input_ronova_dir"):
+                self.input_ronova_dir.setText(cfg.get("ronova_tts_dir", "") or self._detect_local_tts_dir("ronova"))
+            if hasattr(self, "input_hachimic_dir"):
+                self.input_hachimic_dir.setText(cfg.get("hachimic_dir", "") or self._detect_local_tts_dir("hachimic"))
 
             gemini_model = cfg.get("gemini_tts_model", "gemini-3.8-flash-tts")
             gm_idx = self.combo_gemini_model.findData(gemini_model)
@@ -1712,9 +1936,10 @@ class SettingsWindow(QMainWindow):
         engine = self.combo_tts_engine.currentData() or "edge_tts"
         is_edge = (engine == "edge_tts")
         is_gemini = (engine == "gemini_tts")
+        is_hachimic = (engine == "hachimic")
         is_openai = (engine == "openai_tts")
 
-        # Repopulate voice combobox if switching between edge and gemini
+        # Repopulate voice combobox if switching between engines
         self.combo_voice.blockSignals(True)
         self.combo_voice.clear()
 
@@ -1724,6 +1949,13 @@ class SettingsWindow(QMainWindow):
                 self.combo_voice.addItem(label, v_id)
             g_voice = getattr(self, "_saved_gemini_voice", "Aoede")
             idx = self.combo_voice.findData(g_voice)
+            self.combo_voice.setCurrentIndex(idx if idx >= 0 else 0)
+        elif is_hachimic:
+            self.lbl_voice_choice.setText("HachiMic 音色:")
+            for v_id, label in self._hachimic_voices:
+                self.combo_voice.addItem(label, v_id)
+            h_voice = getattr(self, "_saved_hachimic_voice", "kimi")
+            idx = self.combo_voice.findData(h_voice)
             self.combo_voice.setCurrentIndex(idx if idx >= 0 else 0)
         elif is_edge:
             self.lbl_voice_choice.setText("语音音色:")
@@ -1750,6 +1982,7 @@ class SettingsWindow(QMainWindow):
         self.lbl_gemini_model.setVisible(is_gemini)
         self.combo_gemini_model.setVisible(is_gemini)
         self.lbl_gemini_hint.setVisible(is_gemini)
+        self.hachimic_panel.setVisible(is_hachimic)
 
         self.lbl_rate.setVisible(is_edge)
         self.slider_rate.setVisible(is_edge)
@@ -1770,12 +2003,36 @@ class SettingsWindow(QMainWindow):
         cur = self.combo_voice.currentData()
         if engine == "gemini_tts" and cur:
             self._saved_gemini_voice = cur
+        elif engine == "hachimic" and cur:
+            self._saved_hachimic_voice = cur
         elif engine == "edge_tts" and cur:
             self._saved_edge_voice = cur
 
         is_custom = (engine == "edge_tts" and cur == "custom")
         self.lbl_custom_voice.setVisible(is_custom)
         self.input_custom_voice.setVisible(is_custom)
+
+    def _refresh_hachimic_voices(self):
+        url = self.input_hachimic_url.text().strip() or "http://127.0.0.1:8794"
+        from tts.edge_speaker import EdgeSpeaker
+        ok, voices, err = EdgeSpeaker.fetch_hachimic_voices(url)
+        if not ok:
+            self.lbl_hachimic_hint.setText(f"未检测到 HachiMic 服务 ({err})，请先启动本地 HachiMic。")
+            self.lbl_hachimic_hint.setStyleSheet("color: #ff9e9e; font-size: 11px;")
+            return
+        self._hachimic_voices = voices
+        if (self.combo_tts_engine.currentData() or "edge_tts") == "hachimic":
+            cur = self.combo_voice.currentData() or getattr(self, "_saved_hachimic_voice", "kimi")
+            self.combo_voice.blockSignals(True)
+            self.combo_voice.clear()
+            for v_id, label in self._hachimic_voices:
+                self.combo_voice.addItem(label, v_id)
+            idx = self.combo_voice.findData(cur)
+            self.combo_voice.setCurrentIndex(idx if idx >= 0 else 0)
+            self._saved_hachimic_voice = self.combo_voice.currentData() or "kimi"
+            self.combo_voice.blockSignals(False)
+        self.lbl_hachimic_hint.setText(f"已连接 HachiMic，读取到 {len(voices)} 个音色。")
+        self.lbl_hachimic_hint.setStyleSheet("color: #98f5b1; font-size: 11px;")
 
     def _browse_vertex_creds(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -2276,6 +2533,8 @@ class SettingsWindow(QMainWindow):
 
         gemini_model = self.combo_gemini_model.currentData() or "gemini-3.8-flash-tts"
         gemini_voice = voice if engine_type == "gemini_tts" else getattr(self, "_saved_gemini_voice", "Aoede")
+        hachimic_url = self.input_hachimic_url.text().strip() or "http://127.0.0.1:8794"
+        hachimic_voice = voice if engine_type == "hachimic" else getattr(self, "_saved_hachimic_voice", "kimi")
 
         from tts.edge_speaker import EdgeSpeaker
         speaker = EdgeSpeaker(
@@ -2290,11 +2549,16 @@ class SettingsWindow(QMainWindow):
             gemini_api_key=gemini_key,
             gemini_voice=gemini_voice,
             gemini_model=gemini_model,
+            hachimic_url=hachimic_url,
+            hachimic_voice=hachimic_voice,
+            hachimic_speed=self.config_mgr.get("hachimic_speed", 1.0),
             volume=self.slider_volume.value()
         )
         name = self.input_name.text().strip() or "哈Gemi"
         if engine_type == "gemini_tts":
             speaker.speak_async(f"主人你好呀！我是{name}，这是Google官方Gemini 3.8 Flash TTS拟真少女音色哦，听起来怎么样喵~")
+        elif engine_type == "hachimic":
+            speaker.speak_async(f"主人你好呀！我是{name}，正在用 HachiMic 哈基麦本地音色和你说话哦~")
         else:
             speaker.speak_async(f"主人你好呀！我是你的桌面专属猫娘{name}喵~")
 
@@ -2409,16 +2673,25 @@ class SettingsWindow(QMainWindow):
             gemini_tts_voice = self.combo_voice.currentData() or "Aoede"
             gemini_tts_model = self.combo_gemini_model.currentData() or "gemini-3.8-flash-tts"
             tts_voice = getattr(self, "_saved_edge_voice", "zh-CN-XiaoyiNeural")
+        elif tts_engine == "hachimic":
+            hachimic_voice = self.combo_voice.currentData() or getattr(self, "_saved_hachimic_voice", "kimi")
+            tts_voice = getattr(self, "_saved_edge_voice", "zh-CN-XiaoyiNeural")
+            gemini_tts_voice = getattr(self, "_saved_gemini_voice", "Aoede")
+            gemini_tts_model = self.combo_gemini_model.currentData() or "gemini-3.8-flash-tts"
         elif tts_engine == "edge_tts":
             tts_voice = self.combo_voice.currentData()
             if tts_voice == "custom":
                 tts_voice = self.input_custom_voice.text().strip() or "zh-CN-XiaoyiNeural"
             gemini_tts_voice = getattr(self, "_saved_gemini_voice", "Aoede")
             gemini_tts_model = self.combo_gemini_model.currentData() or "gemini-3.8-flash-tts"
+            hachimic_voice = getattr(self, "_saved_hachimic_voice", "kimi")
         else:
             tts_voice = self.combo_voice.currentData() or "default"
             gemini_tts_voice = getattr(self, "_saved_gemini_voice", "Aoede")
             gemini_tts_model = self.combo_gemini_model.currentData() or "gemini-3.8-flash-tts"
+            hachimic_voice = getattr(self, "_saved_hachimic_voice", "kimi")
+
+        hachimic_url = self.input_hachimic_url.text().strip() or "http://127.0.0.1:8794"
 
         tts_rate = f"{self.slider_rate.value():+d}%"
         tts_pitch = f"{self.slider_pitch.value():+d}Hz"
@@ -2502,6 +2775,10 @@ class SettingsWindow(QMainWindow):
             "tts_voice": tts_voice,
             "gemini_tts_voice": gemini_tts_voice,
             "gemini_tts_model": gemini_tts_model,
+            "hachimic_url": hachimic_url,
+            "hachimic_voice": hachimic_voice,
+            "hachimic_dir": self.input_hachimic_dir.text().strip() if hasattr(self, "input_hachimic_dir") else self.config_mgr.get("hachimic_dir", ""),
+            "ronova_tts_dir": self.input_ronova_dir.text().strip() if hasattr(self, "input_ronova_dir") else self.config_mgr.get("ronova_tts_dir", ""),
             "tts_rate": tts_rate,
             "tts_pitch": tts_pitch,
             "tts_volume": tts_volume,

@@ -197,8 +197,9 @@ class ActivityLog:
     # ------------------------------------------------------------------ storage
     def _conn(self) -> sqlite3.Connection:
         if self._db is None:
-            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
-            self._db = sqlite3.connect(self.path, timeout=5)
+            real_path = os.path.realpath(self.path)
+            os.makedirs(os.path.dirname(os.path.abspath(real_path)), exist_ok=True)
+            self._db = sqlite3.connect(real_path, timeout=5)
             self._db.executescript("""
                 CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, scene TEXT, process TEXT, source TEXT,
                     content TEXT, start REAL, end REAL);

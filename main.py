@@ -105,6 +105,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             gemini_api_key=self.config_mgr.get("api_key", ""),
             gemini_voice=self.config_mgr.get("gemini_tts_voice", "Aoede"),
             gemini_model=self.config_mgr.get("gemini_tts_model", "gemini-3.8-flash-tts"),
+            hachimic_url=self.config_mgr.get("hachimic_url", "http://127.0.0.1:8794"),
+            hachimic_voice=self.config_mgr.get("hachimic_voice", "kimi"),
+            hachimic_speed=self.config_mgr.get("hachimic_speed", 1.0),
             volume=self.config_mgr.get("tts_volume", 100)
         )
         self.speaker.on_start = lambda duration: self.speech_started.emit(duration)
@@ -457,6 +460,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             gemini_api_key=cfg.get("api_key", ""),
             gemini_voice=cfg.get("gemini_tts_voice", "Aoede"),
             gemini_model=cfg.get("gemini_tts_model", "gemini-3.8-flash-tts"),
+            hachimic_url=cfg.get("hachimic_url", "http://127.0.0.1:8794"),
+            hachimic_voice=cfg.get("hachimic_voice", "kimi"),
+            hachimic_speed=cfg.get("hachimic_speed", 1.0),
             volume=cfg.get("tts_volume", 100)
         )
 

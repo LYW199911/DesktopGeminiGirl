@@ -42,4 +42,6 @@ docs/ref_inspiration/
 # Personal data written by the pet
 activity.db
 activity.db-journal
+user_profile_skill.md
+token_usage/
 my_profile_report.md
