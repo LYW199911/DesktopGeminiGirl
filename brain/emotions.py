@@ -21,6 +21,9 @@ EMOTIONS = {
     "angry": "气鼓鼓、抗议、吃醋（可爱地生气，不是真骂人）",
     "sad": "难过、委屈、心疼主人",
     "sleepy": "犯困、打哈欠、深夜陪着主人熬",
+    "guilty": "心虚：说错话、认错东西、被主人抓包",
+    "hungry": "嘴馋、看到好吃的流口水",
+    "dizzy": "晕头转向：满屏报错、信息太多、画面转得太快",
 }
 _ALIASES = {
     "relieved": "helpless",     # what [helpless] was called; custom prompts and error lines still use it
@@ -28,10 +31,13 @@ _ALIASES = {
     "mischievous": "smirk", "teasing": "smirk", "embarrassed": "shy",
     "speechless": "helpless", "annoyed": "angry", "worried": "sad", "crying": "sad", "thinking": "curious",
     "loving": "love", "affectionate": "love", "tired": "sleepy", "drowsy": "sleepy", "inspired": "idea", "eureka": "idea",
+    "sorry": "guilty", "apologetic": "guilty", "nervous": "guilty", "craving": "hungry",
+    "drooling": "hungry", "confused": "dizzy", "overwhelmed": "dizzy",
     "开心": "happy", "高兴": "happy", "得意": "confident", "自信": "confident", "好奇": "curious", "疑惑": "curious",
     "震惊": "shocked", "惊讶": "shocked", "无奈": "helpless", "无语": "helpless", "害羞": "shy",
     "喜欢": "love", "兴奋": "excited", "激动": "excited", "感动": "touched", "坏笑": "smirk", "嫌弃": "disgusted",
     "犯困": "sleepy", "困": "sleepy", "灵光一闪": "idea",
+    "心虚": "guilty", "嘴馋": "hungry", "馋": "hungry", "头晕": "dizzy", "晕": "dizzy",
     "生气": "angry", "难过": "sad", "委屈": "sad",
 }
 _TAG = re.compile(r"^\s*[\[【]\s*([A-Za-z]{2,16}|[\u4e00-\u9fff]{1,4})\s*[\]】]\s*")

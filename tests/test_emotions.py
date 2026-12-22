@@ -58,10 +58,10 @@ class Shown(test_gravity.Gravity):
         for r, want in ((0.0, {"happy": "heart", "confident": "hips", "curious": "thinking", "shocked": "shocked",
                                "helpless": "idle", "shy": "shy", "angry": "hips", "sad": "cry",
                                "love": "heart", "idea": "hips", "sleepy": "rub_eye", "excited": "flag", "touched": "heart",
-                               "smirk": "poke", "disgusted": "hips"}),
+                               "smirk": "poke", "disgusted": "hips", "guilty": "hide", "hungry": "popcorn", "dizzy": "idle"}),
                         (0.99, {"happy": "happy", "confident": "happy", "helpless": "idle", "shy": "idle",
                                 "angry": "idle", "sad": "idle", "love": "happy", "idea": "idle", "sleepy": "idle", "excited": "happy", "touched": "idle",
-                                "smirk": "idle", "disgusted": "idle"})):
+                                "smirk": "idle", "disgusted": "idle", "guilty": "idle", "hungry": "idle", "dizzy": "idle"})):
             for e, action in want.items():
                 p.set_action("idle")
                 with mock.patch.object(random, "random", return_value=r):

@@ -22,7 +22,7 @@ EMOTION_MAP = {
 # The four drawings stand for all of brain.emotions.EMOTIONS
 DRAWING_FOR = {"happy": "confident", "helpless": "relieved", "shy": "relieved", "sad": "relieved", "angry": "shocked",
                "love": "confident", "idea": "confident", "sleepy": "relieved", "excited": "confident", "touched": "relieved",
-               "smirk": "confident", "disgusted": "relieved"}
+               "smirk": "confident", "disgusted": "relieved", "guilty": "relieved", "hungry": "confident", "dizzy": "shocked"}
 
 OUTFIT_LABELS = {
     "confident": "自信傲娇立绘",

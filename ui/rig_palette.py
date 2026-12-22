@@ -28,7 +28,7 @@ _LUT = np.stack([0.5 - 0.5 * np.cos(2 * np.pi * (np.arange(_LUT_N) / _LUT_N - c)
 _HAIR = re.compile(r"^(tail_|back_hair|head_fin|hair_side|hair_bun|bangs|ahoge|ear_|brow_)")
 _CLOTHES = re.compile(r"^(torso|skirt_|collar|neck|leg_|arm_|hand_|foot_|thigh_|shin_|body_|wave_|cheer_|hip_|heart$"
                       r"|chin_|shy_|point_|rock_|paper_|scissors_|rub_|poke_|hold_|cover_)")
-_EYE = re.compile(r"^(?:eye_(R|L|near|far)_(?:iris|half|shock|star|heart|disgust|smirk|teary)|iris_(R|L)_small)$")
+_EYE = re.compile(r"^(?:eye_(R|L|near|far)_(?:iris|half|shock|star|heart|disgust|smirk|teary|guilty)|iris_(R|L)_small)$")
 
 
 def clean(palette) -> dict:

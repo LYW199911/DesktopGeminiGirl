@@ -998,6 +998,62 @@
    }
   },
   {
+   "id": "eye_R_guilty",
+   "file": "eye_R_guilty",
+   "pivot": [
+    340.0,
+    418.0
+   ],
+   "bounds": {
+    "x": 270,
+    "y": 352,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_L_guilty",
+   "file": "eye_L_guilty",
+   "pivot": [
+    524.0,
+    414.0
+   ],
+   "bounds": {
+    "x": 454,
+    "y": 348,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_R_dizzy",
+   "file": "eye_R_dizzy",
+   "pivot": [
+    340.0,
+    418.0
+   ],
+   "bounds": {
+    "x": 270,
+    "y": 352,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_L_dizzy",
+   "file": "eye_L_dizzy",
+   "pivot": [
+    524.0,
+    414.0
+   ],
+   "bounds": {
+    "x": 454,
+    "y": 348,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
    "id": "mouth_disgust",
    "file": "mouth_disgust",
    "pivot": [
@@ -1051,6 +1107,48 @@
     "y": 477,
     "w": 33,
     "h": 23
+   }
+  },
+  {
+   "id": "mouth_guilty",
+   "file": "mouth_guilty",
+   "pivot": [
+    431.5,
+    485.5
+   ],
+   "bounds": {
+    "x": 406,
+    "y": 480,
+    "w": 51,
+    "h": 11
+   }
+  },
+  {
+   "id": "mouth_drool",
+   "file": "mouth_drool",
+   "pivot": [
+    432.0,
+    494.0
+   ],
+   "bounds": {
+    "x": 403,
+    "y": 475,
+    "w": 58,
+    "h": 38
+   }
+  },
+  {
+   "id": "mouth_dizzy",
+   "file": "mouth_dizzy",
+   "pivot": [
+    432.0,
+    492.0
+   ],
+   "bounds": {
+    "x": 405,
+    "y": 479,
+    "w": 54,
+    "h": 26
    }
   },
   {

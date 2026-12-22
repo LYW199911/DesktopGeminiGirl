@@ -14,10 +14,12 @@ from PIL import Image, ImageFilter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from import_gesture_parts import GUIDES, OUT, POSES, blobs, fill_from, flood, grow, load, poly_mask, shrink, soften  # noqa: E402
 
-EYES = ("star", "heart", "disgust", "smirk", "teary")
+EYES = ("star", "heart", "disgust", "smirk", "teary", "guilty", "dizzy")
 # mouth id -> drawing, box
 MOUTHS = {"mouth_disgust": ("face_disgust", (395, 470, 470, 512)), "mouth_smirk": ("face_smirk", (390, 468, 472, 512)),
-          "mouth_teary": ("face_teary", (390, 474, 474, 505)), "mouth_puffed": ("face_puff", (405, 470, 460, 510))}
+          "mouth_teary": ("face_teary", (390, 474, 474, 505)), "mouth_puffed": ("face_puff", (405, 470, 460, 510)),
+          "mouth_guilty": ("face_guilty", (395, 472, 468, 502)), "mouth_drool": ("face_drool", (394, 470, 470, 520)),
+          "mouth_dizzy": ("face_dizzy", (394, 472, 470, 512))}
 # The two eyes are mirror twins about x = 432 with the image-right one 4 px higher: their pictures get
 # twin boxes, so that either can stand in for the other when she is mirrored (IRIS_SWAP in the rig).
 EYE_BOX, EYE_DY = (270, 352, 410, 484), 4
@@ -38,11 +40,11 @@ def hairy(img):
     return (b > r + 10) & (b > g + 14)
 
 
-def cut_eye(img, side):
+def cut_eye(img, side, hair_from):
     b = EYE_BOX if side == "R" else (864 - EYE_BOX[2], EYE_BOX[1] - EYE_DY, 864 - EYE_BOX[0], EYE_BOX[3] - EYE_DY)
     area = box_mask(b)
     r, g, bl = img[..., 0], img[..., 1], img[..., 2]
-    hair = grow(blobs(hairy(img) & area, 60), 2)
+    hair = grow(blobs(hairy(hair_from) & area, 60), 2)
     skin = (r > 236) & (r - bl > 9) & (r - bl < 75) & (g > 186) & (g > bl - 4)
     m = area & ~hair & ~skin
     m = blobs(m, 12)
@@ -85,14 +87,14 @@ def main():
     for name in EYES:
         img = drawing("face_" + name, rest)
         for side in "RL":
-            layers["eye_%s_%s" % (side, name)] = cut_eye(img, side)
+            layers["eye_%s_%s" % (side, name)] = cut_eye(img, side, rest if name == "dizzy" else img)   # (the spirals are as purple as hair)
     for pid, (src, b) in MOUTHS.items():
         layers[pid] = cut_mouth(drawing(src, rest), b)
     layers["cheeks_puffed"] = cut_cheeks(drawing("face_puff", rest), rest)
     with open(os.path.join(OUT, "rig.json"), encoding="utf-8") as f:
         rig = json.load(f)
     rig["parts"] = [p for p in rig["parts"] if p["id"] not in layers]
-    sheet = Image.new("RGB", (4 * 300, 4 * 280), (90, 170, 110))
+    sheet = Image.new("RGB", (4 * 300, -(-len(layers) // 4) * 280), (90, 170, 110))
     for i, (pid, (rgb, al, b)) in enumerate(layers.items()):
         if b is None:
             ys, xs = np.nonzero(al > 2)

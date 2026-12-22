@@ -96,7 +96,8 @@ GESTURE_KEYS = ("wave", "hips", "heart", "shy", "point", "rps", "poke", "hide", 
 MOOD_FACES = {"happy": "glad", "confident": "smug", "curious": "curious", "shocked": "surprised",
               "helpless": "helpless", "shy": "shy", "angry": "puffed", "excited": "star", "touched": "teary",
               "smirk": "smirk", "disgusted": "disgust", "sad": "sad",
-              "love": "heart", "idea": "idea", "sleepy": "sleepy"}
+              "love": "heart", "idea": "idea", "sleepy": "sleepy",
+              "guilty": "guilty", "hungry": "drool", "dizzy": "dizzy"}
 # What she can wear on her head (HagemiRig.headwear); the scarf goes with any of them
 HEADWEAR_TITLES = {"": "不戴", "headphones": "猫耳耳机", "nightcap": "星星睡帽", "hat_birthday": "生日帽", "hat_santa": "圣诞帽"}
 # Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
@@ -958,7 +959,8 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
             # The others live mostly on her face; now and then the arms join in
             alt, often = {"shy": ("shy", 0.7), "angry": ("hips", 0.6), "sad": ("cry", 0.35),
                           "idea": ("hips", 0.35), "sleepy": ("rub_eye", 0.6),
-                          "touched": ("heart", 0.3), "smirk": ("poke", 0.4), "disgusted": ("hips", 0.4)}.get(em, (None, 0.0))
+                          "touched": ("heart", 0.3), "smirk": ("poke", 0.4), "disgusted": ("hips", 0.4),
+                          "guilty": ("hide", 0.3), "hungry": ("popcorn", 0.25)}.get(em, (None, 0.0))
             seated = self._sit_state is not None        # (there a gesture is only a face, and she has that)
             if seated or random.random() >= often or not self.trigger_gesture(alt):
                 self.set_action("idle")

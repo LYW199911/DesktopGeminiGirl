@@ -180,21 +180,24 @@ EXPRESSIONS["sad"] = {"eye": None, "mouth": "cry", "brow": "worry"}
 LID_OPEN.update({"smug": 0.64, "sad": 0.7})
 # Eyes drawn whole for a mood (gesture pack): how open her own eyes are at that height. She changes
 # into and out of them behind a blink, and blinks with her own lids from there.
-DRAWN_EYES = {"star": 1.0, "heart": 1.0, "disgust": 0.6, "smirk": 0.62, "teary": 0.88}
+DRAWN_EYES = {"star": 1.0, "heart": 1.0, "disgust": 0.6, "smirk": 0.62, "teary": 0.88, "guilty": 0.88, "dizzy": 1.0}
 EXPRESSIONS["star"] = {"eye": "star", "mouth": "smile_open", "brow": "up", "blush": 0.6}
 EXPRESSIONS["heart"] = {"eye": "heart", "mouth": "smile_open", "brow": None, "blush": 1.0}
 EXPRESSIONS["disgust"] = {"eye": "disgust", "mouth": "disgust", "brow": None}
 EXPRESSIONS["smirk"] = {"eye": "smirk", "mouth": "smirk", "brow": None}
 EXPRESSIONS["teary"] = {"eye": "teary", "mouth": "teary", "brow": "worry", "blush": 0.6}
 EXPRESSIONS["puffed"] = {"eye": None, "mouth": "puffed", "brow": "angry", "cheeks": True}
+EXPRESSIONS["guilty"] = {"eye": "guilty", "mouth": "guilty", "brow": "worry"}
+EXPRESSIONS["dizzy"] = {"eye": "dizzy", "mouth": "dizzy", "brow": "worry"}
+EXPRESSIONS["drool"] = {"eye": None, "mouth": "drool", "brow": "up", "blush": 0.6}
 LID_OPEN.update(DRAWN_EYES)
 LID_OPEN["puffed"] = 0.8
 # At her usual size brows alone do not tell the moods apart: a sign by her head does, and where she looks
 MOOD_FX = {"glad": "fx_note", "smug": "fx_sparkle", "curious": "fx_question", "surprised": "fx_exclaim",
            "helpless": "fx_sweat_drops", "puffed": "fx_anger", "star": "fx_sparkle", "heart": "fx_heart", "idea": "fx_bulb",
-           "sleepy": "fx_zzz"}
+           "sleepy": "fx_zzz", "guilty": "fx_sweat_drops", "drool": "fx_heart"}
 MOOD_FX_SCALE = {"fx_sparkle": 1.0, "fx_sweat_drops": 1.25, "fx_anger": 1.15}
-MOOD_GAZE = {"shy": (0.75, -0.5), "sad": (-0.3, -0.7)}
+MOOD_GAZE = {"shy": (0.75, -0.5), "sad": (-0.3, -0.7), "guilty": (0.6, -0.1)}
 EXPRESSIONS["helpless"] = {"eye": None, "mouth": "pout", "brow": "worry", "sweat": 1.0}
 VISEMES = ("a", "o", "e", "i", "u")
 
@@ -1286,6 +1289,8 @@ class HagemiRig:
                                     (MOOD_FX_SCALE.get(fx[0], 0.85) + beat) * (0.6 + 0.4 * k))]
         if mood in MOOD_GAZE and pz["gaze"] is None and pz["gaze_c"] is None and self.gaze_target == (0.0, 0.0):
             pz["gaze"] = MOOD_GAZE[mood]
+        if mood == "dizzy" and pz["gaze_c"] is None:      # her head goes round
+            pz["gaze"] = (0.7 * math.cos(3.0 * self.t), 0.45 * math.sin(3.0 * self.t))
 
     # ------------------------------------------------------------------ update
     def step(self, dt: float):
@@ -1308,7 +1313,7 @@ class HagemiRig:
         # Drawn arms, ears, tail and seated body
         shown = "happy" if self.pat_amt > 0.3 else (pz["expr"] or self.expression or self.mood)
         ears = pz["ears"] or ("flat" if self.pat_amt > 0.3 or shown in ("shock", "surprised", "angry", "puffed")
-                              else "droop" if shown in ("worry", "shy", "cry", "sad", "sleepy", "teary") else None)
+                              else "droop" if shown in ("worry", "shy", "cry", "sad", "sleepy", "teary", "guilty", "dizzy") else None)
         self._ear_shape.step(ears if "ear_flat_R" in self.gest else None, dt, 0.16, 0.26)
         self._puff.step("puff" if (pz["puff"] or shown in ("shock", "surprised")) and "tail_puff" in self.gest else None,
                         dt, 0.12, 0.35)
