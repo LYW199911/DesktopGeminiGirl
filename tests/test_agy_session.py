@@ -26,6 +26,10 @@ line = sys.stdin.readline()
 if not line: sys.exit(0)
 text = json.loads(line)["message"]["content"]
 if "HANG" in text: import time; time.sleep(30)
+if "STUCK" in text:
+    try: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stuck"), "x").close()
+    except FileExistsError: pass
+    else: import time; time.sleep(30)
 if "QUOTA" in text: fail("quota exceeded")
 m = re.search(r"@(\S+\.jpg)", text)
 seen = open(m.group(1), "rb").read().decode() if m else "-"
@@ -110,6 +114,28 @@ class Ask(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.ask(prompt="HANG", timeout=1)
         self.assertLess(time.time() - t, 3)
+
+    def test_stuck_answer_is_asked_once_more(self):
+        self.s.logger = mock.Mock()
+        with mock.patch.object(agy_session, "STALL_SECONDS", 1.5):
+            picture = base64.b64encode(b"pixels").decode()
+            self.assertEqual(self.ask(prompt="STUCK", quick=True, timeout=15, image_b64=picture)[3], "pixels")
+            self.assertEqual(len(self.s.starts), 2)
+            self.s.logger.warning.assert_called_once()
+
+            t = time.time()
+            with self.assertRaisesRegex(TimeoutError, " 3 "):       # only once, and never past the timeout
+                self.ask(prompt="HANG", quick=True, timeout=3)
+            self.assertLess(time.time() - t, 5)
+            self.assertEqual(len(self.s.starts), 4)
+
+    def test_long_thinking_is_not_cut_short(self):
+        with mock.patch.object(agy_session, "STALL_SECONDS", 0.3):
+            for model, quick in (("good", False), ("good-high", True)):
+                self.s.starts.clear()
+                with self.assertRaises(TimeoutError):
+                    self.ask(model, "HANG", quick=quick, timeout=1)
+                self.assertEqual(len(self.s.starts), 1)
 
     def test_agent_may_only_read(self):
         with open(os.path.join(self.s._dir(), ".agents", "agents", "hagemi.md"), encoding="utf-8") as f:

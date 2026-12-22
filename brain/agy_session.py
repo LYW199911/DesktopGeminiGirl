@@ -21,6 +21,7 @@ from typing import List, Optional, Tuple
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 WARM_SECONDS = 120.0            # an unused warm process is closed after this long
+STALL_SECONDS = 25.0            # a short line takes about 8 s, 17 s at worst: after this long it is stuck
 _EFFORT_IN_NAME = re.compile(r"-(low|medium|high|xhigh|max|thinking)$", re.I)
 
 AGENT = """---
@@ -215,7 +216,10 @@ class AgySession:
 
     def ask(self, agy: str, model: str, prompt: str, image_b64: Optional[str] = None,
             timeout: float = 75, quick: bool = False) -> str:
+        """The answer. A quick one that gets stuck is asked once more, within the same `timeout`."""
         image = None
+        # Long thinking, chosen by the user, is not being stuck
+        may_retry = quick and not _EFFORT_IN_NAME.search(model) and timeout > STALL_SECONDS
         end = time.monotonic() + timeout
         try:
             if image_b64:
@@ -226,8 +230,16 @@ class AgySession:
             choice = self._choice(model, quick)
             while True:
                 proc = self._take((agy, choice))
+                left = max(1.0, end - time.monotonic())
                 try:
-                    result = proc.ask(prompt, max(1.0, end - time.monotonic()))
+                    result = proc.ask(prompt, min(left, STALL_SECONDS) if may_retry else left)
+                except TimeoutError:
+                    if not may_retry or end - time.monotonic() < 1:
+                        raise TimeoutError(f"agy 在 {timeout:.0f} 秒内没有答复") from None
+                    may_retry = False
+                    if self.logger:
+                        self.logger.warning(f"Antigravity {STALL_SECONDS:.0f} 秒没有答复，换一个新进程再问一次。")
+                    continue
                 finally:
                     threading.Thread(target=proc.close, daemon=True).start()
                 if result.get("status") == "SUCCESS":
