@@ -40,6 +40,7 @@ from perception.window_tracker import get_foreground_window_info
 from perception.screen_capture import capture_screen_jpeg, last_capture_region
 from brain.intent import parse_intent
 from brain.activity_log import ActivityLog, last_input_idle_seconds
+from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
 from brain.speech_style import split_silent
 from perception.hotkey_listener import GlobalHotkeyManager
@@ -685,7 +686,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         info = context or get_foreground_window_info()
         if info.get("is_self", False):
             info["scene"] = "general"
-        self.logger.info(f"主人回复互动: \"{user_comment}\"")
+        self.logger.info(f"主人回复互动: \"{without_secrets(user_comment)}\"")
         self.rate_limiter.user_engaged()
         self._intent_region = None          # replies have no screenshot
 

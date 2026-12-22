@@ -154,6 +154,8 @@ class Engine(unittest.TestCase):
             history=list(history), get_recent_context=lambda *a, **k: [], record_user_comment=lambda *a: None,
             record_critique=lambda scene, title, text, pet_name="": eng.saved.append(text))
         eng.user_profile = mock.Mock()
+        eng.long_memory = mock.Mock(**{"nudge.return_value": ("", None), "reply_prompt.return_value": "",
+                                       "take.side_effect": lambda text: (text, [], [])})
         eng.user_profile.get_prompt_snippet.return_value = ""
         eng._append_dev_agent_prompt = lambda s: s
         eng._call_gemini_native = lambda sysp, userp, img, name: (eng.prompts.append(userp), reply)[1]

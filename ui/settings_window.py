@@ -1250,8 +1250,16 @@ class SettingsWindow(QMainWindow):
         autostart_v.addWidget(self.chk_with_antigravity)
         box_sense_l.addLayout(autostart_v, 4, 0, 1, 2)
 
-        self.chk_memory = QCheckBox("开启长期记忆 (跨会话/开机后依然记住前情，保存在本地 memory.json)")
-        box_sense_l.addWidget(self.chk_memory, 5, 0, 1, 2)
+        self.chk_memory = QCheckBox("开启长期记忆 (记住最近的对话和你告诉她的事，保存在本机)")
+        self.chk_memory.setToolTip("关掉后不再记新的，也不会想起以前的事；已经记下的会留着，可以在右边删除。")
+        memory_row = QHBoxLayout()
+        memory_row.addWidget(self.chk_memory)
+        btn_notes = QPushButton("她记得的事…")
+        btn_notes.setObjectName("SecondaryBtn")
+        btn_notes.clicked.connect(self._show_long_memory)
+        memory_row.addWidget(btn_notes)
+        memory_row.addStretch()
+        box_sense_l.addLayout(memory_row, 5, 0, 1, 2)
 
         self.chk_auto_update = QCheckBox("启动时自动检查新版本与最新公告 (GitHub Releases)")
         box_sense_l.addWidget(self.chk_auto_update, 6, 0, 1, 2)
@@ -2610,6 +2618,10 @@ class SettingsWindow(QMainWindow):
         self.logger.clear()
         self.log_browser.clear()
 
+    def _show_long_memory(self):
+        from ui.memory_dialog import MemoryDialog
+        MemoryDialog(self).exec()
+
     def _view_memory_details(self):
         from brain.context_memory import ContextMemoryManager
         memories = ContextMemoryManager().get_all_memories()
@@ -2645,13 +2657,15 @@ class SettingsWindow(QMainWindow):
     def _clear_memory(self):
         ret = QMessageBox.question(
             self, "清空长期记忆",
-            "确定要清空所有的前情记忆吗？\n清空后哈Gemi将忘掉之前所有的视频/游戏吐槽记忆，回到最初的初见状态喵！",
+            "确定要清空所有的记忆吗？\n清空后哈Gemi将忘掉之前所有的视频/游戏吐槽，还有你告诉她的事，回到最初的初见状态喵！",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
         if ret == QMessageBox.StandardButton.Yes:
             from brain.context_memory import ContextMemoryManager
+            from brain.long_memory import LongMemory
             ContextMemoryManager().clear()
+            LongMemory.instance().clear()
             self.logger.info("用户在控制台清空了全部前情上下文记忆！")
             self.log_browser.append("<br><span style='color:#ff5555; font-weight:bold;'>[MEMORY] 长期上下文记忆已全部清空归零。</span>")
             QMessageBox.information(self, "已清空", "长期记忆已全部清空归零喵！")

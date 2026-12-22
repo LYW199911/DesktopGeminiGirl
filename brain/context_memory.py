@@ -5,6 +5,7 @@ import re
 from typing import List, Dict, Optional
 from app_paths import MEMORY_FILE
 from config_manager import ConfigManager
+from .user_profile import without_secrets
 
 class ContextMemoryManager:
     _instance = None
@@ -73,7 +74,7 @@ class ContextMemoryManager:
         self.history.append({
             "scene": scene,
             "title": window_title.strip() if window_title else "",
-            "text": f"主人: {user_comment.strip()}",
+            "text": f"主人: {without_secrets(user_comment.strip())}",
             "time": t_now,
             "datetime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_now))
         })

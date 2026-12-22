@@ -19,6 +19,12 @@ def clean_items(items: List[str]) -> List[str]:
     return [x for x in items if x and not SENSITIVE_ITEM.search(x) and not is_private("", x)]
 
 
+
+def without_secrets(comment: str) -> str:
+    """What the user said, as it may be written to a file (the chat memory, the log)."""
+    return comment if clean_items([comment]) else "（一句涉及隐私的话，没有记下）"
+
+
 DEFAULT_SKILL_HEADER = """---
 name: user-profile
 description: 哈Gemi 通过长期观察屏幕与对话自动归纳的主人用户画像技能（基本信息、喜好兴趣、技能习惯、时间段行为规律）。

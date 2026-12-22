@@ -38,9 +38,9 @@ from config_manager import ConfigManager
 from log_manager import get_log_manager
 from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt
 from .context_memory import ContextMemoryManager
-from .user_profile import UserProfileManager
+from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import quick_reply, speech_style
+from . import long_memory, quick_reply, speech_style
 from .agy_session import AgySession, Unsupported
 
 def is_valid_gemini_key(key: str) -> bool:
@@ -286,7 +286,7 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                own_tag = re.compile(r"\[\s*(shocked|curious|relieved|confident|happy|SILENT|INTENT|REPLIES|POINT|CLICK|CARRY_WINDOW)\b", re.I)
+                own_tag = re.compile(r"\[\s*(shocked|curious|relieved|confident|happy|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|CARRY_WINDOW)\b", re.I)
                 lines = [l for l in out.splitlines()
                          if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
@@ -501,6 +501,7 @@ class GeminiCritiqueEngine:
         self.config_mgr = ConfigManager()
         self.context_memory = ContextMemoryManager()
         self.user_profile = UserProfileManager()
+        self.long_memory = long_memory.LongMemory.instance()
         self.logger = get_log_manager()
         self.vertex_auth = VertexAuthHelper(logger=self.logger)
         self.antigravity_helper = AntigravityEngineHelper(config_mgr=self.config_mgr, logger=self.logger)
@@ -794,6 +795,8 @@ class GeminiCritiqueEngine:
         extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()))]
         extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
         extra.append(self._reply_prompt())
+        reminder, note = self.long_memory.nudge(window_title)
+        extra.append(reminder)
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
@@ -811,9 +814,12 @@ class GeminiCritiqueEngine:
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
+        text = long_memory.strip_tags(text)     # what is on the screen is never noted down
         if silence != "never" and speech_style.split_silent(text)[0]:
             return text                         # nothing said: nothing to remember
         text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt)
+        if text and not text.startswith("[relieved] 喵呜"):
+            self.long_memory.mentioned(note, text)
         if text and not text.startswith("[relieved] 喵呜！"):
             said = quick_reply.strip_replies(strip_intent(text))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
@@ -842,7 +848,7 @@ class GeminiCritiqueEngine:
 
         self.context_memory.record_user_comment(scene, window_title, user_comment)
         history_context = self.context_memory.get_recent_context(scene, window_title, max_items=8)
-        self.logger.memory(f"主人在气泡吐槽: \"{user_comment}\" (上下文记忆 {len(history_context)} 条)")
+        self.logger.memory(f"主人在气泡吐槽: \"{without_secrets(user_comment)}\" (上下文记忆 {len(history_context)} 条)")
 
         sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
         profile_snippet = self.user_profile.get_prompt_snippet()
@@ -859,7 +865,8 @@ class GeminiCritiqueEngine:
             history_context=history_context,
             extra="\n".join(x for x in (
                 speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False),
-                self._reply_prompt()) if x),
+                self._reply_prompt(),
+                self.long_memory.reply_prompt(f"{user_comment} {reply_to}")) if x),
             reply_to=reply_to
         )
 
@@ -872,6 +879,11 @@ class GeminiCritiqueEngine:
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
+        text, kept, dropped = self.long_memory.take(text)
+        for what in kept:
+            self.logger.memory(f"记住了：{what}")
+        for what in dropped:
+            self.logger.memory(f"忘掉了：{what}")
         text = self._vary(text, recent, custom_prompt)
         if text and not text.startswith("[relieved] 喵呜！"):
             said = quick_reply.strip_replies(strip_intent(text))
