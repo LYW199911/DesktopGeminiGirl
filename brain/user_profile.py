@@ -6,6 +6,7 @@ from typing import Dict, List
 from app_paths import USER_PROFILE_FILE
 from config_manager import ConfigManager
 from .activity_log import is_private
+from .speech_style import is_failure
 
 # Lines that must never stay in the profile: it is sent to the AI with every critique and reply.
 SENSITIVE_ITEM = re.compile(
@@ -214,7 +215,7 @@ class UserProfileManager:
                 else:
                     res = client._call_gemini_native(sys_p, prompt, None, "画像归纳")
 
-                if not res or res.startswith("[relieved] 喵呜！"):
+                if not res or is_failure(res):
                     return
 
                 mapping = {

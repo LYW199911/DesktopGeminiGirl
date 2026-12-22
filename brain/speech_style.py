@@ -33,6 +33,11 @@ ANGLES = (
 )
 
 
+def is_failure(text: str) -> bool:
+    """One of the engine's own lines about a call that went wrong, not something the model said."""
+    return (text or "").startswith("[relieved] 喵呜")
+
+
 def opener_of(text: str) -> str:
     """The interjection a line starts with ("盯——居然…" → "盯"), or ""."""
     m = _OPENER.match(_EMOTION.sub("", text or ""))

@@ -30,6 +30,39 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
         time.sleep(wait)
 
 
+def _gemini_config(model: str, temperature: float) -> dict:
+    """Generation settings for one short line. Thinking counts against maxOutputTokens: a model that
+    cannot switch it off needs room for it, or it ends with the line still unsaid."""
+    m = model.lower()
+    if "flash" in m or "2.5" in m or "3.8" in m:
+        thinking = {"thinkingBudget": 0}
+    else:
+        thinking = {"thinkingLevel": "low"}
+    return {"temperature": temperature, "maxOutputTokens": 8192, "thinkingConfig": thinking}
+
+
+def _post_gemini(url: str, payload: dict, **kwargs):
+    """_post_busy_retry, once more without the thinking setting if this model does not know it."""
+    r = _post_busy_retry(url, json=payload, **kwargs)
+    if r.status_code == 400 and "thinking" in r.text.lower():
+        config = {k: v for k, v in payload["generationConfig"].items() if k != "thinkingConfig"}
+        r = _post_busy_retry(url, json={**payload, "generationConfig": config}, **kwargs)
+    return r
+
+
+def _why_empty(result: dict) -> str:
+    """Why a Gemini answer holds no text, for the log."""
+    blocked = (result.get("promptFeedback") or {}).get("blockReason")
+    if blocked:
+        return f"请求被 Google 的安全过滤拦下了 ({blocked})"
+    candidates = result.get("candidates") or [{}]
+    reason = candidates[0].get("finishReason") or "没有说明原因"
+    if reason == "MAX_TOKENS":
+        thought = (result.get("usageMetadata") or {}).get("thoughtsTokenCount") or 0
+        return f"输出额度用完了，其中思考占了 {thought} tokens (MAX_TOKENS)"
+    return f"结束原因: {reason}"
+
+
 def _busy_test_message(service: str, model: str, r) -> str:
     return (f"{service} 暂时繁忙 ({r.status_code})：这是 Google 那边该模型 ({model}) 的临时高峰，"
             f"不是 API Key 或网络的问题。稍等一两分钟再测试，或先换一个模型。\n详情: {r.text[:140]}")
@@ -841,10 +874,11 @@ class GeminiCritiqueEngine:
             self.logger.memory(f"看到并记下：{what}")
         if silence != "never" and speech_style.split_silent(text)[0]:
             return text                         # nothing said: nothing to remember
+        if speech_style.is_failure(text):
+            return text                         # not something she said, so not remembered either
         text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt, taught)
-        if text and not text.startswith("[relieved] 喵呜"):
+        if text:
             self.long_memory.mentioned(note, text)
-        if text and not text.startswith("[relieved] 喵呜！"):
             said = quick_reply.strip_replies(strip_intent(text))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
@@ -909,8 +943,10 @@ class GeminiCritiqueEngine:
             self.logger.memory(f"记住了：{what}")
         for what in dropped:
             self.logger.memory(f"忘掉了：{what}")
+        if speech_style.is_failure(text):
+            return text
         text = self._vary(text, recent, custom_prompt, taught)
-        if text and not text.startswith("[relieved] 喵呜！"):
+        if text:
             said = quick_reply.strip_replies(strip_intent(text))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
@@ -946,7 +982,7 @@ class GeminiCritiqueEngine:
                 except Exception:
                     pass
                 return text
-            return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
+            return self._nothing_said("Antigravity 返回了空内容")
         except Exception as e:
             print(f"[AntigravityEngine] Request failed: {e}", flush=True)
             self.logger.error(f"Antigravity 订阅通道调用异常: {e}")
@@ -962,6 +998,29 @@ class GeminiCritiqueEngine:
             self.logger.info(f"[Token] 请求超时，已保守估算记录输入约 {est_prompt} tokens")
         except Exception:
             pass
+
+    def _nothing_said(self, why: str) -> str:
+        """The model answered without a line. She says so, and the log says why."""
+        self.logger.warning(f"模型 {self.model} 这次没有给出台词：{why}")
+        return "[relieved] 喵呜！这次想了半天，话没说出来喵…原因写在日志里了~"
+
+    def _read_gemini(self, result: dict, sys_prompt: str, user_prompt: str, image_b64: Optional[str],
+                     model: str, provider: str) -> str:
+        """Her line out of a generateContent answer; what it used is counted either way."""
+        candidates = result.get("candidates") or [{}]
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
+        text = text.replace('"', '').replace('“', '').replace('”', '').strip()
+        try:
+            from brain.token_tracker import TokenTracker
+            um = result.get("usageMetadata") or {}
+            pin = um.get("promptTokenCount") or (int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0))
+            # Thinking is billed as output
+            pout = (um.get("candidatesTokenCount") or int(len(text) * 0.8)) + (um.get("thoughtsTokenCount") or 0)
+            TokenTracker().record(pin, pout, model, provider, self.config_mgr.config)
+        except Exception:
+            pass
+        return text or self._nothing_said(_why_empty(result))
 
     def _call_gemini_native(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
         model = self.model
@@ -980,16 +1039,6 @@ class GeminiCritiqueEngine:
             })
         parts.append({"text": user_prompt})
 
-        gen_config = {
-            "temperature": float(self.config_mgr.get("temperature", 0.88)),
-            "maxOutputTokens": 2048
-        }
-        # Flash / 3.8 / 2.5: set thinkingBudget to 0 for instant desk pet responses without truncating tokens
-        if "flash" in model.lower() or "2.5" in model or "3.8" in model:
-            gen_config["thinkingConfig"] = {
-                "thinkingBudget": 0
-            }
-
         payload = {
             "contents": [
                 {
@@ -1002,7 +1051,7 @@ class GeminiCritiqueEngine:
                     {"text": sys_prompt}
                 ]
             },
-            "generationConfig": gen_config
+            "generationConfig": _gemini_config(model, float(self.config_mgr.get("temperature", 0.88)))
         }
         headers = {
             "Content-Type": "application/json",
@@ -1010,28 +1059,9 @@ class GeminiCritiqueEngine:
         }
 
         try:
-            resp = _post_busy_retry(url, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = _post_gemini(url, payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
-                result = resp.json()
-                candidates = result.get("candidates", [])
-                if candidates:
-                    content_parts = candidates[0].get("content", {}).get("parts", [])
-                    text_parts = [p.get("text", "") for p in content_parts if not p.get("thought") and p.get("text")]
-                    if not text_parts:
-                        text_parts = [p.get("text", "") for p in content_parts if p.get("text")]
-                    if text_parts:
-                        text = "".join(text_parts).strip()
-                        text = text.replace('"', '').replace('“', '').replace('”', '').strip()
-                        try:
-                            from brain.token_tracker import TokenTracker
-                            um = result.get("usageMetadata", {})
-                            pin = um.get("promptTokenCount") or (int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0))
-                            pout = um.get("candidatesTokenCount") or int(len(text) * 0.8)
-                            TokenTracker().record(pin, pout, model, "gemini", self.config_mgr.config)
-                        except Exception:
-                            pass
-                        return text
-                return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
+                return self._read_gemini(resp.json(), sys_prompt, user_prompt, image_b64, model, "gemini")
             else:
                 print(f"[GeminiEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 if resp.status_code in BUSY_STATUS:
@@ -1084,11 +1114,7 @@ class GeminiCritiqueEngine:
                     {"text": sys_prompt}
                 ]
             },
-            "generationConfig": {
-                "temperature": float(self.config_mgr.get("temperature", 0.88)),
-                "maxOutputTokens": 2048,
-                "thinkingConfig": {"thinkingBudget": 0} if "flash" in self.model.lower() else {}
-            }
+            "generationConfig": _gemini_config(self.model, float(self.config_mgr.get("temperature", 0.88)))
         }
         headers = {"Content-Type": "application/json"}
         if token:
@@ -1097,28 +1123,9 @@ class GeminiCritiqueEngine:
             headers["x-goog-api-key"] = auth_key
 
         try:
-            resp = _post_busy_retry(url, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = _post_gemini(url, payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
-                result = resp.json()
-                candidates = result.get("candidates", [])
-                if candidates:
-                    content_parts = candidates[0].get("content", {}).get("parts", [])
-                    text_parts = [p.get("text", "") for p in content_parts if not p.get("thought") and p.get("text")]
-                    if not text_parts:
-                        text_parts = [p.get("text", "") for p in content_parts if p.get("text")]
-                    if text_parts:
-                        text = "".join(text_parts).strip()
-                        text = text.replace('"', '').replace('“', '').replace('”', '').strip()
-                        try:
-                            from brain.token_tracker import TokenTracker
-                            um = result.get("usageMetadata", {})
-                            pin = um.get("promptTokenCount") or (int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0))
-                            pout = um.get("candidatesTokenCount") or int(len(text) * 0.8)
-                            TokenTracker().record(pin, pout, self.model, "vertex", self.config_mgr.config)
-                        except Exception:
-                            pass
-                        return text
-                return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
+                return self._read_gemini(resp.json(), sys_prompt, user_prompt, image_b64, self.model, "vertex")
             else:
                 print(f"[VertexEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 self.logger.error(f"Vertex AI API 错误 ({resp.status_code}): {resp.text[:180]}")
@@ -1181,7 +1188,7 @@ class GeminiCritiqueEngine:
                 result = resp.json()
                 choices = result.get("choices", [])
                 if choices:
-                    text = choices[0].get("message", {}).get("content", "").strip()
+                    text = ((choices[0].get("message") or {}).get("content") or "").strip()
                     text = text.replace('"', '').replace('“', '').replace('”', '').strip()
                     try:
                         from brain.token_tracker import TokenTracker
@@ -1191,8 +1198,8 @@ class GeminiCritiqueEngine:
                         TokenTracker().record(pin, pout, self.model, "openai_compatible", self.config_mgr.config)
                     except Exception:
                         pass
-                    return text
-                return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
+                    return text or self._nothing_said(f"结束原因: {choices[0].get('finish_reason') or '没有说明原因'}")
+                return self._nothing_said("接口没有返回任何候选")
             else:
                 print(f"[OpenAIEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"
