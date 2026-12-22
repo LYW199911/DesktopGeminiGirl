@@ -218,6 +218,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
         pet.user_replied.connect(self.handle_user_reply)
+        pet.interaction_dialog.opened.connect(self.engine.expect_reply)
+        pet.bubble.reply_bar.hovered.connect(self.engine.expect_reply)
         pet.toggle_tts.connect(self.toggle_tts)
         pet.toggle_auto.connect(self.toggle_auto)
         pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
@@ -228,6 +230,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             pet.focus_arrived.connect(self._on_focus_arrived)
         if hasattr(pet, "voice_input_start"):
             pet.voice_input_start.connect(self._start_voice_input)
+            pet.voice_input_start.connect(self.engine.expect_reply)
         if hasattr(pet, "voice_input_stop"):
             pet.voice_input_stop.connect(self._finish_voice_recording)
         if hasattr(pet, "dev_action_requested"):
@@ -962,6 +965,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def quit(self):
         self.logger.info("退出哈Gemi")
         self._cleanup_voice_input()
+        self.engine.antigravity_helper.session.close()
         if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
             self.monitor_timer.stop()
         try:

@@ -20,6 +20,7 @@ QPushButton:disabled { background-color: #ff4e88; color: #ffffff; border: 1px so
 
 class QuickReplyBar(QWidget):
     picked = pyqtSignal(str)
+    hovered = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -32,6 +33,10 @@ class QuickReplyBar(QWidget):
         f.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         f.setPointSize(max(8, min(18, point_size - 1)))
         return f
+
+    def enterEvent(self, event):
+        self.hovered.emit()
+        super().enterEvent(event)
 
     def set_replies(self, replies: List[str]):
         self.replies = list(replies or [])

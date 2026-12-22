@@ -7,6 +7,7 @@ from PyQt6.QtGui import QFont, QKeySequence, QShortcut
 
 class InteractionDialog(QWidget):
     user_replied = pyqtSignal(str)
+    opened = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -192,6 +193,7 @@ class InteractionDialog(QWidget):
         self.raise_()
         self.activateWindow()
         self.input_reply.setFocus()
+        self.opened.emit()
 
     def _send_reply(self):
         text = self.input_reply.text().strip()

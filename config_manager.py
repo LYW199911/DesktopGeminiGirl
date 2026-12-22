@@ -28,6 +28,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "vertex_credentials_file": "",
     "model": "gemini-3.8-flash",
     "antigravity_cli_path": "",
+    "antigravity_quick": True,         # think little before her own short lines
     "tencent_secret_id": "",
     "tencent_secret_key": "",
     "asr_provider": "tencent",

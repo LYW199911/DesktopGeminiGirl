@@ -468,6 +468,10 @@ class SettingsWindow(QMainWindow):
         self.btn_reset_timeout.clicked.connect(lambda: self.spin_timeout.setValue(35))
         timeout_h.addWidget(self.btn_reset_timeout)
 
+        self.chk_agy_quick = QCheckBox("回话更快 (少想一点)")
+        self.chk_agy_quick.setToolTip("她说话前只做简短思考，回话大约快一倍，也更省会员额度。\n关掉后想得更久。模型名自带 -low / -high 等后缀时，以后缀为准。")
+        timeout_h.addWidget(self.chk_agy_quick)
+
         lbl_timeout_desc = QLabel("默认参考值: 35秒；中转站/代理网络慢或使用思考大模型 (如 gemini-4-argon) 建议设为 60~120秒")
         lbl_timeout_desc.setWordWrap(True)
         lbl_timeout_desc.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -1742,6 +1746,7 @@ class SettingsWindow(QMainWindow):
                 self.combo_auto_update_mode.setCurrentIndex(um_idx)
 
             self.input_agy_path.setText(cfg.get("antigravity_cli_path", ""))
+            self.chk_agy_quick.setChecked(bool(cfg.get("antigravity_quick", True)))
 
             self.chk_tts.setChecked(cfg.get("enable_tts", True))
             sprite_on = bool(cfg.get("enable_pet_sprite", True))
@@ -2090,6 +2095,7 @@ class SettingsWindow(QMainWindow):
         self.input_vertex_creds.setVisible(is_vertex)
         self.btn_browse_creds.setVisible(is_vertex)
         self.lbl_vertex_hint.setVisible(is_vertex or is_agy)
+        self.chk_agy_quick.setVisible(is_agy)
 
         # Restore key inputs if moving away from antigravity
         if not is_agy:
@@ -2787,6 +2793,7 @@ class SettingsWindow(QMainWindow):
             "auto_check_update": auto_check_update,
             "auto_update_mode": self.combo_auto_update_mode.currentData() or "download_prompt",
             "antigravity_cli_path": antigravity_cli_path,
+            "antigravity_quick": self.chk_agy_quick.isChecked(),
             "enable_tts": enable_tts,
             "enable_bubble": enable_bubble,
             "quick_replies_enabled": self.chk_quick_replies.isChecked(),

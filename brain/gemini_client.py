@@ -41,6 +41,7 @@ from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager
 from .intent import intent_prompt, idle_think_prompt, strip_intent
 from . import quick_reply, speech_style
+from .agy_session import AgySession, Unsupported
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -55,6 +56,7 @@ class AntigravityEngineHelper:
         self.config_mgr = config_mgr
         self.logger = logger
         self._agy_bin = self._find_agy_binary()
+        self.session = AgySession(logger)
 
     def reload(self):
         self._agy_bin = self._find_agy_binary()
@@ -172,6 +174,9 @@ class AntigravityEngineHelper:
                 model=probe_model,
                 timeout=60
             )
+            if text and self.session.replaced(probe_model):
+                return True, (f"连接成功！不过 Antigravity 已经没有 {model} 这个模型，会改用它的默认模型。"
+                              "建议在上面换一个，例如 gemini-4-hydrogen。")
             if text:
                 return True, f"连接成功！Google Antigravity 订阅算力通道 ({model}) 响应正常，已使用您的本地会员订阅配额！"
             return False, "Antigravity 服务未返回内容。"
@@ -184,8 +189,10 @@ class AntigravityEngineHelper:
         user_prompt: str,
         image_b64: Optional[str] = None,
         model: str = "gemini-3.8-flash-high",
-        timeout: int = 75
+        timeout: int = 75,
+        quick: bool = False
     ) -> str:
+        """quick: think little, for the pet's own short lines."""
         # 1. 优先尝试使用官方 google-antigravity Python SDK
         try:
             import asyncio
@@ -196,9 +203,20 @@ class AntigravityEngineHelper:
 
         # 2. 降级使用 Antigravity 原生 CLI (agy) 进行系统级桥接
         if self._agy_bin and os.path.exists(self._agy_bin):
+            prompt = f"【系统人设与角色准则】\n{sys_prompt}\n\n【用户与桌面场景】\n{user_prompt}"
+            try:
+                return self.session.ask(self._agy_bin, model, prompt, image_b64, timeout, quick)
+            except Unsupported:
+                if self.logger:
+                    self.logger.warning("这个版本的 Antigravity CLI 较旧，改用较慢的方式调用。运行 agy update 更新后会更快、也更安全。")
             return self._call_cli(sys_prompt, user_prompt, image_b64, model, timeout=timeout)
 
         raise RuntimeError("未检测到已安装的 Antigravity (agy) 命令行或 google-antigravity SDK。")
+
+    def warm(self, model: str, quick: bool):
+        """Gets agy going while the user is still typing."""
+        if self._agy_bin and os.path.exists(self._agy_bin):
+            self.session.warm(self._agy_bin, model, quick)
 
     def _call_sdk(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], model: str) -> str:
         import asyncio
@@ -740,7 +758,7 @@ class GeminiCritiqueEngine:
         if self.provider == "vertex":
             return self._call_vertex_ai(sys_prompt, user_prompt, None, pet_name)
         if self.provider == "antigravity":
-            return self._call_antigravity(sys_prompt, user_prompt, None, pet_name)
+            return self._call_antigravity(sys_prompt, user_prompt, None, pet_name, quick=self._quick())
         return self._call_gemini_native(sys_prompt, user_prompt, None, pet_name)
 
     def generate_critique(
@@ -789,7 +807,7 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name)
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
@@ -850,7 +868,7 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name)
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
@@ -862,14 +880,24 @@ class GeminiCritiqueEngine:
 
         return text
 
-    def _call_antigravity(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
+    def _quick(self) -> bool:
+        return bool(self.config_mgr.get("antigravity_quick", True))
+
+    def expect_reply(self):
+        """The user is about to say something: get ready, so that the answer comes sooner."""
+        if self.provider == "antigravity":
+            self.antigravity_helper.warm(self.model or "gemini-3.8-flash-high", self._quick())
+
+    def _call_antigravity(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str,
+                          quick: bool = False) -> str:
         try:
             text = self.antigravity_helper.chat(
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
                 image_b64=image_b64,
                 model=self.model or "gemini-3.8-flash-high",
-                timeout=max(self.timeout, 60)
+                timeout=max(self.timeout, 60),
+                quick=quick
             )
             if text:
                 text = text.replace('"', '').replace('“', '').replace('”', '').strip()
