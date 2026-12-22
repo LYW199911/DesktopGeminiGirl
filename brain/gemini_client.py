@@ -73,7 +73,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import long_memory, quick_reply, speech_style
+from . import desktop_want, long_memory, quick_reply, speech_style
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -332,7 +332,7 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|CARRY_WINDOW)\b", re.I)
+                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|WANT|CARRY_WINDOW)\b", re.I)
                 lines = [l for l in out.splitlines()
                          if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
@@ -543,6 +543,8 @@ class VertexAuthHelper:
 
 
 class GeminiCritiqueEngine:
+    watching: Optional[desktop_want.Watching] = None    # what the user let her open
+
     def __init__(self):
         self.config_mgr = ConfigManager()
         self.context_memory = ContextMemoryManager()
@@ -747,20 +749,41 @@ class GeminiCritiqueEngine:
             except Exception as e:
                 return False, f"网络连接超时或错误: {e}"
 
-    def _append_dev_agent_prompt(self, sys_prompt: str) -> str:
-        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+    def _dev_agent_on(self) -> bool:
+        return bool(self.config_mgr.get("dev_desktop_agent_enabled", False)
+                    and self.config_mgr.get("dev_agent_disclaimer_accepted", False))
+
+    def may_click(self) -> bool:
+        """Whether the user lets her open things at all (each click is still judged on its own)."""
+        return (IS_WIN and self._dev_agent_on()
+                and self.config_mgr.get("dev_agent_permission_level", "observe_only") != "observe_only")
+
+    def _append_dev_agent_prompt(self, sys_prompt: str, scene: str = "", with_screenshot: bool = False,
+                                 wish: bool = False) -> str:
+        """wish: she is looking around by herself, and may say what she would like to open."""
+        if not self._dev_agent_on():
             return sys_prompt
-        if not bool(self.config_mgr.get("dev_agent_disclaimer_accepted", False)):
-            return sys_prompt
-        lines = [
-            "【Dev 桌面互动指令（可选，仅在确实需要时附在回复末尾，不要解释标签本身）】",
-            "- 若你想指出屏幕上的具体位置/按钮/报错，可在回复末尾附带 `[POINT:x,y,简短标签]`（x 和 y 为 0~1000 的屏幕归一化坐标）。",
-        ]
+        lines = ["【Dev 桌面互动指令（可选，仅在确实需要时附在回复末尾，不要解释标签本身）】"]
+        if with_screenshot:
+            lines.append("- 若你想指出画面上的具体位置/按钮/报错，可在回复末尾附带 `[POINT:x,y,简短标签]`（x 和 y 为截图上 0~1000 的坐标）。")
         if bool(self.config_mgr.get("window_carry_enabled", False)):
             lines.append("- 若你想调皮地扛起/挪动当前非最大化窗口，可在回复末尾附带 `[CARRY_WINDOW]`（仅在互动有趣时偶尔使用）。")
-        if self.config_mgr.get("dev_agent_permission_level", "observe_only") != "observe_only":
-            lines.append("- 仅当主人明确要求你帮忙点击某处时，才可在回复末尾附带 `[CLICK:x,y,点击原因]`（x 和 y 为 0~1000 归一化坐标）。")
-        return sys_prompt + "\n\n" + "\n".join(lines)
+        if len(lines) == 1:
+            lines = []
+        if scene == "game":
+            lines.append(desktop_want.GAME_PROMPT)
+        elif wish and with_screenshot and self.may_click():
+            lines.append(desktop_want.WANT_PROMPT)
+        return "\n\n".join([sys_prompt] + (["\n".join(lines)] if lines else []))
+
+    def _watching_prompt(self, window_title: str) -> str:
+        w = self.watching
+        if w is None:
+            return ""
+        here = w.going_on(window_title)
+        if not here and w.over():
+            self.watching = None
+        return w.prompt() if here else ""
 
     def _intent_flags(self):
         cfg = self.config_mgr
@@ -820,9 +843,11 @@ class GeminiCritiqueEngine:
         window_title: str,
         process_name: str,
         image_b64: Optional[str] = None,
-        silence: str = "never"
+        silence: str = "never",
+        opened: str = ""
     ) -> str:
-        """silence: "never", "allowed" (she may answer SILENT when there is nothing new) or "over"
+        """opened: what she has just clicked on, with the user's leave.
+        silence: "never", "allowed" (she may answer SILENT when there is nothing new) or "over"
         (she was quiet long enough and should pick a new subject). Silent → speech_style.split_silent."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
@@ -841,12 +866,16 @@ class GeminiCritiqueEngine:
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
-        sys_prompt = self._append_dev_agent_prompt(sys_prompt)
+        watching = self._watching_prompt(window_title)
+        sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64), wish=not (watching or opened))
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         recent = speech_style.pet_lines(self.context_memory.history)
         extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), keep=taught)]
         extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
         extra.append(self._reply_prompt())
+        extra.append(watching)
+        if opened:
+            extra.append(desktop_want.OPENED_PROMPT.format(what=opened))
         reminder, note = self.long_memory.nudge(window_title)
         extra.append(reminder)
         if image_b64:
@@ -879,7 +908,7 @@ class GeminiCritiqueEngine:
         text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt, taught)
         if text:
             self.long_memory.mentioned(note, text)
-            said = quick_reply.strip_replies(strip_intent(text))
+            said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
@@ -892,9 +921,12 @@ class GeminiCritiqueEngine:
         process_name: str,
         user_comment: str,
         image_b64: Optional[str] = None,
-        reply_to: str = ""
+        reply_to: str = "",
+        want: Optional[desktop_want.Want] = None,
+        may_click: bool = False
     ) -> str:
-        """reply_to: her line the user is answering; it may belong to another window's history."""
+        """reply_to: her line the user is answering; it may belong to another window's history.
+        want: what she said she would like to open. may_click: she may ask for a click this time."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
@@ -912,7 +944,7 @@ class GeminiCritiqueEngine:
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
-        sys_prompt = self._append_dev_agent_prompt(sys_prompt)
+        sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64))
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         recent = speech_style.pet_lines(self.context_memory.history)
         user_prompt = build_interactive_prompt(
@@ -924,6 +956,8 @@ class GeminiCritiqueEngine:
             extra="\n".join(x for x in (
                 speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False, keep=taught),
                 self._reply_prompt(),
+                self._watching_prompt(window_title),
+                desktop_want.reply_prompt(want, may_click) if image_b64 else "",
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
                                               process=process_name, title=window_title)) if x),
             reply_to=reply_to
@@ -947,7 +981,7 @@ class GeminiCritiqueEngine:
             return text
         text = self._vary(text, recent, custom_prompt, taught)
         if text:
-            said = quick_reply.strip_replies(strip_intent(text))
+            said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 

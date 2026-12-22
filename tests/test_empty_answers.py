@@ -82,7 +82,7 @@ class EmptyAnswers(unittest.TestCase):
                 "take.return_value": (line, [], []), "take_seen.return_value": (line, []),
                 "nudge.return_value": ("", None), "seen_prompt.return_value": "", "reply_prompt.return_value": "",
                 "persona_prompt.return_value": "", "persona_words.return_value": ""})
-            eng._append_dev_agent_prompt = lambda s: s
+            eng._append_dev_agent_prompt = lambda s, *a, **k: s
             eng._append_intent_prompt = lambda s, seen: s
             eng._call_gemini_native = lambda *a: line
             self.assertEqual(eng.generate_critique("work", "t", "p"), line)

@@ -1,129 +1,177 @@
+"""Clicks for her, one at a time, and only after `judge` let it through.
+
+The model may be fooled by what is written on the screen, so nothing here relies on what it says:
+the window and the control really under the point decide whether a click is refused, needs the
+user's own yes, or may follow a countdown the user can stop.
+"""
+import os
+import re
 import sys
 import time
-from typing import Callable, Optional, Tuple
+from typing import List, Tuple
+
+from brain.activity_log import is_private, process_stem
 
 IS_WIN = sys.platform == "win32"
 
 if IS_WIN:
     import ctypes
+    from ctypes import wintypes
     _user32 = ctypes.windll.user32
     _MOUSEEVENTF_LEFTDOWN = 0x0002
     _MOUSEEVENTF_LEFTUP = 0x0004
-    _MOUSEEVENTF_RIGHTDOWN = 0x0008
-    _MOUSEEVENTF_RIGHTUP = 0x0010
+    _GWL_EXSTYLE = -20
+    _WS_EX_TRANSPARENT = 0x20
+    _WS_EX_LAYERED = 0x80000
 else:
     _user32 = None
 
+LEVELS = ("observe_only", "confirm_each", "trusted_auto")
 
 DEV_DISCLAIMER_TEXT = (
     "【Dev 实验性功能 · 安全与免责声明】\n\n"
     "您正在启用「桌面互动与 Agent 控制（Dev 实验性功能）」，该功能可能包含：\n"
-    "1. 在屏幕任意位置绘制高亮指点标注；\n"
+    "1. 在屏幕上圈出她说的位置；\n"
     "2. 移动/推走/扛起桌面非最大化应用窗口（支持一键归位）；\n"
-    "3. 在您明确授权的权限级别下，执行模拟鼠标点击操作。\n\n"
-    "安全约束与免责条款：\n"
-    "• 默认权限为「仅观察与指点（禁止点击）」，不会执行任何真实键鼠操作；\n"
-    "• 若开启「每次点击前弹窗确认」或「低风险自动点击」，仍请您自行核对目标位置，\n"
-    "  切勿在银行/支付、系统设置、删除文件等敏感界面下放任自动点击；\n"
-    "• 随时可按 Esc 或在右键/托盘菜单中一键急停并关闭本功能；\n"
-    "• 本功能处于 Dev 开发测试阶段，因误操作、窗口位移或第三方软件兼容性造成的\n"
-    "  任何数据丢失或操作后果，需由使用者自行承担。\n\n"
+    "3. 您答应之后，她替您点一下鼠标左键，打开她想看的东西。\n\n"
+    "安全约束：\n"
+    "• 默认权限为「只看不点」，不会有任何真实点击；\n"
+    "• 她自己观察屏幕时只能说想看，只有在回应您说的话时才可能去点；\n"
+    "• 每次都会先圈出位置。「倒数后自动点」只用于浏览器和播放器，倒数时按 Esc、点「取消」\n"
+    "  或对她说话都能停下；付款、登录、删除、发送、下载等按钮和其他软件一律先问您；\n"
+    "• 游戏、密码管理器、网银、邮箱和登录页面里不会点击；\n"
+    "• 右键菜单「窗口互动 → 紧急停止」之后不再点击，直到您在同一处恢复；\n"
+    "• 您回应她、而且提到屏幕上的东西时，会随这句话发送一张当前窗口的截图给您所选的 AI 服务。\n\n"
+    "她可能认错位置，请留意圈出的地方。因误操作、窗口位移或第三方软件兼容性造成的\n"
+    "任何数据丢失或操作后果，需由使用者自行承担。\n\n"
     "点击「我已知晓并同意」即表示您理解上述风险并自愿开启。"
 )
 
+BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "360se", "360chrome",
+            "qqbrowser", "sogouexplorer"}
+EMULATORS = {"mumunxdevice", "mumuplayer", "nemuplayer", "dnplayer", "ldplayer", "nox", "bluestacks", "hd-player"}
+PLAYERS = {"bilibili", "potplayermini64", "potplayer64", "potplayer", "vlc", "mpv"}
+
+# Buttons that do more than open something to look at
+_RISKY = re.compile(
+    r"付款|支付|购买|下单|结算|充值|转账|提现|红包|打赏|投币|点赞|关注|订阅|评论|发送|发布|提交|删除|清空|卸载|安装|下载|运行|"
+    r"允许|授权|同意|接受|登录|登陆|登出|退出|注销|注册|密码|验证|确认|确定|保存|关机|重启|设置|关闭|"
+    r"(?<![a-z])(?:buy|pay|purchase|checkout|order|subscribe|follow|send|post|publish|submit|delete|remove|uninstall|install|"
+    r"download|run|allow|authori[sz]e|agree|accept|sign ?(?:in|up|out)|log ?(?:in|out)|register|password|confirm|ok|save|close|"
+    r"shut ?down|restart|settings?)(?![a-z])", re.I)
+
+
+def is_risky(*texts: str) -> bool:
+    return any(_RISKY.search(t or "") for t in texts)
+
+
+def judge(window: dict, element: str = "", secret: bool = False, what: str = "", level: str = "observe_only",
+          refused: bool = False, blocklist=()) -> Tuple[str, str]:
+    """("no" | "ask" | "auto", why) for a click on `element` in `window`. refused: the user's words hold a no."""
+    if level not in LEVELS or level == "observe_only":
+        return "no", "设置里是「只看不点」"
+    title, process = window.get("title", ""), window.get("process", "")
+    if not window.get("hwnd"):
+        return "no", "认不出那里是哪个窗口"
+    if window.get("is_self"):
+        return "no", "那里是哈Gemi自己的窗口"
+    if secret or is_private(process, title, blocklist):
+        return "no", "那里是隐私窗口"
+    stem = process_stem(process)
+    if stem in EMULATORS or (window.get("scene") == "game" and stem not in BROWSERS):
+        return "no", "游戏里她只动嘴不动手"
+    if level == "confirm_each":
+        return "ask", "设置里是「每次都问我」"
+    if refused:
+        return "ask", "主人的话像是不同意"
+    if is_risky(element, what):
+        return "ask", "那个按钮不只是打开来看"
+    if stem not in BROWSERS | PLAYERS:
+        return "ask", "那里不是浏览器或播放器"
+    return "auto", ""
+
 
 class DesktopActor:
-    """
-    Permission-gated, rate-limited desktop input controller.
-    Default mode is 'observe_only' (zero real clicks allowed).
-    """
-
-    VALID_LEVELS = ("observe_only", "confirm_each", "trusted_auto")
+    """Left clicks, no closer together than `min_click_interval`, and none after an emergency stop."""
 
     def __init__(self, logger=None, min_click_interval: float = 1.5):
         self.logger = logger
         self.min_click_interval = max(0.5, float(min_click_interval))
         self._last_click_ts = 0.0
-        self._aborted = False
+        self.stopped = False
 
-    def abort_all(self):
-        self._aborted = True
+    def stop(self):
+        self.stopped = True
         if self.logger:
-            self.logger.warning("[DevAgent] 已触发紧急停止，后续自动动作已中止。")
+            self.logger.warning("[DevAgent] 紧急停止：在右键菜单里恢复之前，不会再点击。")
 
-    def reset_abort(self):
-        self._aborted = False
-
-    def _log_info(self, msg: str):
+    def resume(self):
+        self.stopped = False
         if self.logger:
-            self.logger.info(msg)
+            self.logger.info("[DevAgent] 已恢复桌面操作。")
 
-    def _log_warn(self, msg: str):
-        if self.logger:
-            self.logger.warning(msg)
+    @staticmethod
+    def escape_pressed() -> bool:
+        return bool(IS_WIN and _user32.GetAsyncKeyState(0x1B) & 0x8000)
 
-    def click_at(
-        self,
-        x: int,
-        y: int,
-        *,
-        button: str = "left",
-        double_click: bool = False,
-        reason: str = "",
-        permission_level: str = "observe_only",
-        dev_enabled: bool = False,
-        disclaimer_accepted: bool = False,
-        confirm_fn: Optional[Callable[[str, int, int], bool]] = None,
-    ) -> Tuple[bool, str]:
-        """
-        Safely perform a mouse click at global screen coordinates (x, y)
-        strictly gated by dev_enabled, disclaimer_accepted, permission_level,
-        confirmation callback, and rate limiting.
-        """
-        if self._aborted:
-            return False, "已处于紧急停止状态，拒绝执行点击。"
-        if not dev_enabled or not disclaimer_accepted:
-            return False, "未开启 Dev 实验性功能或未同意免责声明，已拦截点击。"
+    @staticmethod
+    def _own_windows_at(x: int, y: int) -> List[Tuple[int, int]]:
+        """Lets a click through her own body and bubble at this point; returns what `_restore` needs."""
+        changed = []
+        _user32.WindowFromPoint.argtypes, _user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+        _user32.GetAncestor.restype = wintypes.HWND
+        for _ in range(6):
+            hwnd = _user32.WindowFromPoint(wintypes.POINT(x, y))
+            hwnd = _user32.GetAncestor(wintypes.HWND(hwnd), 2) if hwnd else None
+            pid = wintypes.DWORD()
+            _user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+            style = _user32.GetWindowLongW(wintypes.HWND(hwnd), _GWL_EXSTYLE) if hwnd else 0
+            if not hwnd or pid.value != os.getpid() or not style & _WS_EX_LAYERED or style & _WS_EX_TRANSPARENT:
+                break
+            _user32.SetWindowLongW(wintypes.HWND(hwnd), _GWL_EXSTYLE, style | _WS_EX_TRANSPARENT)
+            changed.append((hwnd, style))
+        return changed
 
-        level = permission_level if permission_level in self.VALID_LEVELS else "observe_only"
-        if level == "observe_only":
-            self._log_warn(f"[DevAgent] 权限为 observe_only，已拦截点击 ({x}, {y}) {reason}")
-            return False, "当前权限为「仅观察与指点」，已拦截真实点击。"
+    @staticmethod
+    def _restore(changed):
+        for hwnd, style in changed:
+            _user32.SetWindowLongW(wintypes.HWND(hwnd), _GWL_EXSTYLE, style)
 
-        # Rate limit protection against runaway loops
-        now = time.monotonic()
-        if (now - self._last_click_ts) < self.min_click_interval:
-            return False, "点击冷却中，已拦截高频连续点击。"
-
-        # Right-click and double-click always require confirmation even in trusted_auto
-        needs_confirm = (level == "confirm_each") or (button != "left") or double_click
-        if needs_confirm:
-            if confirm_fn is None:
-                return False, "缺少用户二次确认回调，已安全拦截点击。"
-            desc = reason or f"点击坐标 ({x}, {y})"
-            if not confirm_fn(desc, int(x), int(y)):
-                self._log_info(f"[DevAgent] 用户取消了点击操作: {desc} ({x}, {y})")
-                return False, "用户取消了本次点击操作。"
-
-        if self._aborted:
-            return False, "操作前触发急停，已取消。"
-
-        if not IS_WIN or not _user32:
-            return False, "当前系统暂不支持底层模拟点击。"
-
+    def look_under(self, x: int, y: int) -> dict:
+        """The window at this point, seen through her own body."""
+        if not IS_WIN:
+            return {}
+        from .window_tracker import window_at
+        changed = self._own_windows_at(x, y)
         try:
-            _user32.SetCursorPos(int(x), int(y))
-            down_flag = _MOUSEEVENTF_RIGHTDOWN if button == "right" else _MOUSEEVENTF_LEFTDOWN
-            up_flag = _MOUSEEVENTF_RIGHTUP if button == "right" else _MOUSEEVENTF_LEFTUP
-            repeats = 2 if double_click else 1
-            for _ in range(repeats):
-                _user32.mouse_event(down_flag, 0, 0, 0, 0)
-                _user32.mouse_event(up_flag, 0, 0, 0, 0)
-                if repeats > 1:
-                    time.sleep(0.06)
+            return window_at(x, y)
+        finally:
+            self._restore(changed)
+
+    def click(self, x: int, y: int, hwnd: int, what: str = "") -> Tuple[bool, str]:
+        """One left click at a physical point, if that still belongs to window `hwnd`."""
+        if self.stopped:
+            return False, "已经紧急停止"
+        if not IS_WIN:
+            return False, "这个系统还不支持点击"
+        if time.monotonic() - self._last_click_ts < self.min_click_interval:
+            return False, "刚刚才点过"
+        from .window_tracker import window_at
+        x, y = int(x), int(y)
+        changed = self._own_windows_at(x, y)
+        try:
+            if window_at(x, y).get("hwnd") != hwnd:
+                return False, "那里已经换成别的窗口了"
+            before = wintypes.POINT()
+            _user32.GetCursorPos(ctypes.byref(before))
+            _user32.SetCursorPos(x, y)
+            _user32.mouse_event(_MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            _user32.mouse_event(_MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
             self._last_click_ts = time.monotonic()
-            self._log_info(f"[DevAgent] 已执行{button}{'双击' if double_click else '点击'}: ({x}, {y}) {reason}")
-            return True, f"已点击 ({x}, {y})"
-        except Exception as e:
-            self._log_warn(f"[DevAgent] 执行点击失败: {e}")
-            return False, f"执行点击失败: {e}"
+            time.sleep(0.05)                        # delivered before her windows take the mouse again
+            _user32.SetCursorPos(before.x, before.y)
+            if self.logger:
+                self.logger.info(f"[DevAgent] 点开了「{what}」({x}, {y})")
+            return True, ""
+        finally:
+            self._restore(changed)

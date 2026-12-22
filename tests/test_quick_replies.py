@@ -119,7 +119,9 @@ class Controller(unittest.TestCase):
                                   QUICK_REPLY_MS=self.C.QUICK_REPLY_MS, REPLY_TO_SECONDS=self.C.REPLY_TO_SECONDS)
         c.config_mgr = types.SimpleNamespace(get=lambda k, d=None: cfg.get(k, d))
         c._set_pet_thinking = lambda on: None
-        c._dispatch_dev_tags = lambda t: t
+        c._dispatch_dev_tags = lambda t: (t, False)
+        c._want, c.click_consent, c.desktop_actor = None, mock.Mock(), mock.Mock(stopped=False)
+        c._reply_needs_screen = lambda *a: False
         c._apply_intent = mock.Mock()
         c.critique_ready = types.SimpleNamespace(emit=c.said.append)
         c.engine = types.SimpleNamespace(timeout=30, generate_interactive_reply=lambda *a, **k: (c.asked.append((a, k)), "嗯")[1])

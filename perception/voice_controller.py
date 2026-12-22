@@ -34,6 +34,8 @@ class VoiceInputMixin:
             self._start_voice_input()
 
     def _start_voice_input(self):
+        if getattr(self, "click_consent", None):
+            self.click_consent.cancel()         # the user is speaking: she does not click meanwhile
         if self._voice_recording:
             return
         hk_label = self.config_mgr.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"

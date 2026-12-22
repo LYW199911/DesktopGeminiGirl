@@ -171,7 +171,7 @@ class Engine(unittest.TestCase):
                                        "take_seen.side_effect": lambda text, *a: (text, []),
                                        "persona_prompt.return_value": "", "persona_words.return_value": ""})
         eng.user_profile.get_prompt_snippet.return_value = ""
-        eng._append_dev_agent_prompt = lambda s: s
+        eng._append_dev_agent_prompt = lambda s, *a, **k: s
         eng._call_gemini_native = lambda sysp, userp, img, name: (eng.prompts.append(userp), reply)[1]
         p = mock.patch.multiple(GeminiCritiqueEngine, provider="gemini", api_key="test")
         p.start()
@@ -224,7 +224,7 @@ class Controller(unittest.TestCase):
         c._analyze_seq = 0
         c.critique_ready = types.SimpleNamespace(emit=c.said.append)
         c.asked = []
-        c.engine = types.SimpleNamespace(timeout=30, generate_critique=lambda *a, silence="never":
+        c.engine = types.SimpleNamespace(timeout=30, generate_critique=lambda *a, silence="never", **k:
                                          (c.asked.append(silence), reply)[1])
         c._start_critique_task = lambda *a, **k: c.tasks.append(k)
         return c

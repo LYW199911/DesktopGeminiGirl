@@ -694,9 +694,9 @@ class SettingsWindow(QMainWindow):
 
         box_dev_agent_l.addWidget(QLabel("点击控制权限级别:"), 1, 0)
         self.combo_dev_permission = QComboBox()
-        self.combo_dev_permission.addItem("仅观察与指点 (最安全 · 禁止任何真实点击)", "observe_only")
-        self.combo_dev_permission.addItem("每次点击前弹窗二次确认 (推荐 · 核对坐标后执行)", "confirm_each")
-        self.combo_dev_permission.addItem("低风险自动点击 (先高亮提示 · 高危仍拦截 · 随时急停)", "trusted_auto")
+        self.combo_dev_permission.addItem("只看不点 (最安全 · 只圈出位置，不会有真实点击)", "observe_only")
+        self.combo_dev_permission.addItem("每次都问我 (推荐 · 圈出位置，您点头才点)", "confirm_each")
+        self.combo_dev_permission.addItem("您答应后倒数 3 秒自动点 (仅浏览器和播放器 · 其余仍先问)", "trusted_auto")
         box_dev_agent_l.addWidget(self.combo_dev_permission, 1, 1, 1, 2)
 
         self.btn_dev_disclaimer = QPushButton("查看免责声明")
@@ -713,7 +713,7 @@ class SettingsWindow(QMainWindow):
         win_h.addStretch()
         box_dev_agent_l.addLayout(win_h, 2, 0, 1, 4)
 
-        lbl_dev_note = QLabel("关闭总开关时完全不影响现有稳定功能；开启后可在桌宠右键「窗口互动」中体验并随时一键急停或恢复窗口原位。")
+        lbl_dev_note = QLabel("她看到想点开的东西会先说出来，您回一句「那你看看」她才去点，倒数时按 Esc 或点「取消」都能停。您的话提到屏幕上的东西时，会随这句话发送一张当前窗口的截图；隐私窗口不发送也不点。右键「窗口互动」里可以一键急停，或把窗口放回原位。")
         lbl_dev_note.setWordWrap(True)
         lbl_dev_note.setStyleSheet("color: #9e96b8; font-size: 11px;")
         box_dev_agent_l.addWidget(lbl_dev_note, 3, 0, 1, 4)

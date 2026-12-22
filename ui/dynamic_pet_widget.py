@@ -2354,8 +2354,9 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
             dev_menu.addAction(act_restore)
 
             dev_menu.addSeparator()
-            act_abort = QAction("紧急停止", self)
-            act_abort.triggered.connect(lambda: self.dev_action_requested.emit("abort_all"))
+            stopped = bool(self.switch_states().get("stopped"))
+            act_abort = QAction("恢复桌面操作" if stopped else "紧急停止", self)
+            act_abort.triggered.connect(lambda: self.dev_action_requested.emit("resume" if stopped else "abort_all"))
             dev_menu.addAction(act_abort)
 
         menu.addSeparator()

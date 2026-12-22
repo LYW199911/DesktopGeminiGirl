@@ -13,6 +13,29 @@ def last_capture_region() -> Optional[Dict[str, int]]:
     return dict(_last_region) if _last_region else None
 
 
+def looks_changed(jpeg: bytes, region: Dict[str, int], x: int, y: int, size: Tuple[int, int] = (200, 130)) -> bool:
+    """Whether the screen around a physical point no longer shows what the screenshot of `region` did
+    (scrolled, another tab, something opened over it). Unsure counts as changed."""
+    try:
+        shot = Image.open(io.BytesIO(jpeg)).convert("L")
+        w, h = size
+        left = max(region["left"], min(x - w // 2, region["left"] + region["width"] - w))
+        top = max(region["top"], min(y - h // 2, region["top"] + region["height"] - h))
+        kx, ky = shot.width / region["width"], shot.height / region["height"]
+        old = shot.crop((int((left - region["left"]) * kx), int((top - region["top"]) * ky),
+                         int((left + w - region["left"]) * kx), int((top + h - region["top"]) * ky)))
+        with mss.mss() as sct:
+            now = sct.grab({"left": left, "top": top, "width": w, "height": h})
+        now = Image.frombytes("RGB", now.size, now.bgra, "raw", "BGRX").convert("L")
+        small = (20, 13)
+        a = old.resize(small, Image.Resampling.BOX).tobytes()
+        b = now.resize(small, Image.Resampling.BOX).tobytes()
+        return sum(abs(p - q) for p, q in zip(a, b)) / len(a) > 18
+    except Exception as e:
+        print(f"[ScreenCapture] cannot compare the screen: {e}", flush=True)
+        return True
+
+
 def capture_screen_jpeg(
     max_width: int = 1440,
     quality: int = 82,
