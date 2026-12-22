@@ -90,7 +90,7 @@ class SettingsWindow(QMainWindow):
     settings_applied = pyqtSignal()
     appearance_preview = pyqtSignal(int, int, int)
     request_manual_critique = pyqtSignal()
-    _models_fetched = pyqtSignal(list, str, bool)
+    _models_fetched = pyqtSignal(list, str, bool, str)     # models, error, silent, provider
     _token_price_fetched = pyqtSignal(float, float, str, str, bool)
     _balance_fetched = pyqtSignal(bool, str)
 
@@ -114,6 +114,7 @@ class SettingsWindow(QMainWindow):
 
         self._init_ui()
         self._models_fetched.connect(self._on_models_fetched)
+        self._agy_models = []                   # what `agy models` said, once asked
         self._token_price_fetched.connect(self._on_token_price_fetched)
         self._balance_fetched.connect(self._on_balance_fetched)
         self._no_wheel_filter = _NoWheelFilter(self)
@@ -446,7 +447,7 @@ class SettingsWindow(QMainWindow):
         self.btn_refresh_models = QPushButton("刷新模型")
         self.btn_refresh_models.setObjectName("SecondaryBtn")
         self.btn_refresh_models.setFixedWidth(90)
-        self.btn_refresh_models.setToolTip("从官方 API 实时拉取当前可用的最新模型列表")
+        self.btn_refresh_models.setToolTip("实时拉取当前账号可用的模型列表")
         self.btn_refresh_models.clicked.connect(lambda: self._refresh_models_async(silent=False))
         box_api_l.addWidget(self.btn_refresh_models, 6, 3)
 
@@ -1680,7 +1681,7 @@ class SettingsWindow(QMainWindow):
             if self.input_key.isEnabled():          # with Antigravity it shows a status in clear text
                 self.input_key.setText(cfg.get("api_key", ""))
             self.combo_model.setCurrentText(cfg.get("model", "gemini-3.8-flash"))
-            if cfg.get("api_key", "").strip():
+            if cfg.get("api_key", "").strip() and self.combo_provider.currentData() != "antigravity":
                 QTimer.singleShot(300, lambda: self._refresh_models_async(silent=True))
 
             pm_idx = self.combo_price_mode.findData(cfg.get("token_price_mode", "auto"))
@@ -2173,7 +2174,7 @@ class SettingsWindow(QMainWindow):
             else:
                 self.combo_model.setCurrentText("gemini-4-argon")
         elif is_agy:
-            from brain.gemini_client import AntigravityEngineHelper
+            from brain.gemini_client import AGY_MODELS, DEFAULT_AGY_MODEL, AntigravityEngineHelper
             probe_helper = AntigravityEngineHelper(config_mgr=self.config_mgr)
             found_bin = probe_helper._find_agy_binary(self.input_agy_path.text().strip())
             if found_bin:
@@ -2188,22 +2189,13 @@ class SettingsWindow(QMainWindow):
             self.input_key.setEchoMode(QLineEdit.EchoMode.Normal)
             self.input_key.setText(status_tip)
             self.btn_show_key.setVisible(False)
-            items = [
-                "gemini-3.8-flash-high",
-                "gemini-3.8-flash-medium",
-                "gemini-3.8-flash-low",
-                "gemini-3.8-flash",
-                "gemini-4-hydrogen",
-                "gemini-4-argon",
-                "claude-sonnet-4-6",
-                "claude-opus-4-6-thinking",
-                "gpt-oss-120b-medium"
-            ]
+            items = list(self._agy_models or AGY_MODELS)
             self.combo_model.addItems(items)
             if curr_text in items:
                 self.combo_model.setCurrentText(curr_text)
             else:
-                self.combo_model.setCurrentText("gemini-3.8-flash-high")
+                self.combo_model.setCurrentText(DEFAULT_AGY_MODEL)
+            self._sync_agy_models()
         else:
             self.lbl_key.setText("OpenRouter / API Key:")
             self.input_key.setPlaceholderText("填入 sk-or-v1-... 或 sk-... 密钥")
@@ -2234,6 +2226,11 @@ class SettingsWindow(QMainWindow):
             p = PERSONA_PRESETS[text]
             self.lbl_persona_desc.setText(f"说明: {p['desc']}")
 
+    def _sync_agy_models(self):
+        """Gets agy's own model list the first time its page is on the screen, not at every start of the pet."""
+        if self.isVisible() and not self._agy_models and self.combo_provider.currentData() == "antigravity":
+            self._refresh_models_async(silent=True)
+
     def _refresh_models_async(self, silent: bool = False):
         prov = self.combo_provider.currentData()
         key = self.input_key.text().strip()
@@ -2241,11 +2238,12 @@ class SettingsWindow(QMainWindow):
             key = self.config_mgr.get("api_key", "").strip()
         base_url = self.input_api_url.text().strip() or "https://openrouter.ai/api/v1"
 
-        if prov not in ("gemini", "openai_compatible"):
+        if prov not in ("gemini", "openai_compatible", "antigravity"):
             if not silent:
-                QMessageBox.information(self, "刷新模型", "当前接口类型使用内置最新模型列表，也可以直接在下拉框中手动输入任意模型名称。")
+                QMessageBox.information(self, "刷新模型", "这种接口没法在线拉取模型列表，下拉框里只是几个常用的名字。\n要用别的模型，直接在框里输入名称就行。")
             return
-        if not key:
+        agy_path = self.input_agy_path.text().strip()
+        if prov != "antigravity" and not key:
             if not silent:
                 QMessageBox.warning(self, "刷新模型", "请先填写 API Key 再刷新模型列表。")
             return
@@ -2260,7 +2258,10 @@ class SettingsWindow(QMainWindow):
         def worker():
             try:
                 models = []
-                if prov == "gemini":
+                if prov == "antigravity":
+                    from brain.gemini_client import AntigravityEngineHelper
+                    models = AntigravityEngineHelper(config_mgr=self.config_mgr).list_models(agy_path)
+                elif prov == "gemini":
                     r = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={key}", timeout=10)
                     if r.status_code != 200:
                         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]}")
@@ -2297,15 +2298,19 @@ class SettingsWindow(QMainWindow):
                             models.append(mid)
                     models = sorted(set(models))
 
-                self._models_fetched.emit(models, "", silent)
+                self._models_fetched.emit(models, "", silent, prov)
             except Exception as e:
-                self._models_fetched.emit([], str(e), silent)
+                self._models_fetched.emit([], str(e), silent, prov)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_models_fetched(self, models: list, err: str, silent: bool):
+    def _on_models_fetched(self, models: list, err: str, silent: bool, prov: str):
         self.btn_refresh_models.setEnabled(True)
         self.btn_refresh_models.setText("刷新模型")
+        if prov == "antigravity" and models:
+            self._agy_models = models
+        if prov != self.combo_provider.currentData():
+            return                              # the user has moved on to another provider meanwhile
         if err:
             if not silent:
                 QMessageBox.warning(self, "刷新失败", f"拉取模型列表失败：{err}")
@@ -2318,11 +2323,15 @@ class SettingsWindow(QMainWindow):
         self.combo_model.blockSignals(True)
         self.combo_model.clear()
         self.combo_model.addItems(models)
-        if curr_text:
+        if curr_text in models:
+            self.combo_model.setCurrentIndex(models.index(curr_text))
+        elif curr_text:
             self.combo_model.setCurrentText(curr_text)
         self.combo_model.blockSignals(False)
         if not silent:
-            QMessageBox.information(self, "刷新成功", f"已同步 {len(models)} 个最新官方可用模型！")
+            gone = f"\n\n注意：你现在选的 {curr_text} 不在列表里，可能已经下架，建议换一个。" \
+                if curr_text and curr_text not in models else ""
+            QMessageBox.information(self, "刷新成功", f"已同步 {len(models)} 个当前可用的模型！{gone}")
 
     def _on_price_currency_changed(self):
         new_cur = self.combo_price_currency.currentData() or "USD"
@@ -2899,3 +2908,4 @@ class SettingsWindow(QMainWindow):
         super().showEvent(event)
         self._refresh_token_stats_label()
         self._refresh_log_display()
+        self._sync_agy_models()

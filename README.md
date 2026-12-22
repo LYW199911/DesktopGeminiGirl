@@ -92,7 +92,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
   - **Google Antigravity 订阅通道 (免Key/烧会员额度)**：
     - 针对有 Antigravity 会员订阅的开发者量身打造，**无需申请或配置任何 API Key**；
     - 自动复用本机已登录的 Google Antigravity 会员凭证（支持 `google-antigravity` Python SDK 与 `agy` 原生 CLI 双通道桥接）；
-    - 支持 `gemini-3.8-flash-high`、`claude-sonnet-4-6`、`claude-opus-4-6-thinking` 等顶级订阅模型；
+    - 模型列表直接向 `agy` 读取，你的订阅里有什么就能选什么（如 `gemini-4-hydrogen`、`claude-sonnet-5-5`）；
     - 彻底远离 AI Studio 429 免费池排队限流，也无需担心 Vertex AI 产生意外账单扣费，真正实现“桌宠整天挂机随心烧会员算力”。
   - **Google Cloud Vertex AI (GCP 算力/赠金通道)**：
     - 针对 AI Studio 高峰期频繁忙碌 (429 / Resource Exhausted) 的高可用解决方案；
@@ -186,7 +186,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
    - 启动后右键桌宠或点击托盘图标，在【核心与感知】中选择你的接口类型：
      - **Google Antigravity 订阅通道 (推荐)**：
        1. 零配置，无需填任何 Key；
-       2. 模型可选 `gemini-3.8-flash-high`、`claude-sonnet-4-6` 等；
+       2. 在模型下拉框里选一个；列表会自动读取，也可以点「刷新模型」；
        3. 点击【测试连接】即可直接使用本机 Antigravity 会员配额！
      - **Google Cloud Vertex AI (GCP 算力/赠金)**：
        1. 区域推荐 `global`，模型推荐 `gemini-4-argon`（体验最新思考推理大模型）或 `gemini-2.5-flash`；

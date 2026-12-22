@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brain import agy_session
@@ -115,6 +116,28 @@ class Ask(unittest.TestCase):
             head = f.read().split("---")[1]
         self.assertEqual([x.strip() for x in head.split("tools:")[1].split("\n") if x.strip()], ["- read_file"])
         self.assertIn("excludeDefaultComponents: true", head)
+
+
+class Models(unittest.TestCase):
+    OUT = ("Fetching available models...\r\ngemini-9-x-high\tGemini X (High)\r\ngemini-9-x-low\tGemini X (Low)\r\n"
+           "orchestrator\tOrchestrator\r\nsolo-high\tSolo (High)\r\n")
+
+    def test_parse(self):
+        self.assertEqual(agy_session.parse_models(self.OUT),
+                         ["gemini-9-x", "gemini-9-x-high", "gemini-9-x-low", "orchestrator", "solo-high"])
+        self.assertEqual(agy_session.parse_models("Please sign in first.\n"), [])
+
+    def test_list(self):
+        def ran(code, out, err=""):
+            return mock.patch.object(agy_session.subprocess, "run", return_value=mock.Mock(
+                returncode=code, stdout=out, stderr=err))
+        with ran(0, self.OUT) as run:
+            self.assertIn("orchestrator", agy_session.list_models("agy"))
+            self.assertEqual(run.call_args[0][0], ["agy", "models"])
+        with ran(1, "", "error: not signed in"), self.assertRaisesRegex(RuntimeError, "not signed in"):
+            agy_session.list_models("agy")
+        with ran(0, ""), self.assertRaises(RuntimeError):
+            agy_session.list_models("agy")
 
 
 if __name__ == "__main__":

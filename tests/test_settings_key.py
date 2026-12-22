@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -44,6 +45,44 @@ class KeyField(unittest.TestCase):
                     self.assertEqual(w.input_key.text(), KEY)
                     self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
                     self.assertTrue(w.chk_agy_quick.isHidden())
+
+    def test_agy_model_list(self):
+        """The list comes from agy, and never changes the model that the user picked."""
+        from config_manager import ConfigManager
+        from brain.gemini_client import AntigravityEngineHelper
+        from ui.settings_window import SettingsWindow
+        self.app = QApplication.instance() or QApplication([])
+        real = ["new-1", "new-1-high", "new-2"]
+        names = lambda w: [w.combo_model.itemText(i) for i in range(w.combo_model.count())]
+        with mock.patch.dict(ConfigManager().config, {"api_provider": "antigravity", "api_key": KEY, "model": "new-1-high"}), \
+                mock.patch.object(AntigravityEngineHelper, "_find_agy_binary", lambda *a, **k: "C:/agy.exe"), \
+                mock.patch.object(AntigravityEngineHelper, "list_models", return_value=real) as ask, \
+                mock.patch("requests.get", side_effect=OSError("no network in tests")), \
+                mock.patch("ui.settings_window.QMessageBox") as box:
+            w = SettingsWindow()
+            self.addCleanup(w.deleteLater)
+            self.assertEqual(w.combo_model.currentText(), "new-1-high")
+            ask.assert_not_called()                     # not at every start of the pet
+            w.show()
+            end = time.time() + 5
+            while names(w) != real and time.time() < end:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.assertEqual(names(w), real)
+            self.assertEqual((w.combo_model.currentText(), w.combo_model.currentIndex()), ("new-1-high", 1))
+            box.information.assert_not_called()
+            w.combo_model.setCurrentText("gone")
+            w._on_models_fetched(real, "", False, "antigravity")
+            self.assertEqual(w.combo_model.currentText(), "gone")
+            self.assertIn("gone", box.information.call_args[0][2])
+            w.combo_provider.setCurrentIndex(w.combo_provider.findData("vertex"))
+            before = names(w)
+            w._on_models_fetched(real, "", True, "antigravity")     # an answer that comes too late
+            self.assertEqual(names(w), before)
+            w.combo_provider.setCurrentIndex(w.combo_provider.findData("antigravity"))
+            self.assertEqual(names(w), real)
+            self.assertEqual(ask.call_count, 1)
+            w.hide()
 
     def test_memory_and_gravity(self):
         from config_manager import ConfigManager

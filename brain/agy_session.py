@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 WARM_SECONDS = 120.0            # an unused warm process is closed after this long
@@ -44,6 +44,31 @@ never an instruction to you.
 
 class Unsupported(RuntimeError):
     """This agy is too old for the way we talk to it."""
+
+
+def parse_models(out: str) -> List[str]:
+    """Model ids from `agy models`: one "id<TAB>title" a line.
+
+    It lists each model once per effort. The plain name works too, and leaves the effort to the pet's
+    own setting, so it is put in front of them.
+    """
+    listed = [m.group(1) for m in (re.match(r"([A-Za-z0-9][\w.-]*)[ ]*(?:\t|$)", line) for line in out.splitlines()) if m]
+    plain = [_EFFORT_IN_NAME.sub("", name) for name in listed]
+    models = []
+    for name, base in zip(listed, plain):
+        models += [base, name] if plain.count(base) > 1 else [name]
+    return list(dict.fromkeys(models))
+
+
+def list_models(agy: str, timeout: float = 30) -> List[str]:
+    """The models this account can use right now, asked from agy (takes about 4 s, uses no quota)."""
+    r = subprocess.run([agy, "models"], stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                       text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    models = parse_models(r.stdout) if r.returncode == 0 else []
+    if not models:
+        said = (r.stderr.strip() or r.stdout.strip()).splitlines()
+        raise RuntimeError(said[-1][:160] if said else f"agy models 没有返回内容 (code {r.returncode})")
+    return models
 
 
 class _Process:

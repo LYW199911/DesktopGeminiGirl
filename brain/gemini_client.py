@@ -33,7 +33,7 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
 def _busy_test_message(service: str, model: str, r) -> str:
     return (f"{service} 暂时繁忙 ({r.status_code})：这是 Google 那边该模型 ({model}) 的临时高峰，"
             f"不是 API Key 或网络的问题。稍等一两分钟再测试，或先换一个模型。\n详情: {r.text[:140]}")
-from typing import Optional, Tuple, Dict, Any
+from typing import Optional, Tuple, Dict, Any, List
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt
@@ -41,7 +41,7 @@ from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
 from . import long_memory, quick_reply, speech_style
-from .agy_session import AgySession, Unsupported
+from .agy_session import AgySession, Unsupported, list_models
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -49,6 +49,12 @@ def is_valid_gemini_key(key: str) -> bool:
         return False
     k = key.strip()
     return bool(re.match(r"^(AIza[A-Za-z0-9_-]{20,}|AQ\.[A-Za-z0-9_-]{15,}|AQ[\w.-]{15,})$", k))
+
+# When nothing is chosen. The settings page asks agy for the real list; these stand in until then.
+DEFAULT_AGY_MODEL = "gemini-4-hydrogen"
+AGY_MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen",
+              "claude-opus-5-5", "claude-sonnet-5-5")
+
 
 class AntigravityEngineHelper:
     """Google Antigravity SDK & agy CLI 调度器 (直接消耗用户的 Antigravity 会员订阅算力)"""
@@ -154,6 +160,13 @@ class AntigravityEngineHelper:
                 return p
         return None
 
+    def list_models(self, custom_path: Optional[str] = None) -> List[str]:
+        """The models agy offers this account now. Raises when it cannot tell."""
+        agy = self._find_agy_binary(custom_path) if custom_path else self._agy_bin
+        if not agy:
+            raise RuntimeError("没有找到 agy 命令行，请先在上面指定路径。")
+        return list_models(agy)
+
     def is_available(self) -> bool:
         try:
             import google.antigravity
@@ -162,21 +175,20 @@ class AntigravityEngineHelper:
             pass
         return self._agy_bin is not None and os.path.exists(self._agy_bin)
 
-    def test_connection(self, model: str = "gemini-3.8-flash-high") -> Tuple[bool, str]:
+    def test_connection(self, model: str = DEFAULT_AGY_MODEL) -> Tuple[bool, str]:
         if not self.is_available():
             return False, "未检测到 Antigravity 运行环境 (未找到 agy 命令行或 google-antigravity SDK)。"
         try:
-            probe_model = "gemini-3.8-flash-low" if "gemini-3.8-flash" in model else model
             text = self.chat(
                 sys_prompt="You are a helpful assistant.",
                 user_prompt="Say 'ping' in one word.",
                 image_b64=None,
-                model=probe_model,
+                model=model,
                 timeout=60
             )
-            if text and self.session.replaced(probe_model):
+            if text and self.session.replaced(model):
                 return True, (f"连接成功！不过 Antigravity 已经没有 {model} 这个模型，会改用它的默认模型。"
-                              "建议在上面换一个，例如 gemini-4-hydrogen。")
+                              "点一下「刷新模型」，再从列表里换一个。")
             if text:
                 return True, f"连接成功！Google Antigravity 订阅算力通道 ({model}) 响应正常，已使用您的本地会员订阅配额！"
             return False, "Antigravity 服务未返回内容。"
@@ -188,7 +200,7 @@ class AntigravityEngineHelper:
         sys_prompt: str,
         user_prompt: str,
         image_b64: Optional[str] = None,
-        model: str = "gemini-3.8-flash-high",
+        model: str = DEFAULT_AGY_MODEL,
         timeout: int = 75,
         quick: bool = False
     ) -> str:
@@ -533,7 +545,7 @@ class GeminiCritiqueEngine:
     @property
     def model(self) -> str:
         if self.provider == "antigravity":
-            default_model = "gemini-3.8-flash-high"
+            default_model = DEFAULT_AGY_MODEL
         elif self.provider == "vertex":
             default_model = "gemini-4-argon"
         else:
@@ -910,7 +922,7 @@ class GeminiCritiqueEngine:
     def expect_reply(self):
         """The user is about to say something: get ready, so that the answer comes sooner."""
         if self.provider == "antigravity":
-            self.antigravity_helper.warm(self.model or "gemini-3.8-flash-high", self._quick())
+            self.antigravity_helper.warm(self.model or DEFAULT_AGY_MODEL, self._quick())
 
     def _call_antigravity(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str,
                           quick: bool = False) -> str:
@@ -919,7 +931,7 @@ class GeminiCritiqueEngine:
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
                 image_b64=image_b64,
-                model=self.model or "gemini-3.8-flash-high",
+                model=self.model or DEFAULT_AGY_MODEL,
                 timeout=max(self.timeout, 60),
                 quick=quick
             )
