@@ -105,19 +105,28 @@ class _Process:
 
 
 class AgySession:
-    def __init__(self, logger=None):
+    def __init__(self, logger=None, root: Optional[str] = None):
         self.logger = logger
+        self.root = root                            # the folder to work in, the system's temp folder if None
         self._lock = threading.Lock()
         self._warm: Optional[Tuple[tuple, _Process]] = None
         self._timer: Optional[threading.Timer] = None
         self._works = {}                            # (model, quick) → the (model, effort) agy accepted
 
     def _dir(self) -> str:
-        d = os.path.join(tempfile.gettempdir(), "hagemi_agy")
+        d = os.path.join(self.root or tempfile.gettempdir(), "hagemi_agy")
         path = os.path.join(d, ".agents", "agents", "hagemi.md")
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() == AGENT:
+                    return d
+        except (OSError, ValueError):
+            pass
+        fd, tmp = tempfile.mkstemp(dir=d)           # swapped in whole: another agy may be reading it
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(AGENT)
+        os.replace(tmp, path)
         return d
 
     def _choice(self, model: str, quick: bool) -> tuple:

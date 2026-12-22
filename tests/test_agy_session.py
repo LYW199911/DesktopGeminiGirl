@@ -34,7 +34,7 @@ out(event="result", result={"status": "SUCCESS", "response": "|".join([str(os.ge
 
 class Session(AgySession):
     def __init__(self, script):
-        super().__init__()
+        super().__init__(root=os.path.dirname(script))
         self.script, self.starts = script, []
 
     def _start(self, agy, choice):
@@ -45,7 +45,7 @@ class Session(AgySession):
 
 class Ask(unittest.TestCase):
     def setUp(self):
-        d = tempfile.TemporaryDirectory()
+        d = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)     # a process may still be leaving it
         self.addCleanup(d.cleanup)
         path = os.path.join(d.name, "fake.py")
         with open(path, "w", encoding="utf-8") as f:
