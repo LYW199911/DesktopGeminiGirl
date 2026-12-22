@@ -18,6 +18,7 @@ from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
 from .img_utils import remove_white_background
+from .pet_gravity import MODE_TITLES
 
 PERSONA_PRESETS = {
     "元气毒舌 (默认)": {
@@ -659,6 +660,12 @@ class SettingsWindow(QMainWindow):
         move_h.addStretch()
         box_dev_l.addLayout(move_h, 2, 0, 1, 4)
 
+        self.combo_gravity = QComboBox()
+        for mode, title in MODE_TITLES.items():
+            self.combo_gravity.addItem(title, mode)
+        box_dev_l.addWidget(QLabel("重力模式:"), 3, 0)
+        box_dev_l.addWidget(self.combo_gravity, 3, 1, 1, 2)
+
         self.chk_ai_intent = QCheckBox("让 AI 自己决定看哪里、去哪里、做什么动作 (点评时顺带决定，不额外消耗请求)")
         box_dev_l.addWidget(self.chk_ai_intent, 4, 0, 1, 4)
         self.chk_ai_idle_think = QCheckBox("自由活动：没人理她时自己决定做什么 (会额外发送少量纯文字请求)")
@@ -1189,7 +1196,7 @@ class SettingsWindow(QMainWindow):
         mode = self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else "dynamic"
         is_dyn = (mode == "dynamic")
         self.is_dynamic = is_dyn
-        for w_name in ("slider_fps", "chk_low_mem", "chk_walk_enabled", "chk_jetpack_enabled",
+        for w_name in ("slider_fps", "chk_low_mem", "chk_walk_enabled", "chk_jetpack_enabled", "combo_gravity",
                        "chk_ai_intent", "chk_ai_idle_think", "spin_ai_idle_minutes"):
             w = getattr(self, w_name, None)
             if w is not None:
@@ -1699,6 +1706,7 @@ class SettingsWindow(QMainWindow):
             legacy_wander = bool(cfg.get("wandering_enabled", False))
             self.chk_walk_enabled.setChecked(bool(cfg.get("walk_enabled", legacy_wander)))
             self.chk_jetpack_enabled.setChecked(bool(cfg.get("jetpack_fly_enabled", legacy_wander)))
+            self.combo_gravity.setCurrentIndex(max(0, self.combo_gravity.findData(cfg.get("gravity_mode", "normal"))))
             self.chk_ai_intent.setChecked(bool(cfg.get("ai_intent_enabled", True)))
             self.chk_ai_idle_think.setChecked(bool(cfg.get("ai_idle_think_enabled", False)))
             try:
@@ -2789,6 +2797,7 @@ class SettingsWindow(QMainWindow):
             "pet_mode": self.combo_pet_mode.currentData() if hasattr(self, "combo_pet_mode") else self.config_mgr.get("pet_mode", "dynamic"),
             "walk_enabled": self.chk_walk_enabled.isChecked(),
             "jetpack_fly_enabled": self.chk_jetpack_enabled.isChecked(),
+            "gravity_mode": self.combo_gravity.currentData() or "normal",
             "ai_intent_enabled": self.chk_ai_intent.isChecked(),
             "ai_idle_think_enabled": self.chk_ai_idle_think.isChecked(),
             "ai_idle_think_minutes": self.spin_ai_idle_minutes.value(),

@@ -38,6 +38,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "wandering_enabled": False,
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
+    "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she hovers there
     "move_locked": False,  # 禁止移动：walk/fly 的设置保持不变，解锁后照旧
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
