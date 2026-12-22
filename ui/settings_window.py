@@ -1647,7 +1647,8 @@ class SettingsWindow(QMainWindow):
             self.input_vertex_creds.setText(cfg.get("vertex_credentials_file", ""))
             self._on_provider_changed()
 
-            self.input_key.setText(cfg.get("api_key", ""))
+            if self.input_key.isEnabled():          # with Antigravity it shows a status in clear text
+                self.input_key.setText(cfg.get("api_key", ""))
             self.combo_model.setCurrentText(cfg.get("model", "gemini-3.8-flash"))
             if cfg.get("api_key", "").strip():
                 QTimer.singleShot(300, lambda: self._refresh_models_async(silent=True))
@@ -2099,9 +2100,10 @@ class SettingsWindow(QMainWindow):
 
         # Restore key inputs if moving away from antigravity
         if not is_agy:
+            had_status = not self.input_key.isEnabled()
             self.input_key.setEnabled(True)
             self.btn_show_key.setVisible(True)
-            if self.input_key.text().startswith("已自动识别"):
+            if had_status:
                 self.input_key.setText(self.config_mgr.get("api_key", ""))
                 self.input_key.setEchoMode(QLineEdit.EchoMode.Password)
 
@@ -2418,7 +2420,7 @@ class SettingsWindow(QMainWindow):
         self.lbl_api_balance.setText("正在向接口查询剩余额度...")
         provider = self.combo_provider.currentData() or "gemini"
         key = self.input_key.text().strip()
-        if key.startswith("已自动识别"):
+        if not self.input_key.isEnabled():
             key = self.config_mgr.get("api_key", "")
         custom_url = self.input_api_url.text().strip()
         import threading
@@ -2467,7 +2469,7 @@ class SettingsWindow(QMainWindow):
     def _test_api_connection(self):
         prov = self.combo_provider.currentData()
         key = self.input_key.text().strip()
-        if key.startswith("已自动识别"):
+        if not self.input_key.isEnabled():
             key = self.config_mgr.get("api_key", "")
         model = self.combo_model.currentText().strip()
         custom_url = self.input_api_url.text().strip()
@@ -2550,7 +2552,7 @@ class SettingsWindow(QMainWindow):
         model = self.input_tts_model.text().strip()
 
         gemini_key = self.input_key.text().strip()
-        if gemini_key.startswith("已自动识别"):
+        if not self.input_key.isEnabled():
             gemini_key = self.config_mgr.get("api_key", "")
         if not gemini_key:
             gemini_key = self.config_mgr.get("api_key", "")
@@ -2672,7 +2674,7 @@ class SettingsWindow(QMainWindow):
         api_provider = self.combo_provider.currentData()
         custom_api_url = self.input_api_url.text().strip() or "https://openrouter.ai/api/v1"
         key = self.input_key.text().strip()
-        if key.startswith("已自动识别"):
+        if not self.input_key.isEnabled():
             key = self.config_mgr.get("api_key", "")
         model = self.combo_model.currentText().strip()
         vertex_project_id = self.input_vertex_project.text().strip()
