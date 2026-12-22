@@ -8,8 +8,10 @@ import asyncio
 import tempfile
 import threading
 import queue
+import socket
 import subprocess
 from typing import Optional
+from urllib.parse import urlsplit
 import edge_tts
 
 try:
@@ -25,6 +27,63 @@ if IS_WIN:
     winmm = ctypes.windll.winmm
 else:
     winmm = None
+
+class LocalVoice:
+    """Whether a voice service (HachiMic, a custom endpoint) is worth asking.
+
+    Once it fails, lines go straight to Edge-TTS: no waiting for it and no message per line. It is
+    looked for again in the background and used as soon as it answers."""
+    CHECK_EVERY = 60.0          # while nothing listens there
+    REST = 300.0                # it runs but gives no speech
+    MAX_FAILS = 2
+
+    def __init__(self, name: str):
+        self.name = name
+        self.reset()
+
+    def reset(self):
+        self.down = False
+        self._told = False
+        self._fails = 0
+        self._next = 0.0
+        self._checking = False
+
+    def ready(self, url: str) -> bool:
+        if self.down and not self._checking and time.monotonic() >= self._next:
+            self._checking = True
+            threading.Thread(target=self._check, args=(url,), daemon=True).start()
+        return not self.down
+
+    @staticmethod
+    def listening(url: str) -> bool:
+        try:
+            u = urlsplit(url if "://" in url else "http://" + url)
+            socket.create_connection((u.hostname, u.port or (443 if u.scheme == "https" else 80)), timeout=3).close()
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def _check(self, url: str):
+        if self.listening(url):
+            self.down = False
+        else:
+            self._next = time.monotonic() + self.CHECK_EVERY
+        self._checking = False
+
+    def worked(self):
+        if self._told:
+            print(f"[TTS] {self.name} 恢复了，换回它的声音", flush=True)
+        self._told, self._fails = False, 0
+
+    def failed(self, why: str, unreachable: bool):
+        self._fails += 1
+        if unreachable or self._told or self._fails >= self.MAX_FAILS:
+            self.down = True
+            self._next = time.monotonic() + (self.CHECK_EVERY if unreachable else self.REST)
+            if not self._told:
+                print(f"[TTS] {self.name} 用不了（{why[:80]}），先用 Edge-TTS；它恢复后会自动换回去", flush=True)
+                self._told = True
+
 
 class EdgeSpeaker:
     def __init__(
@@ -67,6 +126,8 @@ class EdgeSpeaker:
         self._temp_dir = os.path.join(tempfile.gettempdir(), "gemini_pet_tts")
         os.makedirs(self._temp_dir, exist_ok=True)
         self._current_alias = "gemini_voice"
+        self._hachimic = LocalVoice("HachiMic")
+        self._custom = LocalVoice("自定义语音接口")
         self._lock = threading.Lock()
         self._speech_queue: queue.Queue = queue.Queue()
         self._stop_event = threading.Event()
@@ -130,6 +191,8 @@ class EdgeSpeaker:
         hachimic_speed: Optional[float] = None,
         volume: Optional[int] = None
     ):
+        for voice_service in (self._hachimic, self._custom):
+            voice_service.reset()           # settings applied: try them afresh
         if voice is not None:
             self.voice = voice
         if rate is not None:
@@ -292,14 +355,15 @@ class EdgeSpeaker:
 
                 # Mode 1.5: HachiMic (哈基麦本地声音工作室)
                 elif self.engine_type == "hachimic":
-                    audio_path = self._generate_hachimic_tts(text, unique_id)
+                    if self._hachimic.ready(self.hachimic_url):
+                        audio_path = self._generate_hachimic_tts(text, unique_id)
                     if not audio_path:
-                        print("[TTS] HachiMic generation failed, falling back to Edge-TTS", flush=True)
                         audio_path = os.path.join(self._temp_dir, f"speech_{unique_id}.mp3")
                         self._generate_edge_tts(text, audio_path)
 
                 # Mode 2: OpenAI-compatible custom TTS endpoint (GPT-SoVITS / CosyVoice / Fish Audio)
-                elif self.engine_type == "openai_tts" and self.api_url and requests:
+                elif (self.engine_type == "openai_tts" and self.api_url and requests
+                      and self._custom.ready(self.api_url)):
                     try:
                         headers = {"Content-Type": "application/json"}
                         if self.api_key:
@@ -321,13 +385,14 @@ class EdgeSpeaker:
                             with open(out_path, "wb") as f:
                                 f.write(resp.content)
                             audio_path = out_path
+                            self._custom.worked()
                         else:
-                            print(f"[TTS] Custom TTS API failed ({resp.status_code}): {resp.text[:120]}, falling back to Edge-TTS", flush=True)
+                            self._custom.failed(f"{resp.status_code} {resp.text[:60]}", False)
                             fallback_path = os.path.join(self._temp_dir, f"speech_{unique_id}.mp3")
                             self._generate_edge_tts(text, fallback_path)
                             audio_path = fallback_path
                     except Exception as e:
-                        print(f"[TTS] Custom TTS error: {e}, falling back to Edge-TTS", flush=True)
+                        self._custom.failed(type(e).__name__, isinstance(e, requests.exceptions.ConnectionError))
                         fallback_path = os.path.join(self._temp_dir, f"speech_{unique_id}.mp3")
                         self._generate_edge_tts(text, fallback_path)
                         audio_path = fallback_path
@@ -441,7 +506,7 @@ class EdgeSpeaker:
     def _generate_hachimic_tts(self, text: str, unique_id: str) -> Optional[str]:
         """Generates transient WAV speech via local HachiMic HTTP API (/api/render -> /api/job -> /api/audio/<id>)."""
         if not requests:
-            print("[TTS] requests library is not installed, cannot use HachiMic", flush=True)
+            self._hachimic.failed("没有安装 requests", False)
             return None
 
         base_url = (self.hachimic_url or "http://127.0.0.1:8794").strip().rstrip("/")
@@ -473,17 +538,21 @@ class EdgeSpeaker:
                 timeout=10,
             )
             if resp.status_code != 200:
-                print(f"[TTS] HachiMic /api/render failed ({resp.status_code}): {resp.text[:120]}", flush=True)
+                self._hachimic.failed(f"{resp.status_code} {resp.text[:60]}", False)
                 return None
             job = resp.json()
             job_id = job.get("id")
             if not job_id:
+                self._hachimic.failed("没有返回任务编号", False)
                 return None
 
             deadline = time.monotonic() + 45.0
             state = job.get("state", "queued")
             while state not in ("done", "error", "cancelled"):
-                if self._stop_event.is_set() or not self.enabled or time.monotonic() >= deadline:
+                if self._stop_event.is_set() or not self.enabled:
+                    return None
+                if time.monotonic() >= deadline:
+                    self._hachimic.failed("45 秒没有生成完", False)
                     return None
                 time.sleep(0.15)
                 jr = requests.post(
@@ -494,11 +563,12 @@ class EdgeSpeaker:
                     timeout=6,
                 )
                 if jr.status_code != 200:
+                    self._hachimic.failed(f"任务查询返回 {jr.status_code}", False)
                     return None
                 jdata = jr.json()
                 state = jdata.get("state", "error")
                 if state in ("error", "cancelled"):
-                    print(f"[TTS] HachiMic job {job_id} {state}: {jdata.get('error', '')}", flush=True)
+                    self._hachimic.failed(f"{state} {jdata.get('error', '')}", False)
                     return None
 
             ar = requests.get(
@@ -511,10 +581,12 @@ class EdgeSpeaker:
                 out_path = os.path.join(self._temp_dir, f"speech_{unique_id}.wav")
                 with open(out_path, "wb") as f:
                     f.write(ar.content)
+                self._hachimic.worked()
                 return out_path
-            print(f"[TTS] HachiMic /api/audio/{job_id} failed ({ar.status_code})", flush=True)
+            self._hachimic.failed(f"取音频返回 {ar.status_code}", False)
         except Exception as e:
-            print(f"[TTS] HachiMic request error: {e}", flush=True)
+            refused = isinstance(e, requests.exceptions.ConnectionError)
+            self._hachimic.failed("没有启动或连不上" if refused else type(e).__name__, refused)
         return None
 
     def _generate_edge_tts(self, text: str, output_path: str):
