@@ -20,9 +20,20 @@ def clean_items(items: List[str]) -> List[str]:
 
 
 
-def without_secrets(comment: str) -> str:
+# Never written down, however much she may remember: these files are plain text and go to the AI.
+SECRET_ITEM = re.compile(
+    r"密码(?!学)|口令|验证码|动态码|卡号|\bcvv|身份证号|护照号|助记词|私钥|password|passcode|api[ _-]?key|access token|"
+    r"\bsk-\w|AIza|(?:\d[ -]?){12,}", re.I)
+
+
+def may_keep(text: str, everything: bool = False) -> bool:
+    """everything: the user switched on "什么都记" and agreed to it, so only secrets are left out."""
+    return not SECRET_ITEM.search(text) if everything else bool(clean_items([text])) and not SECRET_ITEM.search(text)
+
+
+def without_secrets(comment: str, everything: bool = False) -> str:
     """What the user said, as it may be written to a file (the chat memory, the log)."""
-    return comment if clean_items([comment]) else "（一句涉及隐私的话，没有记下）"
+    return comment if may_keep(comment, everything) else "（一句涉及隐私的话，没有记下）"
 
 
 DEFAULT_SKILL_HEADER = """---

@@ -734,9 +734,18 @@ class GeminiCritiqueEngine:
         return sys_prompt + "\n\n" + intent_prompt(with_screenshot, walk, fly, win, push)
 
     @staticmethod
-    def _vary(text: str, recent, custom_prompt: str) -> str:
+    def _vary(text: str, recent, custom_prompt: str, keep: str = "") -> str:
         """No repeated opener; a persona the user wrote may want one, so that is left alone."""
-        return text if (custom_prompt or "").strip() else speech_style.drop_repeated_opener(text, recent)
+        return text if (custom_prompt or "").strip() else speech_style.drop_repeated_opener(text, recent, keep)
+
+    def _persona_prompt(self, pet_name: str) -> str:
+        """The user's own prompt as it is, or the preset with what she has learned to be like."""
+        custom = self.config_mgr.get("custom_system_prompt", "") or ""
+        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
+        style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
+        prompt = get_system_prompt(pet_name, catchphrases, custom, persona_style=style)
+        grown = "" if custom.strip() else self.long_memory.persona_prompt()
+        return f"{prompt}\n\n{grown}" if grown else prompt
 
     def _reply_prompt(self) -> str:
         on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
@@ -747,10 +756,7 @@ class GeminiCritiqueEngine:
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return ""
-        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
-        custom_prompt = self.config_mgr.get("custom_system_prompt", "")
-        persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
-        sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        sys_prompt = self._persona_prompt(pet_name)
         walk, fly, win, push = self._intent_flags()
         sys_prompt = sys_prompt + "\n\n" + intent_prompt(False, walk, fly, win, push)
         user_prompt = idle_think_prompt(ctx, pet_name)
@@ -777,26 +783,28 @@ class GeminiCritiqueEngine:
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return f"[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"
 
-        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
+        taught = self.long_memory.persona_words()
 
         history_context = self.context_memory.get_recent_context(scene, window_title, max_items=6)
         if history_context:
             self.logger.memory(f"提取到 {len(history_context)} 条前情记忆承接上下文: \"{history_context[-1][:20]}...\"")
 
-        sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        sys_prompt = self._persona_prompt(pet_name)
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         sys_prompt = self._append_dev_agent_prompt(sys_prompt)
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         recent = speech_style.pet_lines(self.context_memory.history)
-        extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()))]
+        extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), keep=taught)]
         extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
         extra.append(self._reply_prompt())
         reminder, note = self.long_memory.nudge(window_title)
         extra.append(reminder)
+        if image_b64:
+            extra.append(self.long_memory.seen_prompt(process_name, window_title))
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
@@ -814,10 +822,13 @@ class GeminiCritiqueEngine:
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
-        text = long_memory.strip_tags(text)     # what is on the screen is never noted down
+        # What is on the screen can only add to what she has seen, never to what the user told her
+        text, seen = self.long_memory.take_seen(text, process_name, window_title)
+        for what in seen:
+            self.logger.memory(f"看到并记下：{what}")
         if silence != "never" and speech_style.split_silent(text)[0]:
             return text                         # nothing said: nothing to remember
-        text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt)
+        text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt, taught)
         if text and not text.startswith("[relieved] 喵呜"):
             self.long_memory.mentioned(note, text)
         if text and not text.startswith("[relieved] 喵呜！"):
@@ -842,15 +853,15 @@ class GeminiCritiqueEngine:
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return f"[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"
 
-        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
+        taught = self.long_memory.persona_words()
 
         self.context_memory.record_user_comment(scene, window_title, user_comment)
         history_context = self.context_memory.get_recent_context(scene, window_title, max_items=8)
         self.logger.memory(f"主人在气泡吐槽: \"{without_secrets(user_comment)}\" (上下文记忆 {len(history_context)} 条)")
 
-        sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        sys_prompt = self._persona_prompt(pet_name)
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
@@ -864,9 +875,10 @@ class GeminiCritiqueEngine:
             persona_style=persona_style,
             history_context=history_context,
             extra="\n".join(x for x in (
-                speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False),
+                speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False, keep=taught),
                 self._reply_prompt(),
-                self.long_memory.reply_prompt(f"{user_comment} {reply_to}")) if x),
+                self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
+                                              process=process_name, title=window_title)) if x),
             reply_to=reply_to
         )
 
@@ -879,12 +891,12 @@ class GeminiCritiqueEngine:
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
-        text, kept, dropped = self.long_memory.take(text)
+        text, kept, dropped = self.long_memory.take(text, persona=not (custom_prompt or "").strip())
         for what in kept:
             self.logger.memory(f"记住了：{what}")
         for what in dropped:
             self.logger.memory(f"忘掉了：{what}")
-        text = self._vary(text, recent, custom_prompt)
+        text = self._vary(text, recent, custom_prompt, taught)
         if text and not text.startswith("[relieved] 喵呜！"):
             said = quick_reply.strip_replies(strip_intent(text))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)

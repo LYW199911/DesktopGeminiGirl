@@ -56,18 +56,39 @@ def pet_lines(history: List[Dict], limit: int = 6, now: Optional[float] = None) 
     return out[::-1]
 
 
+def _worn(keep: str, recent: List[str]) -> List[str]:
+    """Words the user taught her (in `keep`) that are in both of her last two lines."""
+    if len(recent) < 2:
+        return []
+    found = []
+    for run in re.findall(r"[\u4e00-\u9fff]+|[A-Za-z]{2,}", keep):
+        i = 0
+        while i < len(run) - 1:
+            n = next((n for n in range(min(8, len(run) - i), 1, -1)
+                      if all(run[i:i + n] in t for t in recent[-2:])), 0)
+            if n and run[i:i + n] not in found and run[i:i + n] not in ("主人", "本喵"):
+                found.append(run[i:i + n])
+            i += max(1, n)
+    return found[:3]
+
+
 def style_hint(recent: List[str], already_shown: Optional[List[str]] = None, custom: bool = False,
-               angle: bool = True, rng=random) -> str:
-    """Prompt block: openers not to use now, what she just said in other windows, a way in."""
+               angle: bool = True, rng=random, keep: str = "") -> str:
+    """Prompt block: openers not to use now, what she just said in other windows, a way in.
+
+    keep: what the user taught her to say; an opener in there may come back as often as she likes."""
     lines = []
     used = []
     for t in recent[-OPENER_WINDOW:]:
         o = opener_of(t)
-        if o and o not in used:
+        if o and o not in used and o not in keep:
             used.append(o)
     if used:
         lines.append("- 这次不要用这些字开头（最近刚用过）：" + "、".join(used)
                      + ("。人设里明确规定的开头除外。" if custom else "。换一种说法，也可以不用感叹词、直接说内容。"))
+    worn = _worn(keep, recent)
+    if worn:
+        lines.append("- 你刚连着几句都说了" + "、".join(f"“{w}”" for w in worn) + "，这句先不要说，隔几句再用。")
     shown = " ".join(already_shown or [])
     other = [t for t in recent if t and t not in shown]
     if other:
@@ -78,13 +99,13 @@ def style_hint(recent: List[str], already_shown: Optional[List[str]] = None, cus
     return "【说话要有变化】\n" + "\n".join(lines) if lines else ""
 
 
-def drop_repeated_opener(text: str, recent: List[str]) -> str:
+def drop_repeated_opener(text: str, recent: List[str], keep: str = "") -> str:
     """Takes the interjection off the front if she opened one of her last lines with it."""
     m = _EMOTION.match(text or "")
     tag, body = (text[:m.end()], text[m.end():]) if m else ("", text or "")
     used = {opener_of(t) for t in recent[-OPENER_WINDOW:]}
     for _ in range(3):                                  # they come stacked: "盯——哼~才不是呢"
-        if opener_of(body) not in used - {""}:
+        if opener_of(body) not in used - {""} or opener_of(body) in keep:
             break
         rest = body[_OPENER.match(body).end():].lstrip()
         if len(re.sub(r"\[[^\]]*\]", "", rest).strip()) < _MIN_REST:

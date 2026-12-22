@@ -18,6 +18,7 @@ from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
 from .img_utils import remove_white_background
+from .memory_dialog import EVERYTHING_CONSENT
 from .pet_gravity import MODE_TITLES
 
 PERSONA_PRESETS = {
@@ -1266,7 +1267,21 @@ class SettingsWindow(QMainWindow):
         btn_notes.clicked.connect(self._show_long_memory)
         memory_row.addWidget(btn_notes)
         memory_row.addStretch()
-        box_sense_l.addLayout(memory_row, 5, 0, 1, 2)
+        self.chk_memory_all = QCheckBox("什么都记：也记她看到的队伍、视频、UP 主，和你告诉她的个人信息 (只存本机)")
+        self.chk_memory_all.setToolTip("打开前请先看声明。默认关闭。")
+        self.chk_memory_all.clicked.connect(self._on_memory_all)
+        self.chk_memory.toggled.connect(self.chk_memory_all.setEnabled)
+        btn_memory_terms = QPushButton("查看声明")
+        btn_memory_terms.setObjectName("SecondaryBtn")
+        btn_memory_terms.clicked.connect(lambda: QMessageBox.information(self, "什么都记 · 说明与免责声明", EVERYTHING_CONSENT))
+        all_row = QHBoxLayout()
+        all_row.addWidget(self.chk_memory_all)
+        all_row.addWidget(btn_memory_terms)
+        all_row.addStretch()
+        memory_v = QVBoxLayout()
+        memory_v.addLayout(memory_row)
+        memory_v.addLayout(all_row)
+        box_sense_l.addLayout(memory_v, 5, 0, 1, 2)
 
         self.chk_auto_update = QCheckBox("启动时自动检查新版本与最新公告 (GitHub Releases)")
         box_sense_l.addWidget(self.chk_auto_update, 6, 0, 1, 2)
@@ -1474,7 +1489,7 @@ class SettingsWindow(QMainWindow):
         box_c_l = QVBoxLayout(box_custom)
 
         self.txt_custom_prompt = QTextEdit()
-        self.txt_custom_prompt.setPlaceholderText("在这里可自定义完整的猫娘 Prompt 指令。留空会自动应用上方的口癖和性格预设~")
+        self.txt_custom_prompt.setPlaceholderText("在这里可自定义完整的猫娘 Prompt 指令。留空会自动应用上方的口癖和性格预设，以及她跟你相处中慢慢养成的性格；填了就完全按这里的来~")
         box_c_l.addWidget(self.txt_custom_prompt)
 
         btn_h = QHBoxLayout()
@@ -1756,6 +1771,8 @@ class SettingsWindow(QMainWindow):
             self.chk_autostart.setChecked(self.config_mgr.is_autostart_enabled())
             self.chk_with_antigravity.setChecked(bool(antigravity_watch.registered_command()))
             self.chk_memory.setChecked(cfg.get("enable_persistent_memory", True))
+            self.chk_memory_all.setChecked(bool(cfg.get("memory_everything_enabled", False)))
+            self.chk_memory_all.setEnabled(self.chk_memory.isChecked())
             self.chk_smart_talk.setChecked(bool(cfg.get("smart_talk_enabled", True)))
             self.chk_auto_update.setChecked(cfg.get("auto_check_update", True))
             um_idx = self.combo_auto_update_mode.findData(cfg.get("auto_update_mode", "download_prompt"))
@@ -2626,6 +2643,20 @@ class SettingsWindow(QMainWindow):
         self.logger.clear()
         self.log_browser.clear()
 
+    def _on_memory_all(self, on: bool):
+        """Switched on by the user: only after reading what it keeps and where it goes."""
+        if not on:
+            return
+        msg = QMessageBox(self)
+        msg.setWindowTitle("什么都记 · 说明与免责声明")
+        msg.setIcon(QMessageBox.Icon.Information)
+        msg.setText(EVERYTHING_CONSENT)
+        ok = msg.addButton("我已知晓并同意", QMessageBox.ButtonRole.AcceptRole)
+        msg.setDefaultButton(msg.addButton("取消", QMessageBox.ButtonRole.RejectRole))
+        msg.exec()
+        if msg.clickedButton() != ok:
+            self.chk_memory_all.setChecked(False)
+
     def _show_long_memory(self):
         from ui.memory_dialog import MemoryDialog
         MemoryDialog(self).exec()
@@ -2814,6 +2845,7 @@ class SettingsWindow(QMainWindow):
             "comment_on_videos": comment_videos,
             "comment_on_work": comment_work,
             "enable_persistent_memory": enable_persistent_memory,
+            "memory_everything_enabled": self.chk_memory_all.isChecked(),
             "smart_talk_enabled": self.chk_smart_talk.isChecked(),
             "auto_check_update": auto_check_update,
             "auto_update_mode": self.combo_auto_update_mode.currentData() or "download_prompt",

@@ -74,7 +74,7 @@ class ContextMemoryManager:
         self.history.append({
             "scene": scene,
             "title": window_title.strip() if window_title else "",
-            "text": f"主人: {without_secrets(user_comment.strip())}",
+            "text": f"主人: {without_secrets(user_comment.strip(), bool(self.config_mgr.get('memory_everything_enabled', False)))}",
             "time": t_now,
             "datetime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_now))
         })

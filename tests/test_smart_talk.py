@@ -57,6 +57,18 @@ class Openers(unittest.TestCase):
         self.assertIn("XX提示XX", build_interactive_prompt("work", "t", "p", "你好", extra="XX提示XX"))
 
 
+class Taught(unittest.TestCase):
+    """Words the user asked her to say often may come back, but not in every line."""
+
+    def test_taught_words(self):
+        keep = "经常说冲鸭 少说教"
+        self.assertNotIn("冲鸭”，这句", ss.style_hint(["今天也冲鸭", "天气真好"], keep=keep))
+        self.assertIn("“冲鸭”，这句先不要说", ss.style_hint(["今天也冲鸭", "冲鸭冲鸭"], keep=keep))
+        line = "[confident] 冲鸭！今天也要把这个报错全部修完喵"
+        self.assertNotEqual(ss.drop_repeated_opener(line, ["冲鸭！快点起床吃饭喵"]), line)
+        self.assertEqual(ss.drop_repeated_opener(line, ["冲鸭！快点起床吃饭喵"], keep), line)
+
+
 class Silence(unittest.TestCase):
     def test_split(self):
         self.assertEqual(ss.split_silent("[SILENT]"), (True, ""))
@@ -155,7 +167,9 @@ class Engine(unittest.TestCase):
             record_critique=lambda scene, title, text, pet_name="": eng.saved.append(text))
         eng.user_profile = mock.Mock()
         eng.long_memory = mock.Mock(**{"nudge.return_value": ("", None), "reply_prompt.return_value": "",
-                                       "take.side_effect": lambda text: (text, [], [])})
+                                       "take.side_effect": lambda text, persona=True: (text, [], []),
+                                       "take_seen.side_effect": lambda text, *a: (text, []),
+                                       "persona_prompt.return_value": "", "persona_words.return_value": ""})
         eng.user_profile.get_prompt_snippet.return_value = ""
         eng._append_dev_agent_prompt = lambda s: s
         eng._call_gemini_native = lambda sysp, userp, img, name: (eng.prompts.append(userp), reply)[1]
