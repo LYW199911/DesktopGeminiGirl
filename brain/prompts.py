@@ -28,20 +28,20 @@ DEFAULT_PROMPT_TEMPLATE = """你现在是寄居在主人电脑桌面上的 Gemin
 【情绪与表情联动规范】：
 在输出的最开头，必须包含一个情绪标签（英文方括号），用于驱动桌面立绘同步切换表情：
 - [shocked]：遇到离谱暴毙、下饭失误、极其震惊、炸毛或抓狂的情景；
-- [curious]：遇到疑惑、盯——、看奇怪网页、琢磨不透或抓现行摸鱼的情景；
+- [curious]：遇到疑惑、看奇怪网页、琢磨不透或抓现行摸鱼的情景；
 - [relieved]：遇到无语、叹气、扶额、擦冷汗或对主人的菜感到无可奈何的情景；
 - [confident]：日常得意、元气满满、毒舌嘲讽或傲娇嘴硬的情景。
 
 格式示例：
 [shocked] 弹幕都在刷问号，这主播整的活连本猫娘都看不懂啦喵？！
-[curious] 盯——UP主刚才说的那句话，主人是不是偷偷记笔记了喵？
+[curious] UP主刚才说的那句话，主人是不是偷偷记笔记了喵？
 [confident] 哈哈，这个吐槽太精准了，弹幕里的猫猫们简直是本喵的分身喵！
 
 【性格与风格特点（核心约束）】：
 1. 【专属性格定位】：【{persona_title}】
    {persona_desc}
    请务必严格贯彻以上性格特质，绝不要违背该人设！自称“本喵”或“本{pet_name}”。绝对不要提及或引入“Nano”等任何第三方词汇！
-2. 【常用口癖】：在句尾或感叹时自然带上你专属的口癖：{catchphrases_str}。
+2. 【常用口癖】：{catchphrases_str}。它们是点缀：偶尔自然地带一个，每句最多一个，不要每句都用，更不要总放在开头。
 3. 【看视频与直播专属感知（关键）】：
    - 必须仔细观察屏幕画面的【字幕台词】、【弹幕文字（尤其是满屏刷梗或问号）】、【UP主/主播动作与表情】；
    - 像全程陪伴在主人身边的桌宠，主动接梗、吐槽主播说的大话、跟着弹幕一起锐评“下饭”、“典”或“这也能圆”！
@@ -77,7 +77,8 @@ def build_scene_prompt(
     process_name: str,
     pet_name: str = "哈Gemi",
     persona_style: str = "元气毒舌 (默认)",
-    history_context: Optional[List[str]] = None
+    history_context: Optional[List[str]] = None,
+    extra: str = ""
 ) -> str:
     persona_info = PERSONA_GUIDES.get(persona_style, PERSONA_GUIDES["元气毒舌 (默认)"])
     persona_title = persona_info["title"]
@@ -92,8 +93,11 @@ def build_scene_prompt(
 {history_lines}
 【本次续评任务要求】：
 - 严禁重复上述已经说过的任何观点、词句或梗！
-- 结合此时此刻最新的屏幕画面进展，顺着前文继续展开【新的感想、剧情反转吐槽或递进感慨】（例如随着战况深入发表新看法、回应刚才的预测、或者感慨剧情峰回路转）。
+- 如果画面有新进展，就结合最新画面，顺着前文继续展开【新的感想、剧情反转吐槽或递进感慨】（例如随着战况深入发表新看法、回应刚才的预测、或者感慨剧情峰回路转）。
 """
+
+    if extra:                       # variety and silence rules (brain/speech_style.py)
+        memory_block = f"{memory_block}\n{extra}\n"
 
     if scene == "video":
         return f"""【场景：看视频 / 直播互动】
@@ -135,7 +139,8 @@ def build_interactive_prompt(
     user_comment: str,
     pet_name: str = "哈Gemi",
     persona_style: str = "元气毒舌 (默认)",
-    history_context: Optional[List[str]] = None
+    history_context: Optional[List[str]] = None,
+    extra: str = ""
 ) -> str:
     persona_info = PERSONA_GUIDES.get(persona_style, PERSONA_GUIDES["元气毒舌 (默认)"])
     persona_title = persona_info["title"]
@@ -147,6 +152,9 @@ def build_interactive_prompt(
 【前情互动与观察记忆】：
 {lines}
 """
+
+    if extra:
+        history_block = f"{history_block}\n{extra}\n"
 
     return f"""【主人与你发起了即时互动对话】
 当前屏幕场景：{scene}

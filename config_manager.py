@@ -86,6 +86,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "comment_on_games": True,
     "comment_on_videos": True,
     "comment_on_work": True,
+    "smart_talk_enabled": True,        # comment less while nothing is new, and not while the user is away
     "enable_persistent_memory": True,
     "activity_log_enabled": False,     # "我的标签": log what is in the foreground and for how long (local only)
     "activity_retention_days": 90,     # keep the details this long (0 = for ever); older ones become monthly totals

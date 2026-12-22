@@ -1254,6 +1254,14 @@ class SettingsWindow(QMainWindow):
         self.combo_auto_update_mode.addItem("仅通知 (弹出更新公告，手动决定是否下载)", "notify_only")
         self.combo_auto_update_mode.addItem("自动下载并立即安装更新 (静默覆盖重启)", "download_and_install")
         box_sense_l.addWidget(self.combo_auto_update_mode, 7, 1)
+
+        self.chk_smart_talk = QCheckBox("看情况说话（没有新鲜事就少说，人离开电脑就先不说）")
+        self.chk_smart_talk.setToolTip(
+            "一直停在同一件事上时，她会逐渐拉长间隔；换了新内容就恢复上面的冷却时间。\n"
+            "看了画面觉得没什么可说时，她会安静，最多连续安静 4 次。\n"
+            "3 分钟没碰键盘鼠标就先不点评（看视频、打游戏除外）。\n"
+            "双击她、按快捷键或回复她时，她一定会回应。")
+        box_sense_l.addWidget(self.chk_smart_talk, 8, 0, 1, 2)
         return box_sense
 
     def _create_asr_box(self) -> QGroupBox:
@@ -1723,6 +1731,7 @@ class SettingsWindow(QMainWindow):
             self.chk_autostart.setChecked(self.config_mgr.is_autostart_enabled())
             self.chk_with_antigravity.setChecked(bool(antigravity_watch.registered_command()))
             self.chk_memory.setChecked(cfg.get("enable_persistent_memory", True))
+            self.chk_smart_talk.setChecked(bool(cfg.get("smart_talk_enabled", True)))
             self.chk_auto_update.setChecked(cfg.get("auto_check_update", True))
             um_idx = self.combo_auto_update_mode.findData(cfg.get("auto_update_mode", "download_prompt"))
             if um_idx >= 0:
@@ -2765,6 +2774,7 @@ class SettingsWindow(QMainWindow):
             "comment_on_videos": comment_videos,
             "comment_on_work": comment_work,
             "enable_persistent_memory": enable_persistent_memory,
+            "smart_talk_enabled": self.chk_smart_talk.isChecked(),
             "auto_check_update": auto_check_update,
             "auto_update_mode": self.combo_auto_update_mode.currentData() or "download_prompt",
             "antigravity_cli_path": antigravity_cli_path,

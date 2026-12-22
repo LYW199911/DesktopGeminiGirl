@@ -40,6 +40,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager
 from .intent import intent_prompt, idle_think_prompt, strip_intent
+from . import speech_style
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -711,6 +712,11 @@ class GeminiCritiqueEngine:
         walk, fly, win, push = self._intent_flags()
         return sys_prompt + "\n\n" + intent_prompt(with_screenshot, walk, fly, win, push)
 
+    @staticmethod
+    def _vary(text: str, recent, custom_prompt: str) -> str:
+        """No repeated opener; a persona the user wrote may want one, so that is left alone."""
+        return text if (custom_prompt or "").strip() else speech_style.drop_repeated_opener(text, recent)
+
     def generate_idle_thought(self, ctx: dict) -> str:
         """Her own free time: a cheap text-only call deciding what she wants to do next."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
@@ -736,8 +742,11 @@ class GeminiCritiqueEngine:
         scene: str,
         window_title: str,
         process_name: str,
-        image_b64: Optional[str] = None
+        image_b64: Optional[str] = None,
+        silence: str = "never"
     ) -> str:
+        """silence: "never", "allowed" (she may answer SILENT when there is nothing new) or "over"
+        (she was quiet long enough and should pick a new subject). Silent → speech_style.split_silent."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
@@ -757,11 +766,15 @@ class GeminiCritiqueEngine:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         sys_prompt = self._append_dev_agent_prompt(sys_prompt)
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
+        recent = speech_style.pet_lines(self.context_memory.history)
+        extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()))]
+        extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
             persona_style=persona_style,
-            history_context=history_context
+            history_context=history_context,
+            extra="\n".join(x for x in extra if x)
         )
 
         if self.provider == "openai_compatible":
@@ -773,6 +786,9 @@ class GeminiCritiqueEngine:
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
+        if silence != "never" and speech_style.split_silent(text)[0]:
+            return text                         # nothing said: nothing to remember
+        text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt)
         if text and not text.startswith("[relieved] 喵呜！"):
             said = strip_intent(text)
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
@@ -807,12 +823,14 @@ class GeminiCritiqueEngine:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         sys_prompt = self._append_dev_agent_prompt(sys_prompt)
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
+        recent = speech_style.pet_lines(self.context_memory.history)
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
             user_comment=user_comment,
             pet_name=pet_name,
             persona_style=persona_style,
-            history_context=history_context
+            history_context=history_context,
+            extra=speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False)
         )
 
         if self.provider == "openai_compatible":
@@ -824,6 +842,7 @@ class GeminiCritiqueEngine:
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
+        text = self._vary(text, recent, custom_prompt)
         if text and not text.startswith("[relieved] 喵呜！"):
             said = strip_intent(text)
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
@@ -850,7 +869,7 @@ class GeminiCritiqueEngine:
                 except Exception:
                     pass
                 return text
-            return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+            return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
         except Exception as e:
             print(f"[AntigravityEngine] Request failed: {e}", flush=True)
             self.logger.error(f"Antigravity 订阅通道调用异常: {e}")
@@ -935,7 +954,7 @@ class GeminiCritiqueEngine:
                         except Exception:
                             pass
                         return text
-                return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+                return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
             else:
                 print(f"[GeminiEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 if resp.status_code in BUSY_STATUS:
@@ -1022,7 +1041,7 @@ class GeminiCritiqueEngine:
                         except Exception:
                             pass
                         return text
-                return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+                return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
             else:
                 print(f"[VertexEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 self.logger.error(f"Vertex AI API 错误 ({resp.status_code}): {resp.text[:180]}")
@@ -1096,7 +1115,7 @@ class GeminiCritiqueEngine:
                     except Exception:
                         pass
                     return text
-                return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+                return f"[curious] 唔，主人这一手让本{pet_name}都陷入思考了喵..."
             else:
                 print(f"[OpenAIEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"

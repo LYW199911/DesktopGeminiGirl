@@ -39,7 +39,8 @@ from tts.edge_speaker import EdgeSpeaker
 from perception.window_tracker import get_foreground_window_info
 from perception.screen_capture import capture_screen_jpeg, last_capture_region
 from brain.intent import parse_intent
-from brain.activity_log import ActivityLog
+from brain.activity_log import ActivityLog, last_input_idle_seconds
+from brain.speech_style import split_silent
 from perception.hotkey_listener import GlobalHotkeyManager
 from perception.voice_controller import VoiceInputMixin
 
@@ -92,7 +93,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Brain & TTS Engines
         self.engine = GeminiCritiqueEngine()
-        self.rate_limiter = CritiqueRateLimiter(cooldown_seconds=self.config_mgr.get("cooldown_seconds", 45))
+        self.rate_limiter = CritiqueRateLimiter(cooldown_seconds=self.config_mgr.get("cooldown_seconds", 45),
+                                                adaptive=bool(self.config_mgr.get("smart_talk_enabled", True)))
         self.speaker = EdgeSpeaker(
             voice=self.config_mgr.get("tts_voice", "zh-CN-XiaoyiNeural"),
             rate=self.config_mgr.get("tts_rate", "+10%"),
@@ -447,6 +449,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         cfg = self.config_mgr.config
         self.auto_mode = cfg.get("auto_mode", True)
         self.rate_limiter.cooldown_seconds = float(cfg.get("cooldown_seconds", 45))
+        self.rate_limiter.adaptive = bool(cfg.get("smart_talk_enabled", True))
 
         self.speaker.update_config(
             voice=cfg.get("tts_voice", "zh-CN-XiaoyiNeural"),
@@ -524,9 +527,14 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if switch and not bool(self.config_mgr.get(switch, True)):
             self._note_auto_pause(f"设置里关掉了「{label}」")
             return
+        if self.rate_limiter.adaptive and scene not in ("video", "game"):
+            idle = last_input_idle_seconds()        # films and gamepads leave the keyboard alone too
+            if idle is not None and idle >= self.AWAY_SECONDS:
+                self._note_auto_pause("主人离开了电脑（一段时间没有碰键盘鼠标）")
+                return
         self._note_auto_pause(None)
 
-        if self.rate_limiter.should_trigger_auto(scene, title):
+        if self.rate_limiter.should_trigger_auto(scene, title, proc):
             walk_on, fly_on = self.config_mgr.move_modes()
             if self.pet_mode == "dynamic" and hasattr(self.pet, "move_to_focus") and (walk_on or fly_on) and not getattr(self.pet, "_nav_state", None):
                 import random
@@ -542,14 +550,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     if not walk_on and abs(ty - self.pet.y()) < 140:
                         pass
                     else:
-                        self.rate_limiter.record_critique(scene, title)
+                        self.rate_limiter.record_critique(scene, title, proc)
                         self._pending_focus_ctx = (scene, title, proc)
                         self.logger.scene(f"准备移动至焦点局部区域观察: [{scene}] {title} -> ({tx}, {ty}) 区域={sub_rect}")
                         self.pet.move_to_focus(tx, ty, focus_rect=sub_rect)
                         return
             self.logger.scene(f"自动捕获场景: [{scene}] 窗口: {title} ({proc})")
-            self._start_critique_task(scene, title, proc, rect=info.get("rect"))
+            self._start_critique_task(scene, title, proc, rect=info.get("rect"), auto=True)
 
+    AWAY_SECONDS = 180.0          # no keyboard or mouse for this long: nobody is there to talk to
     AUTO_PAUSE_LOG_AFTER = 10.0   # seconds; a quick click on the pet is not worth a log line
 
     def _note_auto_pause(self, reason):
@@ -588,7 +597,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             title = info.get("title", "")
             proc = info.get("process", "")
         self.logger.scene(f"抵达焦点位置，开始局部锐评: [{scene}] {title} 区域={sub_rect}")
-        self._start_critique_task(scene, title, proc, rect=sub_rect, force=True)
+        self._start_critique_task(scene, title, proc, rect=sub_rect, force=True, auto=True)
 
     def trigger_manual_critique(self):
         if getattr(self, "_is_sleeping", False) or self._is_analyzing:
@@ -607,14 +616,19 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self._set_pet_thinking(False)
             self.logger.warning("分析请求超时未返回，已自动解除锁定并恢复待机。")
 
-    def _start_critique_task(self, scene: str, title: str, proc: str, rect=None, force: bool = False):
+    def _start_critique_task(self, scene: str, title: str, proc: str, rect=None, force: bool = False, auto: bool = False):
+        """force: do not count it for the cooldown (already counted, or asked for by the user).
+        auto: her own idea, so she may also decide that there is nothing to say."""
         self._is_analyzing = True
         self._analyze_seq += 1
         seq = self._analyze_seq
         self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
         self._set_pet_thinking(True)
         if not force:
-            self.rate_limiter.record_critique(scene, title)
+            self.rate_limiter.record_critique(scene, title, proc)
+        silence = "never"
+        if auto and self.rate_limiter.adaptive:
+            silence = "allowed" if self.rate_limiter.may_stay_silent() else "over"
 
         def worker():
             try:
@@ -623,9 +637,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 image_b64 = cap[1] if cap else None
                 self._intent_region = last_capture_region() if cap else None
 
-                text = self.engine.generate_critique(scene, title, proc, image_b64)
+                text = self.engine.generate_critique(scene, title, proc, image_b64, silence=silence)
                 if seq != self._analyze_seq:
                     return
+                if silence != "never":
+                    quiet, rest = split_silent(str(text or ""))
+                    self.rate_limiter.record_outcome(quiet)
+                    if quiet:
+                        self.logger.scene("看了一眼，没有新鲜事，这次不说话。")
+                        self.critique_ready.emit(rest)      # no words: at most an action, no bubble
+                        return
                 if text and str(text).strip():
                     self.critique_ready.emit(str(text))
                 else:
@@ -652,6 +673,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if info.get("is_self", False):
             info["scene"] = "general"
         self.logger.info(f"主人回复互动: \"{user_comment}\"")
+        self.rate_limiter.user_engaged()
         self._intent_region = None          # replies have no screenshot
 
         def worker():
