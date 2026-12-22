@@ -856,6 +856,216 @@
     "w": 341,
     "h": 140
    }
+  },
+  {
+   "id": "eye_R_star",
+   "file": "eye_R_star",
+   "pivot": [
+    340.0,
+    418.0
+   ],
+   "bounds": {
+    "x": 270,
+    "y": 352,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_L_star",
+   "file": "eye_L_star",
+   "pivot": [
+    524.0,
+    414.0
+   ],
+   "bounds": {
+    "x": 454,
+    "y": 348,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_R_heart",
+   "file": "eye_R_heart",
+   "pivot": [
+    340.0,
+    418.0
+   ],
+   "bounds": {
+    "x": 270,
+    "y": 352,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_L_heart",
+   "file": "eye_L_heart",
+   "pivot": [
+    524.0,
+    414.0
+   ],
+   "bounds": {
+    "x": 454,
+    "y": 348,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_R_disgust",
+   "file": "eye_R_disgust",
+   "pivot": [
+    340.0,
+    418.0
+   ],
+   "bounds": {
+    "x": 270,
+    "y": 352,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_L_disgust",
+   "file": "eye_L_disgust",
+   "pivot": [
+    524.0,
+    414.0
+   ],
+   "bounds": {
+    "x": 454,
+    "y": 348,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_R_smirk",
+   "file": "eye_R_smirk",
+   "pivot": [
+    340.0,
+    418.0
+   ],
+   "bounds": {
+    "x": 270,
+    "y": 352,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_L_smirk",
+   "file": "eye_L_smirk",
+   "pivot": [
+    524.0,
+    414.0
+   ],
+   "bounds": {
+    "x": 454,
+    "y": 348,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_R_teary",
+   "file": "eye_R_teary",
+   "pivot": [
+    340.0,
+    418.0
+   ],
+   "bounds": {
+    "x": 270,
+    "y": 352,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "eye_L_teary",
+   "file": "eye_L_teary",
+   "pivot": [
+    524.0,
+    414.0
+   ],
+   "bounds": {
+    "x": 454,
+    "y": 348,
+    "w": 140,
+    "h": 132
+   }
+  },
+  {
+   "id": "mouth_disgust",
+   "file": "mouth_disgust",
+   "pivot": [
+    433.5,
+    492.5
+   ],
+   "bounds": {
+    "x": 406,
+    "y": 484,
+    "w": 55,
+    "h": 17
+   }
+  },
+  {
+   "id": "mouth_smirk",
+   "file": "mouth_smirk",
+   "pivot": [
+    432.0,
+    486.0
+   ],
+   "bounds": {
+    "x": 399,
+    "y": 477,
+    "w": 66,
+    "h": 18
+   }
+  },
+  {
+   "id": "mouth_teary",
+   "file": "mouth_teary",
+   "pivot": [
+    431.5,
+    488.5
+   ],
+   "bounds": {
+    "x": 406,
+    "y": 483,
+    "w": 51,
+    "h": 11
+   }
+  },
+  {
+   "id": "mouth_puffed",
+   "file": "mouth_puffed",
+   "pivot": [
+    432.5,
+    488.5
+   ],
+   "bounds": {
+    "x": 416,
+    "y": 477,
+    "w": 33,
+    "h": 23
+   }
+  },
+  {
+   "id": "cheeks_puffed",
+   "file": "cheeks_puffed",
+   "pivot": [
+    432.5,
+    487.5
+   ],
+   "bounds": {
+    "x": 287,
+    "y": 457,
+    "w": 291,
+    "h": 61
+   }
   }
  ]
 }

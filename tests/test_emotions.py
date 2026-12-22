@@ -56,9 +56,12 @@ class Shown(test_gravity.Gravity):
     def test_bodies(self):
         p = self.pet()
         for r, want in ((0.0, {"happy": "heart", "confident": "hips", "curious": "thinking", "shocked": "shocked",
-                               "helpless": "idle", "shy": "shy", "angry": "hips", "sad": "cry"}),
+                               "helpless": "idle", "shy": "shy", "angry": "hips", "sad": "cry",
+                               "love": "heart", "idea": "hips", "sleepy": "rub_eye", "excited": "flag", "touched": "heart",
+                               "smirk": "poke", "disgusted": "hips"}),
                         (0.99, {"happy": "happy", "confident": "happy", "helpless": "idle", "shy": "idle",
-                                "angry": "idle", "sad": "idle"})):
+                                "angry": "idle", "sad": "idle", "love": "happy", "idea": "idle", "sleepy": "idle", "excited": "happy", "touched": "idle",
+                                "smirk": "idle", "disgusted": "idle"})):
             for e, action in want.items():
                 p.set_action("idle")
                 with mock.patch.object(random, "random", return_value=r):
@@ -69,7 +72,7 @@ class Shown(test_gravity.Gravity):
         p = self.pet()
         p.set_emotion("angry", 60000)
         self.steps(p, 3)
-        self.assertEqual(p._rig.mood, "angry")
+        self.assertEqual(p._rig.mood, "puffed")
         p.set_thinking(True)
         self.steps(p, 3)
         self.assertIsNone(p._rig.mood)

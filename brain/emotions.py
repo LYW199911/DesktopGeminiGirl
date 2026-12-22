@@ -6,21 +6,32 @@ DEFAULT = "confident"           # no tag, or one nobody knows
 
 # name -> when the model should use it
 EMOTIONS = {
-    "happy": "开心、被夸、撒娇、替主人高兴、元气满满",
+    "happy": "开心、替主人高兴、元气满满",
+    "love": "喜欢、想贴贴、感谢主人、撒娇",
+    "excited": "兴奋得两眼放光：抽到稀有角色、终于通关、中大奖、超级期待",
+    "touched": "感动、被主人的好意或剧情打动",
     "confident": "得意、傲娇嘴硬、毒舌调侃",
-    "curious": "疑惑、好奇、琢磨不透、抓现行摸鱼",
+    "smirk": "坏笑、抓到主人摸鱼、想捉弄人",
+    "curious": "疑惑、好奇、琢磨不透",
+    "idea": "灵光一闪、想到好办法或好点子",
     "shocked": "震惊、离谱翻车、炸毛",
     "helpless": "无语、叹气、扶额、拿主人没办法",
+    "disgusted": "嫌弃、看不下去的烂代码和下饭操作",
     "shy": "害羞、被肉麻话弄得不好意思",
     "angry": "气鼓鼓、抗议、吃醋（可爱地生气，不是真骂人）",
     "sad": "难过、委屈、心疼主人",
+    "sleepy": "犯困、打哈欠、深夜陪着主人熬",
 }
 _ALIASES = {
     "relieved": "helpless",     # what [helpless] was called; custom prompts and error lines still use it
-    "surprised": "shocked", "smug": "confident", "proud": "confident", "excited": "happy", "embarrassed": "shy",
+    "surprised": "shocked", "smug": "confident", "proud": "confident", "moved": "touched", "disgust": "disgusted",
+    "mischievous": "smirk", "teasing": "smirk", "embarrassed": "shy",
     "speechless": "helpless", "annoyed": "angry", "worried": "sad", "crying": "sad", "thinking": "curious",
+    "loving": "love", "affectionate": "love", "tired": "sleepy", "drowsy": "sleepy", "inspired": "idea", "eureka": "idea",
     "开心": "happy", "高兴": "happy", "得意": "confident", "自信": "confident", "好奇": "curious", "疑惑": "curious",
     "震惊": "shocked", "惊讶": "shocked", "无奈": "helpless", "无语": "helpless", "害羞": "shy",
+    "喜欢": "love", "兴奋": "excited", "激动": "excited", "感动": "touched", "坏笑": "smirk", "嫌弃": "disgusted",
+    "犯困": "sleepy", "困": "sleepy", "灵光一闪": "idea",
     "生气": "angry", "难过": "sad", "委屈": "sad",
 }
 _TAG = re.compile(r"^\s*[\[【]\s*([A-Za-z]{2,16}|[\u4e00-\u9fff]{1,4})\s*[\]】]\s*")

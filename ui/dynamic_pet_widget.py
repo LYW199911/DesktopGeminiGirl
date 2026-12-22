@@ -94,7 +94,9 @@ PROP_KEYS = ("sign", "flag", "game", "read", "inspect", "popcorn", "fish", "tea"
 GESTURE_KEYS = ("wave", "hips", "heart", "shy", "point", "rps", "poke", "hide", "rub_eye", "sneeze", "cry") + PROP_KEYS
 # Face she keeps while saying a line with each emotion of brain.emotions (live2d_rig.EXPRESSIONS)
 MOOD_FACES = {"happy": "glad", "confident": "smug", "curious": "curious", "shocked": "surprised",
-              "helpless": "helpless", "shy": "shy", "angry": "angry", "sad": "sad"}
+              "helpless": "helpless", "shy": "shy", "angry": "puffed", "excited": "star", "touched": "teary",
+              "smirk": "smirk", "disgusted": "disgust", "sad": "sad",
+              "love": "heart", "idea": "idea", "sleepy": "sleepy"}
 # What she can wear on her head (HagemiRig.headwear); the scarf goes with any of them
 HEADWEAR_TITLES = {"": "不戴", "headphones": "猫耳耳机", "nightcap": "星星睡帽", "hat_birthday": "生日帽", "hat_santa": "圣诞帽"}
 # Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
@@ -946,14 +948,17 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         elif em == "curious":
             self.set_action("thinking")
             self._curious_reset_timer.start(4000)
-        elif em in ("happy", "confident"):
-            # Smug remarks often get hands on hips, kind ones a heart, instead of always hopping
-            alt, often = ("hips", 0.6) if em == "confident" else ("heart", 0.45)
+        elif em in ("happy", "confident", "love", "excited"):
+            # Smug remarks often get hands on hips, fond ones a heart, instead of always hopping
+            alt, often = {"confident": ("hips", 0.6), "love": ("heart", 0.75),
+                          "excited": ("flag", 0.25)}.get(em, ("heart", 0.15))
             if random.random() >= often or not self.trigger_gesture(alt):
                 self.trigger_happy_reaction()
         else:
             # The others live mostly on her face; now and then the arms join in
-            alt, often = {"shy": ("shy", 0.7), "angry": ("hips", 0.6), "sad": ("cry", 0.35)}.get(em, (None, 0.0))
+            alt, often = {"shy": ("shy", 0.7), "angry": ("hips", 0.6), "sad": ("cry", 0.35),
+                          "idea": ("hips", 0.35), "sleepy": ("rub_eye", 0.6),
+                          "touched": ("heart", 0.3), "smirk": ("poke", 0.4), "disgusted": ("hips", 0.4)}.get(em, (None, 0.0))
             seated = self._sit_state is not None        # (there a gesture is only a face, and she has that)
             if seated or random.random() >= often or not self.trigger_gesture(alt):
                 self.set_action("idle")

@@ -28,7 +28,7 @@ _LUT = np.stack([0.5 - 0.5 * np.cos(2 * np.pi * (np.arange(_LUT_N) / _LUT_N - c)
 _HAIR = re.compile(r"^(tail_|back_hair|head_fin|hair_side|hair_bun|bangs|ahoge|ear_|brow_)")
 _CLOTHES = re.compile(r"^(torso|skirt_|collar|neck|leg_|arm_|hand_|foot_|thigh_|shin_|body_|wave_|cheer_|hip_|heart$"
                       r"|chin_|shy_|point_|rock_|paper_|scissors_|rub_|poke_|hold_|cover_)")
-_EYE = re.compile(r"^(?:eye_(R|L|near|far)_(?:iris|half|shock)|iris_(R|L)_small)$")
+_EYE = re.compile(r"^(?:eye_(R|L|near|far)_(?:iris|half|shock|star|heart|disgust|smirk|teary)|iris_(R|L)_small)$")
 
 
 def clean(palette) -> dict:
@@ -67,7 +67,7 @@ def _near(h, centre, half, soft):
 class Tint:
     """One texture, taken apart once so it can be repainted cheaply."""
 
-    def __init__(self, pix: QPixmap, group: str, whole: bool, top: float, height: float):
+    def __init__(self, pix: QPixmap, group: str, whole: bool, top: float, height: float, mood: bool = False):
         self.original, self.group, self.phase, self._rgb = pix, group, None, None
         q = pix.toImage().convertToFormat(QImage.Format.Format_ARGB32)
         self.h_px, self.w_px = q.height(), q.width()
@@ -88,7 +88,15 @@ class Tint:
         elif whole:
             w = np.ones_like(h)
         else:                                         # eye drawings with lids: only the iris in them
-            w = _near(h, BASE[group][0], 0.11, 0.04) * np.clip((s - 0.35) / 0.12, 0, 1) * np.clip((mx - 0.18) / 0.12, 0, 1)
+            hue = _near(h, BASE[group][0], 0.11, 0.04) * np.clip((mx - 0.18) / 0.12, 0, 1)
+            w = hue * np.clip((s - 0.35) / 0.12, 0, 1)
+            iris = np.nonzero((w > 0.9) & (s > 0.5) & (mx > 0.45) & (a[..., 3] > 200)) if mood else ((),)
+            if len(iris[0]):                          # mood eyes: down to the pale foot of the iris, but
+                y0, y1 = np.percentile(iris[0], (1, 99))                  # not the red lash tips beside it
+                x0, x1 = np.percentile(iris[1], (3, 97))
+                yy, xx = np.mgrid[0:self.h_px, 0:self.w_px]
+                e = np.hypot((xx - (x0 + x1) / 2) / max(1.0, (x1 - x0) * 0.60), (yy - (y0 + y1) / 2) / max(1.0, (y1 - y0) * 0.72))
+                w = hue * np.clip((s - 0.13) / 0.12, 0, 1) * np.clip((1.0 - e) / 0.08, 0, 1)
         w = np.where(a[..., 3] > 0, w, 0.0)
         self.idx = np.nonzero(w > 0.01)
         self.w = w[self.idx].astype(np.float32)[:, None]
