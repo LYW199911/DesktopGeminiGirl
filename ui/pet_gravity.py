@@ -206,7 +206,7 @@ class GravityMixin:
         if up:
             self.request_pose("take_off")
         elif self._move_locked:
-            self.show_critique("现在是「禁止移动」，先解锁才能起飞和降落喵~", duration_ms=4000)
+            self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
         elif self._nav_state == "jetpack_start":
             self._nav_target = (self.x(), self._ground_y())     # not off the ground yet
         else:

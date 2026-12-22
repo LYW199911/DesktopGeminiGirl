@@ -1719,9 +1719,7 @@ class SettingsWindow(QMainWindow):
             self._custom_capture_rect = cfg.get("custom_capture_rect", [])
             if isinstance(self._custom_capture_rect, list) and len(self._custom_capture_rect) == 4:
                 self.lbl_custom_region.setText(f"当前框选区域: X={self._custom_capture_rect[0]}, Y={self._custom_capture_rect[1]}, {self._custom_capture_rect[2]}x{self._custom_capture_rect[3]}")
-            legacy_wander = bool(cfg.get("wandering_enabled", False))
-            self.chk_walk_enabled.setChecked(bool(cfg.get("walk_enabled", legacy_wander)))
-            self.chk_jetpack_enabled.setChecked(bool(cfg.get("jetpack_fly_enabled", legacy_wander)))
+            self.sync_move_settings()
             self.combo_gravity.setCurrentIndex(max(0, self.combo_gravity.findData(cfg.get("gravity_mode", "normal"))))
             self.chk_ai_intent.setChecked(bool(cfg.get("ai_intent_enabled", True)))
             self.chk_ai_idle_think.setChecked(bool(cfg.get("ai_idle_think_enabled", False)))
@@ -2903,6 +2901,12 @@ class SettingsWindow(QMainWindow):
         self.logger.info("用户保存并应用了新的控制台设置！")
 
         QMessageBox.information(self, "已保存", "设置已成功保存并立即同步至桌面桌宠！")
+
+    def sync_move_settings(self):
+        """Walking and flying as they are now: the pet's menu switches them too."""
+        walk, fly = self.config_mgr.move_settings()
+        self.chk_walk_enabled.setChecked(walk)
+        self.chk_jetpack_enabled.setChecked(fly)
 
     def showEvent(self, event):
         super().showEvent(event)

@@ -1022,7 +1022,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         sitting, asleep, peeking or on her way somewhere, she finishes that first and then does it."""
         sitting = self._sit_state is not None
         if self._move_locked and (key == "take_off" or self._air == "hover"):
-            self.show_critique("现在是「禁止移动」，先解锁才能起飞和降落喵~", duration_ms=4000)
+            self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
             return False
         if sitting and self._sit_state["edge"] == "floor" and key == self._rig.sit_style:
             self._sit_state["until"] = time.perf_counter() + random.uniform(20.0, 60.0)  # already doing it
@@ -1046,7 +1046,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
             return self.take_off()
         if key in FLOOR_SITS:
             if getattr(self, "_move_locked", False):
-                self.show_critique("现在是「禁止移动」，先解锁才能坐下喵~", duration_ms=4000)
+                self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能坐下喵~", duration_ms=4000)
                 return False
             return self.trigger_floor_sit(announce=True, style=key)
         return self.trigger_gesture(key)
@@ -2363,13 +2363,16 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         state = self.switch_states()
         switch_menu = menu.addMenu("快捷开关")
         for title, on, sig in (("语音播报 (Ctrl+F10)", state["tts"], self.toggle_tts),
-                               ("自动感知", state["auto"], self.toggle_auto),
-                               ("禁止移动", self._move_locked, self.toggle_lock_move)):
+                               ("自动感知", state["auto"], self.toggle_auto)):
             a = QAction(title, self)
             a.setCheckable(True)
             a.setChecked(bool(on))
             a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
             switch_menu.addAction(a)
+        # Says what a click does; still = walking and flying both unticked in the settings
+        move_act = QAction("禁止移动" if any(self.config_mgr.move_settings()) else "恢复移动", self)
+        move_act.triggered.connect(self.toggle_lock_move.emit)
+        switch_menu.addAction(move_act)
 
         settings_act = QAction("设置中心", self)
         settings_act.triggered.connect(self.open_settings.emit)

@@ -39,7 +39,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
     "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she hovers there
-    "move_locked": False,  # 禁止移动：walk/fly 的设置保持不变，解锁后照旧
+    "move_locked": False,             # 右键「禁止移动」：漫步和飞行都已取消勾选，并且原地不动
+    "move_restore": None,             # 上次开着的 [漫步, 飞行]，右键「恢复移动」时还原
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
@@ -123,6 +124,9 @@ class ConfigManager:
     def _init(self):
         self.config = dict(DEFAULT_CONFIG)
         self.load()
+        # The lock used to leave walking and flying ticked in the settings
+        if self.config.get("move_locked") and any(self.move_settings()):
+            self._switch_move(False)
 
     def load(self) -> Dict[str, Any]:
         # 1. Fallback / inherit API key from cyber-whale if empty
@@ -174,6 +178,21 @@ class ConfigManager:
         """(walk, fly) as chosen in the settings."""
         legacy = bool(self.get("wandering_enabled", False))
         return bool(self.get("walk_enabled", legacy)), bool(self.get("jetpack_fly_enabled", legacy))
+
+    def _switch_move(self, on: bool):
+        was = self.move_settings()
+        if any(was):
+            self.config["move_restore"] = list(was)
+        last = self.get("move_restore")
+        if not (isinstance(last, (list, tuple)) and len(last) == 2 and any(last)):
+            last = (True, False)                # never been on: walking only
+        walk, fly = (bool(last[0]), bool(last[1])) if on else (False, False)
+        self.config.update(walk_enabled=walk, jetpack_fly_enabled=fly, wandering_enabled=walk or fly, move_locked=not on)
+
+    def set_moving(self, on: bool):
+        """The menu's 禁止移动 / 恢复移动: unticks walking and flying in the settings, or ticks again what was on."""
+        self._switch_move(on)
+        self.save()
 
     def move_modes(self) -> Tuple[bool, bool]:
         """(walk, fly) she may use right now: neither while movement is locked."""

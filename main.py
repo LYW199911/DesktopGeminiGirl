@@ -435,6 +435,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self._show_qq_group_popup()
 
     def show_settings(self):
+        if not self.settings_win.isVisible():      # (open already: keep ticks not saved yet)
+            self.settings_win.sync_move_settings()
         self.settings_win.show()
         self.settings_win.raise_()
         self.settings_win.activateWindow()
@@ -498,10 +500,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     self.pet.reload_outfits()
             self.pet.set_sprite_enabled(sprite_on)
 
-        # Switching walking or flying on in the settings also lifts the movement lock
+        # Walking or flying ticked in the settings: she may move. Both unticked: remember what was on
+        # for 恢复移动 in the menu.
         before, self._move_settings = self._move_settings, self.config_mgr.move_settings()
-        if self.config_mgr.get("move_locked", False) and any(on and not was for was, on in zip(before, self._move_settings)):
-            self._set_move_locked(False)
+        if any(self._move_settings):
+            if self.config_mgr.get("move_locked", False):
+                self.config_mgr.save({"move_locked": False})
+                self._sync_move_lock()
+        elif any(before):
+            self.config_mgr.save({"move_restore": list(before)})
         if hasattr(self, "hotkeys"):
             self.hotkeys.update_voice_hotkey(cfg.get("voice_hotkey", "Ctrl+F1"))
 
@@ -892,22 +899,23 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.critique_ready.emit(msg)
 
     def toggle_move_lock(self):
-        locked = not self.config_mgr.get("move_locked", False)
-        self._set_move_locked(locked)
-        if locked:
-            msg = "已禁止移动，先乖乖站在这里喵~"
-        elif any(self.config_mgr.move_settings()):
-            msg = "已恢复之前的移动设置喵~"
+        """The menu's 禁止移动 / 恢复移动: the same switch as walking and flying in the settings."""
+        moving = not any(self.config_mgr.move_settings())
+        self.config_mgr.set_moving(moving)
+        self._move_settings = self.config_mgr.move_settings()
+        self._sync_move_lock()
+        self.settings_win.sync_move_settings()
+        if moving:
+            names = [n for n, on in zip(("漫步", "飞行"), self._move_settings) if on]
+            msg = f"已恢复移动喵~ 现在开着：{'、'.join(names)}"
         else:
-            msg = "已恢复移动喵~ 不过设置里的漫步和飞行都关着，要勾上我才会自己走动哦！"
+            msg = "已禁止移动，先乖乖站在这里喵~"
         self.logger.info(msg)
         self.critique_ready.emit(msg)
 
-    def _set_move_locked(self, locked: bool):
-        """Kept in the config beside the walk / fly settings, which stay as they are."""
-        self.config_mgr.save({"move_locked": bool(locked)})
+    def _sync_move_lock(self):
         if hasattr(self.pet, "set_move_locked"):
-            self.pet.set_move_locked(locked)
+            self.pet.set_move_locked(bool(self.config_mgr.get("move_locked", False)))
 
     def toggle_sleep_mode(self):
         self.set_sleep_mode(not getattr(self, "_is_sleeping", False))
