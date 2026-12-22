@@ -59,6 +59,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "bubble_font_size": 11,
     "enable_tts": True,
     "enable_bubble": True,
+    "quick_replies_enabled": True,     # a few answers to click under her line
     "enable_pet_sprite": True,
     "tts_engine": "edge_tts",
     "tts_voice": "zh-CN-XiaoyiNeural",

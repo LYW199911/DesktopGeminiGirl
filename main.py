@@ -40,6 +40,7 @@ from perception.window_tracker import get_foreground_window_info
 from perception.screen_capture import capture_screen_jpeg, last_capture_region
 from brain.intent import parse_intent
 from brain.activity_log import ActivityLog, last_input_idle_seconds
+from brain.quick_reply import parse_replies
 from brain.speech_style import split_silent
 from perception.hotkey_listener import GlobalHotkeyManager
 from perception.voice_controller import VoiceInputMixin
@@ -117,6 +118,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.auto_mode = self.config_mgr.get("auto_mode", True)
         self._is_analyzing = False
         self._analyze_seq = 0
+        self._auto_task = False                 # the running request is her own look, not the user's
+        self._last_line = ("", 0.0)             # what she said last, and when
         self._analyze_watchdog = QTimer(self)
         self._analyze_watchdog.setSingleShot(True)
         self._analyze_watchdog.timeout.connect(self._on_analyze_watchdog_timeout)
@@ -620,6 +623,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """force: do not count it for the cooldown (already counted, or asked for by the user).
         auto: her own idea, so she may also decide that there is nothing to say."""
         self._is_analyzing = True
+        self._auto_task = auto
         self._analyze_seq += 1
         seq = self._analyze_seq
         self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
@@ -661,14 +665,20 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    REPLY_TO_SECONDS = 600.0      # a reply this soon after her last line is about that line
+
     def handle_user_reply(self, user_comment: str, context: dict = None):
-        if self._is_analyzing:
+        if self._is_analyzing and not self._auto_task:
+            self.logger.info("她还在想上一句，这条回复先跳过。")
             return
-        self._is_analyzing = True
+        self._is_analyzing = True               # an automatic look gives way: its answer is dropped by seq
+        self._auto_task = False
         self._analyze_seq += 1
         seq = self._analyze_seq
         self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
         self._set_pet_thinking(True)
+        line, said_at = self._last_line
+        reply_to = line if time.time() - said_at <= self.REPLY_TO_SECONDS else ""
         info = context or get_foreground_window_info()
         if info.get("is_self", False):
             info["scene"] = "general"
@@ -682,7 +692,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     info.get("scene", "general"),
                     info.get("title", ""),
                     info.get("process", ""),
-                    user_comment
+                    user_comment,
+                    reply_to=reply_to
                 )
                 if seq != self._analyze_seq:
                     return
@@ -700,6 +711,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    QUICK_REPLY_MS = 14000
+
     def _on_critique_ready(self, raw_text: str):
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
@@ -711,8 +724,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
             emotion = m.group(1).lower()
             clean_text = m.group(2).strip()
 
+        clean_text, replies = parse_replies(clean_text)
         clean_text = self._dispatch_dev_tags(clean_text)
         clean_text, intent = parse_intent(clean_text)
+        if clean_text:
+            self._last_line = (clean_text, time.time())
         self._last_ai_at = time.time()
 
         if clean_text:
@@ -732,7 +748,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         tts_active = self.speaker.enabled
         initial_duration = max(base_ms + 10000, 18000) if tts_active else max(base_ms, 6000 + len(clean_text) * 70)
 
-        self.pet.show_critique(clean_text, duration_ms=initial_duration)
+        if replies and self.config_mgr.get("quick_replies_enabled", True):
+            initial_duration = max(initial_duration, self.QUICK_REPLY_MS)     # time to read and choose
+        else:
+            replies = []
+        self.pet.show_critique(clean_text, duration_ms=initial_duration, replies=replies)
         self.speaker.speak_async(clean_text)
 
     def _on_speech_started(self, duration_ms: int):
@@ -852,7 +872,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if raw_text.startswith("[relieved] 喵呜"):
             return                                  # an error/busy line, not her own idea
         self._intent_region = None                  # no screenshot this time: ignore any look
-        clean, intent = parse_intent(re.sub(r'^\s*\[[a-zA-Z]+\]\s*', '', raw_text))
+        clean, intent = parse_intent(parse_replies(re.sub(r'^\s*\[[a-zA-Z]+\]\s*', '', raw_text))[0])
         if clean:
             self.engine.context_memory.record_critique("general", "自由活动", clean,
                                                        pet_name=self.config_mgr.get("pet_name", "哈Gemi"))

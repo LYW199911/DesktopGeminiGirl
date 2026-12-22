@@ -244,6 +244,7 @@ class DynamicDesktopPetWidget(QWidget):
         # Sub-widgets: Compact Bubble & Interaction Dialog
         self.bubble = DynamicSpeechBubble()
         self.bubble.clicked.connect(self.reopen_last_bubble)
+        self.bubble.quick_reply.connect(self.user_replied.emit)
 
         self.interaction_dialog = InteractionDialog()
         self.interaction_dialog.user_replied.connect(self.user_replied.emit)
@@ -1078,7 +1079,8 @@ class DynamicDesktopPetWidget(QWidget):
             if sys.platform != "darwin":
                 self.raise_()
 
-    def show_critique(self, text: str, duration_ms: Optional[int] = None):
+    def show_critique(self, text: str, duration_ms: Optional[int] = None, replies=None):
+        """replies: quick answers shown as buttons under the text."""
         self.last_critique_text = text
         if not self.config_mgr.get("enable_bubble", True):
             return
@@ -1086,6 +1088,7 @@ class DynamicDesktopPetWidget(QWidget):
             return
         if sys.platform != "darwin":
             self.raise_()
+        self.bubble.set_replies(replies)
         bw, bh = self.bubble.calculate_size(text)
         bx, by = self._calc_bubble_pos(bw, bh)
 

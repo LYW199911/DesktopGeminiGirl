@@ -40,7 +40,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import speech_style
+from . import quick_reply, speech_style
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -268,7 +268,9 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                lines = [l for l in out.splitlines() if not l.startswith("[") and not l.startswith("Thinking:")]
+                own_tag = re.compile(r"\[\s*(shocked|curious|relieved|confident|happy|SILENT|INTENT|REPLIES|POINT|CLICK|CARRY_WINDOW)\b", re.I)
+                lines = [l for l in out.splitlines()
+                         if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
                 return clean_text
             else:
@@ -717,6 +719,10 @@ class GeminiCritiqueEngine:
         """No repeated opener; a persona the user wrote may want one, so that is left alone."""
         return text if (custom_prompt or "").strip() else speech_style.drop_repeated_opener(text, recent)
 
+    def _reply_prompt(self) -> str:
+        on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
+        return quick_reply.PROMPT if on else ""
+
     def generate_idle_thought(self, ctx: dict) -> str:
         """Her own free time: a cheap text-only call deciding what she wants to do next."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
@@ -769,6 +775,7 @@ class GeminiCritiqueEngine:
         recent = speech_style.pet_lines(self.context_memory.history)
         extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()))]
         extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
+        extra.append(self._reply_prompt())
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
@@ -790,7 +797,7 @@ class GeminiCritiqueEngine:
             return text                         # nothing said: nothing to remember
         text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt)
         if text and not text.startswith("[relieved] 喵呜！"):
-            said = strip_intent(text)
+            said = quick_reply.strip_replies(strip_intent(text))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
@@ -802,8 +809,10 @@ class GeminiCritiqueEngine:
         window_title: str,
         process_name: str,
         user_comment: str,
-        image_b64: Optional[str] = None
+        image_b64: Optional[str] = None,
+        reply_to: str = ""
     ) -> str:
+        """reply_to: her line the user is answering; it may belong to another window's history."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
@@ -830,7 +839,10 @@ class GeminiCritiqueEngine:
             pet_name=pet_name,
             persona_style=persona_style,
             history_context=history_context,
-            extra=speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False)
+            extra="\n".join(x for x in (
+                speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False),
+                self._reply_prompt()) if x),
+            reply_to=reply_to
         )
 
         if self.provider == "openai_compatible":
@@ -844,7 +856,7 @@ class GeminiCritiqueEngine:
 
         text = self._vary(text, recent, custom_prompt)
         if text and not text.startswith("[relieved] 喵呜！"):
-            said = strip_intent(text)
+            said = quick_reply.strip_replies(strip_intent(text))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 

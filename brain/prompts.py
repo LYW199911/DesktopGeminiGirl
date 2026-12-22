@@ -140,7 +140,8 @@ def build_interactive_prompt(
     pet_name: str = "哈Gemi",
     persona_style: str = "元气毒舌 (默认)",
     history_context: Optional[List[str]] = None,
-    extra: str = ""
+    extra: str = "",
+    reply_to: str = ""
 ) -> str:
     persona_info = PERSONA_GUIDES.get(persona_style, PERSONA_GUIDES["元气毒舌 (默认)"])
     persona_title = persona_info["title"]
@@ -153,6 +154,8 @@ def build_interactive_prompt(
 {lines}
 """
 
+    if reply_to:
+        history_block = f"{history_block}\n你刚刚说的是：“{reply_to}”，主人这句话就是在回应它。\n"
     if extra:
         history_block = f"{history_block}\n{extra}\n"
 

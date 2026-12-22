@@ -740,8 +740,12 @@ class SettingsWindow(QMainWindow):
         self.chk_enable_sprite = QCheckBox("显示桌宠立绘 (关闭可省电省内存，仅保留托盘与语音)")
         self.chk_enable_sprite.toggled.connect(self._on_sprite_toggle_changed)
         self.chk_enable_bubble = QCheckBox("显示桌面吐槽气泡框")
+        self.chk_quick_replies = QCheckBox("气泡下显示快捷回复")
+        self.chk_quick_replies.setToolTip("她说话时顺便给出两三句你可以直接点的回话，点一下就能接着聊。\n每点一次会像打字回复一样请求一次 AI。")
+        self.chk_enable_bubble.toggled.connect(self.chk_quick_replies.setEnabled)
         sprite_bubble_row.addWidget(self.chk_enable_sprite)
         sprite_bubble_row.addWidget(self.chk_enable_bubble)
+        sprite_bubble_row.addWidget(self.chk_quick_replies)
         sprite_bubble_row.addStretch()
         voice_toggle_row.addWidget(self.chk_tts)
         voice_toggle_row.addLayout(sprite_bubble_row)
@@ -1746,6 +1750,9 @@ class SettingsWindow(QMainWindow):
             self.chk_enable_sprite.blockSignals(False)
             self.chk_enable_bubble.setChecked(bool(cfg.get("enable_bubble", True)) if sprite_on else False)
             self.chk_enable_bubble.setEnabled(sprite_on)
+            self.chk_quick_replies.setChecked(bool(cfg.get("quick_replies_enabled", True)))
+            self.chk_quick_replies.setEnabled(self.chk_enable_bubble.isChecked())
+            self.chk_quick_replies.setVisible(sprite_on)
             self.chk_enable_bubble.setVisible(sprite_on)
             tts_engine = cfg.get("tts_engine", "edge_tts")
             self._saved_edge_voice = cfg.get("tts_voice", "zh-CN-XiaoyiNeural")
@@ -1936,10 +1943,12 @@ class SettingsWindow(QMainWindow):
             self.chk_enable_bubble.setChecked(False)
             self.chk_enable_bubble.setEnabled(False)
             self.chk_enable_bubble.setVisible(False)
+            self.chk_quick_replies.setVisible(False)
             self.chk_tts.setChecked(True)
         else:
             self.chk_enable_bubble.setEnabled(True)
             self.chk_enable_bubble.setVisible(True)
+            self.chk_quick_replies.setVisible(True)
 
     def _on_tts_engine_changed(self):
         engine = self.combo_tts_engine.currentData() or "edge_tts"
@@ -2780,6 +2789,7 @@ class SettingsWindow(QMainWindow):
             "antigravity_cli_path": antigravity_cli_path,
             "enable_tts": enable_tts,
             "enable_bubble": enable_bubble,
+            "quick_replies_enabled": self.chk_quick_replies.isChecked(),
             "enable_pet_sprite": enable_pet_sprite,
             "tts_engine": tts_engine,
             "tts_voice": tts_voice,

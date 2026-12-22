@@ -75,6 +75,7 @@ class DesktopPetWidget(QWidget):
         # Bubble (Passive Comic Speech Bubble with Typewriter effect)
         self.bubble = SpeechBubble()
         self.bubble.clicked.connect(self.reopen_last_bubble)
+        self.bubble.quick_reply.connect(self.user_replied.emit)
 
         # Interaction Dialog (Interactive reply card)
         self.interaction_dialog = InteractionDialog()
@@ -253,12 +254,14 @@ class DesktopPetWidget(QWidget):
             if sys.platform != "darwin":
                 self.raise_()
 
-    def show_critique(self, text: str, duration_ms: Optional[int] = None):
+    def show_critique(self, text: str, duration_ms: Optional[int] = None, replies=None):
+        """replies: quick answers shown as buttons under the text."""
         self.bubble._full_text = text
         if not getattr(self, "_sprite_enabled", True) or not self.config_mgr.get("enable_bubble", True):
             return
         if sys.platform != "darwin":
             self.raise_()
+        self.bubble.set_replies(replies)
         bw, bh = self.bubble.calculate_size(text)
 
         # Position bubble nicely above-left of pet based on pre-measured size

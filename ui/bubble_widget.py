@@ -3,10 +3,12 @@ from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint
 from PyQt6.QtGui import QFont, QPainter, QColor, QPen, QBrush, QPolygon
+from .quick_replies import QuickReplyBar
 
 class SpeechBubble(QWidget):
     closed = pyqtSignal()
     clicked = pyqtSignal()
+    quick_reply = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -111,6 +113,9 @@ class SpeechBubble(QWidget):
             }
         """)
         card_layout.addWidget(self.label)
+        self.reply_bar = QuickReplyBar(self.card)
+        self.reply_bar.picked.connect(self._on_reply_picked)
+        card_layout.addWidget(self.reply_bar)
 
         main_layout.addWidget(self.card)
 
@@ -121,7 +126,7 @@ class SpeechBubble(QWidget):
         # Auto hide timer
         self.hide_timer = QTimer(self)
         self.hide_timer.setSingleShot(True)
-        self.hide_timer.timeout.connect(self.hide_bubble)
+        self.hide_timer.timeout.connect(self._on_hide_timeout)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -194,7 +199,27 @@ class SpeechBubble(QWidget):
 
         # Overhead: card padding(24) + top_bar(20) + spacing(6) + outer margins(28) + border(6) = 84
         target_height = lbl_h + max(86, int(round(86 * min(1.25, self._bubble_scale))))
+        bar_h = self.reply_bar.arrange(target_width - 56, self._bubble_font_size)
+        if bar_h:
+            target_height += bar_h + self.card.layout().spacing()
         return target_width, target_height
+
+    REPLY_WAIT_MS = 90000       # after a quick reply the bubble stays until her answer replaces it
+    HOVER_MS = 1500
+
+    def set_replies(self, replies=None):
+        """Quick replies for the next text; call before calculate_size / show_text."""
+        self.reply_bar.set_replies(replies or [])
+
+    def _on_reply_picked(self, text: str):
+        self.hide_timer.start(self.REPLY_WAIT_MS)
+        self.quick_reply.emit(text)
+
+    def _on_hide_timeout(self):
+        if self.reply_bar.replies and self.underMouse():
+            self.hide_timer.start(self.HOVER_MS)        # about to click: do not vanish under the mouse
+            return
+        self.hide_bubble()
 
     def show_text(self, text: str, duration_ms: Optional[int] = None):
         self.type_timer.stop()
