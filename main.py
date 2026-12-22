@@ -38,6 +38,7 @@ from brain.rate_limiter import CritiqueRateLimiter
 from tts.edge_speaker import EdgeSpeaker
 from perception.window_tracker import get_foreground_window_info
 from perception.screen_capture import capture_screen_jpeg, last_capture_region
+from brain.emotions import split_emotion
 from brain.intent import parse_intent
 from brain.activity_log import ActivityLog, last_input_idle_seconds
 from brain.user_profile import without_secrets
@@ -720,14 +721,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def _on_critique_ready(self, raw_text: str):
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
-        emotion = "confident"
-        clean_text = raw_text
-
-        m = re.match(r'^\s*\[([a-zA-Z]+)\]\s*(.*)', raw_text, re.DOTALL)
-        if m:
-            emotion = m.group(1).lower()
-            clean_text = m.group(2).strip()
-
+        emotion, clean_text = split_emotion(raw_text)
         clean_text, replies = parse_replies(clean_text)
         clean_text = self._dispatch_dev_tags(clean_text)
         clean_text, intent = parse_intent(clean_text)
@@ -737,7 +731,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         if clean_text:
             self.logger.critique(f"[{emotion.upper()}] {clean_text}")
-            self.pet.set_emotion(emotion)
+            # Kept on her face about as long as the line takes to read; speech, once it starts, sets the end
+            self.pet.set_emotion(emotion, max(8000 if self.speaker.enabled else 4000, 2500 + 130 * len(clean_text)))
         self._apply_intent(intent)
         if not clean_text:
             return
@@ -876,7 +871,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if raw_text.startswith("[relieved] 喵呜"):
             return                                  # an error/busy line, not her own idea
         self._intent_region = None                  # no screenshot this time: ignore any look
-        clean, intent = parse_intent(parse_replies(re.sub(r'^\s*\[[a-zA-Z]+\]\s*', '', raw_text))[0])
+        clean, intent = parse_intent(parse_replies(split_emotion(raw_text)[1])[0])
         if clean:
             self.engine.context_memory.record_critique("general", "自由活动", clean,
                                                        pet_name=self.config_mgr.get("pet_name", "哈Gemi"))

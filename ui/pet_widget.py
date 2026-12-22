@@ -8,6 +8,7 @@ from PyQt6.QtGui import QPixmap, QAction, QPainter
 from .bubble_widget import SpeechBubble
 from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
+from brain.emotions import known
 from config_manager import ConfigManager
 from app_paths import ASSETS_DIR
 
@@ -17,6 +18,9 @@ EMOTION_MAP = {
     "shocked": "avatar_shocked.png",
     "relieved": "avatar_relieved.png"
 }
+
+# The four drawings stand for all of brain.emotions.EMOTIONS
+DRAWING_FOR = {"happy": "confident", "helpless": "relieved", "shy": "relieved", "sad": "relieved", "angry": "shocked"}
 
 OUTFIT_LABELS = {
     "confident": "自信傲娇立绘",
@@ -131,11 +135,12 @@ class DesktopPetWidget(QWidget):
         self.target_height = new_height
         self._load_avatar(self.avatar_path)
 
-    def set_emotion(self, emotion: str):
+    def set_emotion(self, emotion: str, hold_ms: int = 0):
         """Automatically switch outfit/expression based on critique emotion."""
         cfg_outfits = self.config_mgr.get("outfits", {})
-        fallback = EMOTION_MAP.get(emotion.lower(), "avatar_standing.png")
-        filename = cfg_outfits.get(emotion.lower(), fallback)
+        key = known(emotion)
+        key = DRAWING_FOR.get(key, key)
+        filename = cfg_outfits.get(key, EMOTION_MAP[key])
         full_path = os.path.join(ASSETS_DIR, filename)
         if os.path.exists(full_path) and self.current_filename != filename:
             print(f"[DesktopPet] Emotion triggered avatar switch: [{emotion}] -> {filename}", flush=True)

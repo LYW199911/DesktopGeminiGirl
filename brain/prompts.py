@@ -1,5 +1,7 @@
 from typing import List, Optional
 
+from .emotions import RULES, TAGS
+
 PERSONA_GUIDES = {
     "元气毒舌 (默认)": {
         "title": "元气毒舌小恶魔",
@@ -27,10 +29,8 @@ DEFAULT_PROMPT_TEMPLATE = """你现在是寄居在主人电脑桌面上的 Gemin
 
 【情绪与表情联动规范】：
 在输出的最开头，必须包含一个情绪标签（英文方括号），用于驱动桌面立绘同步切换表情：
-- [shocked]：遇到离谱暴毙、下饭失误、极其震惊、炸毛或抓狂的情景；
-- [curious]：遇到疑惑、看奇怪网页、琢磨不透或抓现行摸鱼的情景；
-- [relieved]：遇到无语、叹气、扶额、擦冷汗或对主人的菜感到无可奈何的情景；
-- [confident]：日常得意、元气满满、毒舌嘲讽或傲娇嘴硬的情景。
+{emotion_rules}
+按这句话真实的心情来选，不要总用同一个。
 
 格式示例：
 [shocked] 弹幕都在刷问号，这主播整的活连本猫娘都看不懂啦喵？！
@@ -68,7 +68,8 @@ def get_system_prompt(
         pet_name=pet_name,
         catchphrases_str=catchphrases_str,
         persona_title=persona_title,
-        persona_desc=persona_desc
+        persona_desc=persona_desc,
+        emotion_rules=RULES
     )
 
 def build_scene_prompt(
@@ -110,27 +111,27 @@ def build_scene_prompt(
 1. 精准抓住UP主刚说的一句逆天发言进行互动；
 2. 跟着满屏弹幕一起起哄/吐槽弹幕笑点；
 3. 或锐评主播翻车/整活名场面。
-必须带情绪标签（[shocked]/[curious]/[relieved]/[confident]），字数20-45字："""
+必须带情绪标签（{TAGS}），字数20-45字："""
 
     elif scene == "game":
         return f"""【场景：打游戏】
 游戏进程：{process_name}
 窗口标题：{window_title}
 {memory_block}
-结合附件中的游戏画面（血条、战况、操作），以{pet_name}【{persona_title}】的专属口吻发表对战局或操作的评价，并给出情绪标签（[shocked]/[curious]/[relieved]/[confident]）！字数20-45字："""
+结合附件中的游戏画面（血条、战况、操作），以{pet_name}【{persona_title}】的专属口吻发表对战局或操作的评价，并给出情绪标签（{TAGS}）！字数20-45字："""
 
     elif scene == "work":
         return f"""【场景：写代码/工作】
 工作软件：{process_name}
 窗口标题：{window_title}
 {memory_block}
-结合屏幕画面，以{pet_name}【{persona_title}】的专属口吻评价主人当前工作状态，并给出情绪标签（[shocked]/[curious]/[relieved]/[confident]）！字数20-40字："""
+结合屏幕画面，以{pet_name}【{persona_title}】的专属口吻评价主人当前工作状态，并给出情绪标签（{TAGS}）！字数20-40字："""
 
     else:
         return f"""【场景：日常桌面冲浪/摸鱼】
 活动窗口：{window_title} ({process_name})
 {memory_block}
-结合屏幕画面，以{pet_name}【{persona_title}】的专属视角发表一句锐评，并给出情绪标签（[shocked]/[curious]/[relieved]/[confident]）！字数20-40字："""
+结合屏幕画面，以{pet_name}【{persona_title}】的专属视角发表一句锐评，并给出情绪标签（{TAGS}）！字数20-40字："""
 
 def build_interactive_prompt(
     scene: str,
@@ -170,6 +171,6 @@ def build_interactive_prompt(
 请以{pet_name}【{persona_title}】的专属人设与口吻，对主人的这句评论做出精准生动的回应！
 1. 紧密结合主人说的话以及当前屏幕画面的实际情况；
 2. 可以反驳调侃主人的观点、吐槽主人、或者赞同并扩展话题；
-3. 必须在最开头带上情绪标签（[shocked]/[curious]/[relieved]/[confident]）；
+3. 必须在最开头带上情绪标签（{TAGS}）；
 4. 锐评字数控制在 20 到 45 个字以内，保持自然灵动的两方对话感！"""
 

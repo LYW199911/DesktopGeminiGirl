@@ -41,6 +41,7 @@ from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
 from . import long_memory, quick_reply, speech_style
+from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
 def is_valid_gemini_key(key: str) -> bool:
@@ -298,7 +299,7 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                own_tag = re.compile(r"\[\s*(shocked|curious|relieved|confident|happy|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|CARRY_WINDOW)\b", re.I)
+                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|CARRY_WINDOW)\b", re.I)
                 lines = [l for l in out.splitlines()
                          if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out

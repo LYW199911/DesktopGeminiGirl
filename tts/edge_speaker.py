@@ -330,7 +330,7 @@ class EdgeSpeaker:
     def _clean_text_for_speech(self, text: str) -> str:
         # Filter markdown symbols and emotion tags like [confident], [shocked]
         import re
-        t = re.sub(r"\[(confident|curious|shocked|relieved)\]", "", text, flags=re.IGNORECASE)
+        t = re.sub(r"\[[a-zA-Z]{2,16}\]", "", text, flags=re.IGNORECASE)
         t = t.replace("*", "").replace("#", "").replace("`", "").replace("~", "")
         return t.strip()
 

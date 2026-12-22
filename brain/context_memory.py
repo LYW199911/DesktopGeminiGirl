@@ -5,6 +5,7 @@ import re
 from typing import List, Dict, Optional
 from app_paths import MEMORY_FILE
 from config_manager import ConfigManager
+from .emotions import split_emotion
 from .user_profile import without_secrets
 
 class ContextMemoryManager:
@@ -53,7 +54,7 @@ class ContextMemoryManager:
         if not text or not text.strip():
             return
         # Strip emotion tags like [shocked] so memory context is clean dialogue
-        clean_text = re.sub(r'^\s*\[[a-zA-Z]+\]\s*', '', text).strip()
+        clean_text = split_emotion(text)[1].strip()
         t_now = time.time()
         self.history.append({
             "scene": scene,

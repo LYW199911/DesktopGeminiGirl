@@ -12,6 +12,7 @@ from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, QPointF, pyqtSignal,
 from PyQt6.QtGui import QPainter, QPixmap, QColor, QFont, QCursor, QTransform, QAction, QImageReader
 
 from app_paths import ASSETS_DIR
+from brain.emotions import known
 from config_manager import ConfigManager
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.interaction_dialog import InteractionDialog
@@ -91,6 +92,9 @@ SLEEP_KEYS = ("sleep_enter", "sleep_loop", "sleep_wake")
 SIT_KEYS = ("sit_enter", "sit_loop", "sit_exit")
 PROP_KEYS = ("sign", "flag", "game", "read", "inspect", "popcorn", "fish", "tea")      # holding something
 GESTURE_KEYS = ("wave", "hips", "heart", "shy", "point", "rps", "poke", "hide", "rub_eye", "sneeze", "cry") + PROP_KEYS
+# Face she keeps while saying a line with each emotion of brain.emotions (live2d_rig.EXPRESSIONS)
+MOOD_FACES = {"happy": "glad", "confident": "smug", "curious": "curious", "shocked": "surprised",
+              "helpless": "helpless", "shy": "shy", "angry": "angry", "sad": "sad"}
 # What she can wear on her head (HagemiRig.headwear); the scarf goes with any of them
 HEADWEAR_TITLES = {"": "不戴", "headphones": "猫耳耳机", "nightcap": "星星睡帽", "hat_birthday": "生日帽", "hat_santa": "圣诞帽"}
 # Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
@@ -207,6 +211,8 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         self._syllable_t = 0.0
         self._last_gaze_cursor = None
         self._last_gaze_move_t = 0.0
+        self._mood = None               # face that goes with her line (live2d_rig.EXPRESSIONS)
+        self._mood_until = 0.0
         self._curious_reset_timer = QTimer(self)
         self._curious_reset_timer.setSingleShot(True)
         self._curious_reset_timer.timeout.connect(self._reset_curious_thinking)
@@ -546,6 +552,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         now = time.perf_counter()
         self._speak_started_at = now
         self._speak_until = now + max(0, int(duration_ms)) / 1000.0
+        self._mood_until = self._speak_until + 0.7      # her face goes with the line to its end
 
     def stop_speaking(self):
         """Immediately closes the mouth when TTS audio finishes."""
@@ -607,6 +614,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
                 and not self._is_audio_playing_fn()
             ):
                 self._speak_until = 0.0
+                self._mood_until = min(self._mood_until, now_t + 0.7)
                 rig.talk_level = 0.0
             else:
                 self._syllable_t -= dt
@@ -615,6 +623,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
                     rig.talk_level = random.choice((0.0, 0.3, 0.55, 0.8, 1.0))
         else:
             rig.talk_level = 0.0
+        rig.mood = self._mood if now_t < self._mood_until else None
         # Window motion (perched on a moving window, etc.) swings hair and tail
         pos = self.pos()
         if self._rig_last_pos is not None and dt > 0:
@@ -775,6 +784,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         self._peek_timer.stop()
         self.bubble.hide()
         self._is_sleeping_anim = True
+        self._mood_until = 0.0
         # Half the naps (with the real-time rig) use the pre-rendered curled-up sleep instead of
         # the rig's standing doze; the choice holds until she has woken up.
         self._sleep_curled = (self._rig is not None and self.idle_style == "live2d_rt"
@@ -880,7 +890,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
                 return True
             return self._flush_action_queue()
         if kind == "emotion":
-            self.set_emotion(payload)
+            self._play_emotion(payload)
             return True
         if kind == "action":
             self.set_action(payload)
@@ -894,6 +904,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
     def set_thinking(self, is_thinking: bool):
         self._api_thinking = bool(is_thinking)
         if is_thinking:
+            self._mood_until = 0.0              # on to the next line
             self._curious_reset_timer.stop()
             self._thinking_safety_timer.start(45000)
             if self._is_moving_nav() or getattr(self, "_is_peeking", False):
@@ -916,26 +927,36 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
             if not self._flush_action_queue():
                 self.set_action("idle")
 
-    def set_emotion(self, emotion: str):
+    def set_emotion(self, emotion: str, hold_ms: int = 6000):
+        """Her reaction to the line she is about to say: a move of the body now, and a face for
+        `hold_ms` or until she has finished speaking (set_speaking)."""
+        em = known(emotion)
+        self._mood = MOOD_FACES[em]
+        self._mood_until = time.perf_counter() + hold_ms / 1000.0
         if self._is_moving_nav() or getattr(self, "_is_peeking", False):
-            self._enqueue_action("emotion", emotion)
+            self._enqueue_action("emotion", em)
             return
-        em = emotion.lower()
+        self._play_emotion(em)
+
+    def _play_emotion(self, em: str):
+        """The body's part of an emotion (brain.emotions.EMOTIONS)."""
+        self._curious_reset_timer.stop()
         if em == "shocked":
-            self._curious_reset_timer.stop()
             self.set_action("shocked")
         elif em == "curious":
             self.set_action("thinking")
             self._curious_reset_timer.start(4000)
-        elif em in ["confident", "relieved"]:
-            self._curious_reset_timer.stop()
-            # Smug remarks sometimes get hands on hips, kind ones a heart, instead of always hopping
-            alt = "hips" if em == "confident" else "heart"
-            if random.random() >= 0.45 or not self.trigger_gesture(alt):
+        elif em in ("happy", "confident"):
+            # Smug remarks often get hands on hips, kind ones a heart, instead of always hopping
+            alt, often = ("hips", 0.6) if em == "confident" else ("heart", 0.45)
+            if random.random() >= often or not self.trigger_gesture(alt):
                 self.trigger_happy_reaction()
         else:
-            self._curious_reset_timer.stop()
-            self.set_action("idle")
+            # The others live mostly on her face; now and then the arms join in
+            alt, often = {"shy": ("shy", 0.7), "angry": ("hips", 0.6), "sad": ("cry", 0.35)}.get(em, (None, 0.0))
+            seated = self._sit_state is not None        # (there a gesture is only a face, and she has that)
+            if seated or random.random() >= often or not self.trigger_gesture(alt):
+                self.set_action("idle")
 
     def cycle_next_outfit(self):
         # Whole actions only, no halves such as landing or standing up
@@ -1646,9 +1667,9 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         if do == "happy":
             self.trigger_happy_reaction()
         elif do == "shocked":
-            self.set_emotion("shocked")
+            self._play_emotion("shocked")
         elif do == "think":
-            self.set_emotion("curious")
+            self._play_emotion("curious")
         elif do in GESTURE_KEYS:
             if not self.trigger_gesture(do, look.x() if look is not None else None, getattr(self, "_intent_text", None)):
                 if do not in ("wave", "heart", "hips"):

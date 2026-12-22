@@ -171,6 +171,17 @@ EXPRESSIONS["think"] = {"eye": None, "mouth": "pout", "brow": None}
 EXPRESSIONS["yawn"] = {"eye": None, "mouth": "o", "brow": None}
 EXPRESSIONS["asleep"] = {"eye": None, "mouth": None, "brow": None}
 EXPRESSIONS["effort"] = {"eye": None, "mouth": "pout", "brow": "angry", "sweat": 1.0}
+# Moods kept on her face for a whole line: open eyes, so that she still looks around and blinks
+EXPRESSIONS["glad"] = {"eye": None, "mouth": "smile_open", "brow": None, "blush": 0.8}
+EXPRESSIONS["smug"] = {"eye": None, "mouth": "smile_open", "brow": "up"}
+EXPRESSIONS["curious"] = {"eye": None, "mouth": "o", "brow": "up"}
+EXPRESSIONS["sad"] = {"eye": None, "mouth": "cry", "brow": "worry"}
+LID_OPEN.update({"smug": 0.64, "sad": 0.7})
+# At her usual size brows alone do not tell the moods apart: a sign by her head does, and where she looks
+MOOD_FX = {"glad": "fx_note", "smug": "fx_sparkle", "curious": "fx_question", "surprised": "fx_exclaim",
+           "helpless": "fx_sweat_drops", "angry": "fx_anger"}
+MOOD_FX_SCALE = {"fx_sweat_drops": 1.25, "fx_anger": 1.15}
+MOOD_GAZE = {"shy": (0.75, -0.5), "sad": (-0.3, -0.7)}
 EXPRESSIONS["helpless"] = {"eye": None, "mouth": "pout", "brow": "worry", "sweat": 1.0}
 VISEMES = ("a", "o", "e", "i", "u")
 
@@ -552,6 +563,8 @@ class HagemiRig:
         self.ahoge = Spring(70.0, 4.5)
         self.expression = None          # key of EXPRESSIONS, or None
         self._expr_left = -1.0          # seconds until the expression clears (<0: held)
+        self.mood = None                # key of EXPRESSIONS shown whenever nothing else is, or None
+        self._mood_fx = [None, 0.0]     # sign being shown, how far it is in
         self.viseme = "a"
         self._talk_prev = 0.0
         self.breath = 0.0
@@ -1241,6 +1254,22 @@ class HagemiRig:
         self.ear_r.v -= f * 12.0
         self.hair.v += max(-1.0, min(1.0, vy / 900.0)) * 3.0
 
+    def _add_mood(self, pz: dict, dt: float):
+        """The sign and the glance that go with `mood`, while the pose has no face of its own."""
+        mood = None if pz["expr"] or self.expression or self.pat_amt > 0.3 else self.mood
+        want = None if pz["fx"] else MOOD_FX.get(mood)
+        fx = self._mood_fx
+        if want and fx[1] <= 0.0:
+            fx[0] = want
+        fx[1] = max(0.0, min(1.0, fx[1] + (dt / 0.25 if want == fx[0] and want else -dt / 0.2)))
+        if fx[1] > 0.0:
+            k = _ease(fx[1])
+            beat = 0.07 * math.sin(self.t * 5.0)
+            pz["fx"] = pz["fx"] + [(fx[0], 735.0, 235.0 + 6.0 * math.sin(self.t * 2.2), k,
+                                    (MOOD_FX_SCALE.get(fx[0], 0.85) + beat) * (0.6 + 0.4 * k))]
+        if mood in MOOD_GAZE and pz["gaze"] is None and pz["gaze_c"] is None and self.gaze_target == (0.0, 0.0):
+            pz["gaze"] = MOOD_GAZE[mood]
+
     # ------------------------------------------------------------------ update
     def step(self, dt: float):
         dt = max(0.0, min(dt, 0.1))
@@ -1257,11 +1286,12 @@ class HagemiRig:
                 pz = _blend_pose(self._blend_from, pz, _ease(self._blend_t / self._blend_dur))
             else:
                 self._blend_from = None
+        self._add_mood(pz, dt)
         self.pose = pz
         # Drawn arms, ears, tail and seated body
-        shown = "happy" if self.pat_amt > 0.3 else (pz["expr"] or self.expression)
-        ears = pz["ears"] or ("flat" if self.pat_amt > 0.3 or shown in ("shock", "surprised")
-                              else "droop" if shown in ("worry", "shy", "cry") else None)
+        shown = "happy" if self.pat_amt > 0.3 else (pz["expr"] or self.expression or self.mood)
+        ears = pz["ears"] or ("flat" if self.pat_amt > 0.3 or shown in ("shock", "surprised", "angry")
+                              else "droop" if shown in ("worry", "shy", "cry", "sad") else None)
         self._ear_shape.step(ears if "ear_flat_R" in self.gest else None, dt, 0.16, 0.26)
         self._puff.step("puff" if (pz["puff"] or shown in ("shock", "surprised")) and "tail_puff" in self.gest else None,
                         dt, 0.12, 0.35)
@@ -1284,7 +1314,7 @@ class HagemiRig:
         self._thrust = _smooth(self._thrust, pz["thrust"], 11.0, dt)
         self._scarf.step("scarf" if self.scarf and "O:scarf" in self.gest else None, dt, 0.25, 0.2)
         # Pupils snap small fast and widen again more slowly; whole-eye overrides cross-fade
-        ex = EXPRESSIONS.get(pz["expr"] or self.expression, {})
+        ex = EXPRESSIONS.get(pz["expr"] or self.expression or self.mood, {})
         tgt = 1.0 if ex.get("iris") == "small" else 0.0
         self._iris_small_k += (tgt - self._iris_small_k) * (1.0 - math.exp(-(18.0 if tgt > self._iris_small_k else 6.0) * dt))
         ov = ex.get("eye")
@@ -1372,7 +1402,7 @@ class HagemiRig:
                 pat_amt = min(1.0, u / 0.12) * min(1.0, (1.3 - u) / 0.3)
 
         # Eyelids
-        shown = pz["expr"] or self.expression
+        shown = pz["expr"] or self.expression or self.mood
         self._lid_expr = _smooth(self._lid_expr, LID_OPEN.get(shown, 1.0), 13.0, dt)
         smile = pat_amt > 0.3 or shown == "happy"
         self._arc_k = max(0.0, min(1.0, self._arc_k + (dt if smile else -dt) / 0.2))
@@ -2177,7 +2207,7 @@ class HagemiRig:
 
         openness = min(self.lid, 1.0 - self.pat_amt)
         mouth_open = max(0.0, min(1.0, self.mouth))
-        expr = "happy" if self.pat_amt > 0.5 else (self.pose["expr"] or self.expression)
+        expr = "happy" if self.pat_amt > 0.5 else (self.pose["expr"] or self.expression or self.mood)
         happy = expr == "happy"
         o_mouth = expr in ("surprised", "yawn")
         blush = max(SIDE_BLUSH_BASE, self.pat_amt, self.blush_level, EXPRESSIONS.get(expr, {}).get("blush", 0.0))
@@ -2427,7 +2457,7 @@ class HagemiRig:
                 arm_chain(side)
 
         # v2 expression state
-        expr = EXPRESSIONS.get("happy" if happy > 0.5 else (pose["expr"] or self.expression), {})
+        expr = EXPRESSIONS.get("happy" if happy > 0.5 else (pose["expr"] or self.expression or self.mood), {})
         eye_ov = expr.get("eye")
         if eye_ov and "eye_R_" + eye_ov not in parts:
             eye_ov = None
@@ -2620,7 +2650,7 @@ class HagemiRig:
             elif pid == "mouth_closed":
                 if gest_mouth:
                     self._draw(painter, "G:" + gest_mouth, head_layer("mouth"))
-                if (pose["expr"] or self.expression) == "cry" and happy <= 0.5:
+                if (pose["expr"] or self.expression or self.mood) == "cry" and happy <= 0.5:
                     self._draw_tears(painter, head_layer("eye"))
                 if not mouth_ov:
                     self._draw(painter, pid, head_layer("mouth"), 1.0 - min(1.0, mouth_open * 3.0))
@@ -2641,7 +2671,7 @@ class HagemiRig:
             for side in ("R", "L"):
                 pid = "brow_%s_%s" % (side, expr["brow"])
                 if pid in parts:
-                    self._draw(painter, pid, head_layer("brow"), 0.5)
+                    self._draw(painter, pid, head_layer("brow"), 0.7)
         self._draw_goggles(painter, "front", head_layer("eye"), body, False)
         if slot == "top":
             self._draw_gesture(painter, base, body_t, head_t)
