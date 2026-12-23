@@ -1,8 +1,10 @@
 """Gravity for the dynamic pet.
 
-normal: let go of her in the air and she drops onto the taskbar. If she took off with the jetpack
-        she keeps hovering on it, and only walks again once she is back on the ground.
-anti:   she hovers on the jetpack wherever she is put.
+normal: let go of her in the air and she drops onto the taskbar, also while moving is locked. If
+        she took off with the jetpack she keeps hovering on it, and only walks again once she is
+        back on the ground.
+anti:   she stands wherever she is put, as if there were a floor (_aloft). When she goes somewhere
+        from up there she takes the jetpack, and at the other end she puts it away and stands again.
 
 `_air` is None (standing on something, or some navigation / carry / sit moves her), "fall" or "hover"."""
 from __future__ import annotations
@@ -14,7 +16,7 @@ from PyQt6.QtCore import QPoint
 from PyQt6.QtWidgets import QApplication
 
 MODES = ("normal", "anti")
-MODE_TITLES = {"normal": "正常重力（松手会落回地面）", "anti": "反重力（拖到哪里就悬停在哪里）"}
+MODE_TITLES = {"normal": "正常重力（松手会落回地面）", "anti": "反重力（拖到哪里就站在哪里）"}
 JET_KEYS = ("jetpack_start", "jetpack_fly", "jetpack_end")
 FEET_Y = 323.0                      # frame row her soles rest on, in every action pack and the rig
 FALL_G, FALL_MAX = 2600.0, 1900.0   # px/s^2, px/s
@@ -30,7 +32,6 @@ class GravityMixin:
         self._fall_v = 0.0
         self._fall_y = 0.0
         self._fall_from = 0
-        self._hover_mode = "normal"     # the mode she started to hover in
         self._jet_free = False          # this flight was asked for: the settings' flying switch does not matter
         self._land_t = 0.0
         self._gravity_seen = self.gravity_mode()
@@ -41,7 +42,7 @@ class GravityMixin:
 
     def set_gravity_mode(self, mode: str):
         self.config_mgr.save({"gravity_mode": mode})
-        self.show_critique("反重力启动！把我拖到哪里，我就停在哪里喵~" if mode == "anti"
+        self.show_critique("反重力启动！把我拖到哪里，我就站在哪里喵~" if mode == "anti"
                            else "重力恢复正常喵~ 松手的话我会掉下去的！", duration_ms=4000)
 
     # ---- the ground ----
@@ -58,6 +59,14 @@ class GravityMixin:
     def _on_ground(self) -> bool:
         return self.y() >= self._ground_y() - SNAP
 
+    def _aloft(self) -> bool:
+        """Anti-gravity: she stands in the middle of the air."""
+        return (self.gravity_mode() == "anti" and self._air is None and not self._perched_hwnd
+                and not self._on_ground())
+
+    def _has_footing(self) -> bool:
+        return self._air is None and bool(self._perched_hwnd or self._on_ground() or self._aloft())
+
     def _bubble_follow(self):
         if self.bubble.isVisible():
             self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
@@ -72,11 +81,21 @@ class GravityMixin:
             self.set_action("dangling")
 
     def _start_hover(self, free: bool = False):
+        """Stay up here: on the jetpack, or with anti-gravity simply standing."""
         self._nav_state = None
         self._nav_target = None
         self._nav_focus_rect = None
+        if self.gravity_mode() == "anti":
+            self._air = None
+            if self._is_sleeping_anim:
+                return
+            if self.current_action_key == "jetpack_fly" and self.actions.get("jetpack_end"):
+                self._nav_state = "jetpack_end"     # puts the jetpack away first
+                self.set_action("jetpack_end")
+            else:
+                self.set_action("idle")
+            return
         self._air = "hover"
-        self._hover_mode = self.gravity_mode()
         self._jet_free = free
         self._fly_v = (0.0, 0.0)
         if not self._is_sleeping_anim:
@@ -94,7 +113,7 @@ class GravityMixin:
 
     def _settle(self) -> bool:
         """Nothing else moves her: stand if there is ground under her, else fall or hover.
-        True while she is in the air."""
+        True while she is in the air or still putting the jetpack away."""
         if self._air == "hover":
             if not self._is_sleeping_anim:
                 self.set_action("jetpack_fly")
@@ -102,18 +121,19 @@ class GravityMixin:
         if self._air == "fall":
             return True
         gap = self._ground_y() - self.y()
-        locked = self._move_locked
         anti = self.gravity_mode() == "anti"
         if (abs(gap) if anti else gap) <= SNAP:
-            if gap and not locked:
+            if gap and not (anti and self._move_locked):
                 self.move(self.x(), self.y() + gap)
             if self.current_action_key == "jetpack_fly":
                 self.set_action("idle")
             return False
-        if anti or (self.current_action_key in JET_KEYS and not self._is_sleeping_anim):
+        if anti:
+            if self.current_action_key != "jetpack_fly" or self._is_sleeping_anim:
+                return False            # she stands where she was put
             self._start_hover()
-        elif locked:
-            return False                # movement is locked: she stays where she was put
+        elif self.current_action_key in JET_KEYS and not self._is_sleeping_anim:
+            self._start_hover()
         else:
             self._start_fall()
         return True
@@ -133,13 +153,15 @@ class GravityMixin:
         if mode != self._gravity_seen:
             self._gravity_seen = mode
             self._gravity_changed(mode)
+        if self._nav_state == "jetpack_end" and self._nav_target is None and self.current_action_key != "jetpack_end":
+            self._nav_state = None          # something else played before the jetpack was away
         if (self._nav_state or self._carry_state or self._is_peeking or self._sit_state is not None
                 or self._perched_hwnd or self.current_action_key == "push_end"):
             return
         if self._air is None:
             self._settle()
         elif self._air == "hover" and mode == "normal":
-            if self._hover_mode == "anti" or self._is_sleeping_anim:
+            if self._is_sleeping_anim:
                 self._start_fall()
             elif not fly_on and not self._jet_free and not self._move_locked:
                 self.land()             # flying was switched off, or she only had it to carry a window
@@ -179,20 +201,23 @@ class GravityMixin:
                 self.land()
         elif self._air == "hover":
             if mode == "anti":
-                self._hover_mode = mode
+                self._start_hover()     # (puts the jetpack away and stands there)
+        elif mode == "normal" and self._sit_state is not None and self._sit_state["edge"] == "floor":
+            if not self._on_ground() and not self._perched_hwnd:
+                self._sit_state["until"] = 0.0      # nothing under her any more: up, and down she goes
         elif mode == "anti" and self._free_to_take_off() and self._on_ground():
             self.take_off()             # show her what it does
 
     # ---- asked for from the menu ----
     def is_flying(self) -> bool:
-        return self._air == "hover" or self._nav_state in ("jetpack_start", "jetpack_fly")
+        return self._air == "hover" or self._nav_state in ("jetpack_start", "jetpack_fly") or self._aloft()
 
     def _free_to_take_off(self) -> bool:
         return not (self._move_locked or self.is_dragging or self._is_sleeping_anim or self._is_peeking
                     or self._carry_state or self._sit_state is not None or self._is_moving_nav() or self._air)
 
     def take_off(self) -> bool:
-        """Rise from where she stands and hover there."""
+        """Rise from where she stands and stay up there."""
         if not self._free_to_take_off():
             return False
         mid = QPoint(self.x() + self.width() // 2, self.y() + self.height() // 2)
@@ -207,15 +232,17 @@ class GravityMixin:
             self.request_pose("take_off")
         elif self._move_locked:
             self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
-        elif self._nav_state == "jetpack_start":
+        elif self._nav_state == "jetpack_start" and self._on_ground():
             self._nav_target = (self.x(), self._ground_y())     # not off the ground yet
         else:
             self.land()
 
     def land(self) -> bool:
         """Fly down to the ground under her."""
-        if self._move_locked or not (self._air == "hover" or self._nav_state == "jetpack_fly"):
+        if self._move_locked or not self.is_flying() or self.is_dragging or self._is_sleeping_anim:
             return False
+        if self._sit_state is not None:
+            return self.request_pose("land")        # gets up first
         self._sit_nav = None
         self.move_to_focus(self.x(), self._ground_y(), fly=True, free=True)
         return True

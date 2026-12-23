@@ -1020,7 +1020,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         return True
 
     def request_pose(self, key: str) -> bool:
-        """A pose the user picked from the menu (GESTURE_KEYS, FLOOR_SITS or "take_off"). If she is
+        """A pose the user picked from the menu (GESTURE_KEYS, FLOOR_SITS, "take_off" or "land"). If she is
         sitting, asleep, peeking or on her way somewhere, she finishes that first and then does it."""
         sitting = self._sit_state is not None
         if self._move_locked and (key == "take_off" or self._air == "hover"):
@@ -1046,10 +1046,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             return True
         if key == "take_off":
             return self.take_off()
+        if key == "land":
+            return self.land()
         if key in FLOOR_SITS:
-            if getattr(self, "_move_locked", False):
-                self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能坐下喵~", duration_ms=4000)
-                return False
             return self.trigger_floor_sit(announce=True, style=key)
         return self.trigger_gesture(key)
 
@@ -1368,7 +1367,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                     dx, dy = tgt[0] - self.x(), tgt[1] - self.y()
                     if abs(dy) > 6 and not fly_on:
                         continue           # only the jetpack gets her up or down to a window edge
-                    if abs(dy) <= 6 and abs(dx) > 12 and not (fly_on if self._air else walk_on):
+                    if abs(dy) <= 6 and abs(dx) > 12 and not (fly_on if self._air or self._aloft() else walk_on):
                         continue
                     weight = (3.0 if rank == 0 else 1.0) * (1.6 if edge == "top" else 1.0)
                     spots.append((weight / (1.0 + rank), win, edge, rel, tgt))
@@ -1397,7 +1396,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
     def trigger_floor_sit(self, announce: bool = False, style: Optional[str] = None) -> bool:
         """Sit down where she stands on the ground for a while. `style`: a FLOOR_SITS key (legs
         stretched out, typing on a laptop, hugging her knees), or None to pick one."""
-        if (getattr(self, "_move_locked", False) or self.is_dragging or self._is_sleeping_anim or self._is_peeking
+        if (self.is_dragging or self._is_sleeping_anim or self._is_peeking
                 or self._carry_state or self._sit_state is not None or self._is_moving_nav() or self._air):
             return False
         if not self._rig_handles("sit_loop"):
@@ -1566,8 +1565,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             QTimer.singleShot(self.INTENT_MOVE_DELAY_MS, lambda: self._run_intent(go, do, pt))
 
     def _intent_blocked(self) -> bool:
-        return bool(self.is_dragging or self._is_sleeping_anim or self._carry_state
-                    or getattr(self, "_move_locked", False) or not self.isVisible())
+        """(「禁止移动」 keeps her in her place, but what she can do there she does)"""
+        return bool(self.is_dragging or self._is_sleeping_anim or self._carry_state or not self.isVisible())
 
     def _run_intent(self, go, do, look, retried: bool = False):
         if self._intent_blocked():
@@ -1583,7 +1582,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             go = "left" if self.x() + self.width() / 2.0 < geom.x() + geom.width() / 2.0 else "right"
             if not (walk_on or fly_on):
                 go = None
-        moving = go is not None and go != "window" and (fly_on if self._air else walk_on or fly_on)
+        up = self._air == "hover" or self._aloft()       # from there she can only fly
+        moving = go is not None and go != "window" and (fly_on if up else walk_on or fly_on)
         if (moving or go == "window") and self._is_peeking:
             return                                   # she comes out when clicked or when the timer ends
         if moving and self._sit_state is not None:
@@ -1625,7 +1625,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             ty = max(geom.y() + 12, min(bottom_y, ty))
             if not fly_on and abs(ty - self.y()) >= 6:
                 ty = self.y()                        # walking only: she keeps to the level she is on
-            if not walk_on and abs(ty - self.y()) < 140:
+            if not walk_on and not up and abs(ty - self.y()) < 140:
                 tx = self.x() if abs(ty - self.y()) < 6 else tx
             if abs(tx - self.x()) > 12 or abs(ty - self.y()) > 6:
                 if do:
@@ -1653,17 +1653,15 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                     return False
                 self.trigger_happy_reaction()
         elif do in ("work", "hug"):
-            on_floor = self._on_ground()
-            if not on_floor or not self.trigger_floor_sit(style="floor_laptop" if do == "work" else "floor_hug"):
+            if not self._has_footing() or not self.trigger_floor_sit(style="floor_laptop" if do == "work" else "floor_hug"):
                 return False
         elif do == "sit":
             if self._sit_state is not None:
                 return False
-            on_floor = self._on_ground()
-            if not self.trigger_window_sit() and not (on_floor and self.trigger_floor_sit()):
+            if not self.trigger_window_sit() and not (self._has_footing() and self.trigger_floor_sit()):
                 return False
         elif do == "peek":
-            if self._is_peeking or self._sit_state is not None or self._is_moving_nav():
+            if self._is_peeking or self._sit_state is not None or self._is_moving_nav() or self._move_locked:
                 return False
             screen_obj = self.screen() or QApplication.primaryScreen()
             if not screen_obj:
@@ -1688,8 +1686,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             return
         flying = (self._air == "hover" or self._nav_state == "jetpack_fly"
                   or (self.current_action_key in JET_KEYS and not self._on_ground()))
+        aloft = not flying and self._aloft()        # standing in the air: she takes off to go anywhere
         if self._sit_state is not None or self._air == "fall" or (
-                flying and not free and not self.config_mgr.move_modes()[1]):
+                (flying or aloft) and not free and not self.config_mgr.move_modes()[1]):
             # Sitting on a window edge, falling, or hovering with flying switched off: she stays
             # put and looks from where she is
             if focus_rect is not None:
@@ -1697,7 +1696,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             return
         dx = target_x - self.x()
         dy = target_y - self.y()
-        if (flying or fly or abs(dy) >= 140) and self._sit_nav is None:
+        if (flying or aloft or fly or abs(dy) >= 140) and self._sit_nav is None:
             ground = self._ground_y()
             if ground - 60 < target_y < ground:     # that close to the ground she lands on it
                 target_y = ground
@@ -1709,7 +1708,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         if abs(dx) > 4:
             self._facing_left = dx < 0
 
-        if flying or abs(dy) >= 140 or (fly and abs(dy) > 6):
+        if flying or abs(dy) >= 140 or (fly and abs(dy) > 6) or (aloft and max(abs(dx), abs(dy)) > 12):
             self._perched_hwnd = 0              # flying off the window she was standing on
             self._air = None
             self._jet_free = free
@@ -1799,7 +1798,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                     if was_push and self.actions.get("push_end"):
                         self.set_action("push_end")
                     else:
-                        if not was_push and not self._on_ground():
+                        if not was_push and not self._on_ground() and self.gravity_mode() == "normal":
                             self._start_hover()     # still up there on the jetpack
                         self.trigger_happy_reaction()
         elif self._perched_hwnd and not self.is_dragging and not self._nav_state and not getattr(self, "_is_peeking", False):
@@ -1840,7 +1839,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                 dist = math.hypot(dx, dy)
                 if dist <= 3.5:
                     self.move(tx, ty)
-                    if self._sit_nav is not None or self._on_ground():
+                    if self._sit_nav is not None or self._on_ground() or self.gravity_mode() == "anti":
                         self._nav_state = "jetpack_end"
                         self.set_action("jetpack_end")
                     else:                           # up in the air: she stays on the jetpack
@@ -1895,7 +1894,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                         bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                         self.bubble.move(bx, by)
         # Occasional wandering: mostly standing still (idle), occasionally strolling or flying to a focus spot
-        elif not self._carry_state and not getattr(self, "_is_sleeping_anim", False) and not getattr(self, "_is_peeking", False) and self._air != "fall" and (fly_on if self._air else walk_on or fly_on) and not self.is_dragging and (
+        elif not self._carry_state and not getattr(self, "_is_sleeping_anim", False) and not getattr(self, "_is_peeking", False) and self._air != "fall" and (fly_on if self._air or self._aloft() else walk_on or fly_on) and not self.is_dragging and (
                 self._air or self.current_action_key in ("idle", "walk", "walk_slow", "ninja_run")):
             if self._wander_pause_ticks > 0:
                 self._wander_pause_ticks -= 1
@@ -1910,7 +1909,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                         if win_interact_on and random.random() < 0.2 and self.trigger_window_sit():
                             pass
                         # ...or just sit down on the ground for a bit, legs out in front
-                        elif self.y() >= bottom_y - 8 and random.random() < 0.15 and self.trigger_floor_sit():
+                        elif (self.y() >= bottom_y - 8 or self._aloft()) and random.random() < 0.15 and self.trigger_floor_sit():
                             pass
                         # Occasionally push/nudge active window if opt-in window_carry_enabled is on
                         elif win_interact_on and win_carry_on and random.random() < 0.18 and self.trigger_window_push():
@@ -2074,9 +2073,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self._press_global_pos = event.globalPosition().toPoint()
             self._moved_while_pressed = False
             self.is_dragging = True
-            if self._nav_state == "jetpack_fly":
+            if self._nav_state == "jetpack_fly" and self.gravity_mode() == "normal":
                 self._air = "hover"             # a click in mid-flight: she stops there
-                self._hover_mode = self.gravity_mode()
             self._nav_state = None
             self._nav_target = None
             self._nav_focus_rect = None

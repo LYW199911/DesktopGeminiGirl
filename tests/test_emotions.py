@@ -83,7 +83,7 @@ class Shown(test_gravity.Gravity):
         self.assertIsNone(p._rig.mood)
 
     def test_in_the_air(self):
-        p = self.pet(gravity_mode="anti")
+        p = self.pet()
         p.request_flight(True)
         self.steps(p, 900, lambda: p._air == "hover")
         for e in EMOTIONS:

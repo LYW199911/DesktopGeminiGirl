@@ -108,6 +108,8 @@ def intent_prompt(with_screenshot: bool, can_walk: bool, can_fly: bool, window_f
         acts.insert(acts.index("shy") + 1, "point")
     if can_push:
         acts.insert(4, "push")
+    if not (can_walk or can_fly):               # 「禁止移动」: only what she can do where she is
+        acts = [a for a in acts if a not in ("peek", "push")]
     lines = [
         "【桌面行动意图（可选）】",
         "你在桌面上有一个可以走动的身体。说完这句话后你想看哪里、去哪里、做什么，由你自己决定，"
