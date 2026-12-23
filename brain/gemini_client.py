@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import subprocess
 import sys
+import threading
 
 IS_WIN = sys.platform == "win32"
 CREATE_NO_WINDOW = 0x08000000 if IS_WIN else 0
@@ -28,6 +29,16 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
             return r
         print(f"[GeminiEngine] server busy ({r.status_code}), retrying in {wait:.0f}s", flush=True)
         time.sleep(wait)
+
+
+_verbatim = threading.local()       # .on: this thread asks for code, which must come back as it was written
+
+
+def _tidy(text: str) -> str:
+    """Her line without quotation marks around or in it."""
+    if getattr(_verbatim, "on", False):
+        return text.strip()
+    return text.replace('"', '').replace('“', '').replace('”', '').strip()
 
 
 def _gemini_config(model: str, temperature: float) -> dict:
@@ -73,7 +84,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import desktop_want, long_memory, quick_reply, speech_style
+from . import code_ideas, desktop_want, long_memory, quick_reply, speech_style
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -239,6 +250,11 @@ class AntigravityEngineHelper:
         quick: bool = False
     ) -> str:
         """quick: think little, for the pet's own short lines."""
+        if getattr(_verbatim, "on", False):         # someone's code goes only to the way that has no tools and keeps line breaks
+            if not (self._agy_bin and os.path.exists(self._agy_bin)):
+                raise RuntimeError("未检测到已安装的 Antigravity (agy) 命令行。")
+            return self.session.ask(self._agy_bin, model, f"【系统人设与角色准则】\n{sys_prompt}\n\n{user_prompt}", image_b64, timeout, quick)
+
         # 1. 优先尝试使用官方 google-antigravity Python SDK
         try:
             import asyncio
@@ -759,7 +775,7 @@ class GeminiCritiqueEngine:
                 and self.config_mgr.get("dev_agent_permission_level", "observe_only") != "observe_only")
 
     def _append_dev_agent_prompt(self, sys_prompt: str, scene: str = "", with_screenshot: bool = False,
-                                 wish: bool = False) -> str:
+                                 wish: bool = False, title: str = "") -> str:
         """wish: she is looking around by herself, and may say what she would like to open."""
         if not self._dev_agent_on():
             return sys_prompt
@@ -770,6 +786,8 @@ class GeminiCritiqueEngine:
             lines.append("- 若你想调皮地扛起/挪动当前非最大化窗口，可在回复末尾附带 `[CARRY_WINDOW]`（仅在互动有趣时偶尔使用）。")
         if len(lines) == 1:
             lines = []
+        if wish and self.config_mgr.get("code_ideas_enabled", False) and self.config_mgr.get("code_folder", "") and (scene == "work" or code_ideas.code_in_title(title)):
+            lines.append(code_ideas.OFFER_PROMPT)
         if scene == "game":
             lines.append(desktop_want.GAME_PROMPT)
         elif wish and with_screenshot and self.may_click():
@@ -846,6 +864,38 @@ class GeminiCritiqueEngine:
         spot = desktop_want.parse_tags(text)[1].get("point")
         return spot[:2] if spot else None
 
+    def suggest_code(self, folder: str, title: str = "", words: str = "", avoid=()):
+        """What she would change in the user's code: (code_ideas.Idea or None, why not).
+        Not for the GUI thread."""
+        path = code_ideas.pick_file(folder, title, words)
+        source = code_ideas.read(path, folder) if path else None
+        if source is None:
+            return None, "那个文件夹里没找到能看的代码"
+        if code_ideas.unsaved(title, path):
+            return None, f"{source.name} 还没保存，主人先保存一下"
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return None, "还没有填 API Key"
+        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
+        sys_prompt = self._persona_prompt(pet_name)
+        first, code = code_ideas.excerpt(source, words)
+        call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
+                "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
+        why = ""
+        for _ in range(2):
+            _verbatim.on = True
+            try:
+                text = call(sys_prompt, code_ideas.prompt(source, first, code, words, avoid, why), None, pet_name)
+            finally:
+                _verbatim.on = False
+            if speech_style.is_failure(text) or text.startswith("[curious] 喵？"):
+                return None, "没连上 AI，等会儿再试"
+            idea, why = code_ideas.parse(source, text)
+            if idea:
+                said = strip_intent(desktop_want.strip_tags(quick_reply.strip_replies(idea.line)))
+                return idea._replace(line=said), ""
+            self.logger.warning(f"她对 {source.name} 的改法没法用：{why}。")
+        return None, "想出来的改法不能用"
+
     def generate_critique(
         self,
         scene: str,
@@ -876,7 +926,7 @@ class GeminiCritiqueEngine:
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         watching = self._watching_prompt(window_title)
-        sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64), wish=not (watching or opened))
+        sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64), wish=not (watching or opened), title=window_title)
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         recent = speech_style.pet_lines(self.context_memory.history)
         extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), keep=taught)]
@@ -1023,7 +1073,7 @@ class GeminiCritiqueEngine:
                 quick=quick
             )
             if text:
-                text = text.replace('"', '').replace('“', '').replace('”', '').strip()
+                text = _tidy(text)
                 try:
                     from brain.token_tracker import TokenTracker
                     est_in = int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0)
@@ -1060,7 +1110,7 @@ class GeminiCritiqueEngine:
         candidates = result.get("candidates") or [{}]
         parts = (candidates[0].get("content") or {}).get("parts") or []
         text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
-        text = text.replace('"', '').replace('“', '').replace('”', '').strip()
+        text = _tidy(text)
         try:
             from brain.token_tracker import TokenTracker
             um = result.get("usageMetadata") or {}
@@ -1229,7 +1279,7 @@ class GeminiCritiqueEngine:
             "model": self.model,
             "messages": messages,
             "temperature": float(self.config_mgr.get("temperature", 0.88)),
-            "max_tokens": 1500
+            "max_tokens": 4000 if getattr(_verbatim, "on", False) else 1500
         }
 
         try:
@@ -1239,7 +1289,7 @@ class GeminiCritiqueEngine:
                 choices = result.get("choices", [])
                 if choices:
                     text = ((choices[0].get("message") or {}).get("content") or "").strip()
-                    text = text.replace('"', '').replace('“', '').replace('”', '').strip()
+                    text = _tidy(text)
                     try:
                         from brain.token_tracker import TokenTracker
                         u = result.get("usage", {})

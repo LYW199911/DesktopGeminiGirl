@@ -44,6 +44,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
+    "code_ideas_enabled": False,      # brain/code_ideas.py: off, and not in the settings
+    "code_folder": "",                # the project whose code she may read, and change after a yes to each change
     "window_interaction_enabled": False,
     "window_carry_enabled": False,
     "ai_intent_enabled": True,        # the model chooses where she looks / goes / what she does

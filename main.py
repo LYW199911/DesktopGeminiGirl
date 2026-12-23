@@ -10,6 +10,7 @@ import os
 import sys
 import io
 import gc
+import random
 import threading
 import time
 import ctypes
@@ -26,11 +27,11 @@ import antigravity_watch
 if antigravity_watch.FLAG in sys.argv:       # waits for Antigravity, without loading Qt
     sys.exit(antigravity_watch.run())
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QFileDialog
 from PyQt6.QtCore import QObject, QPoint, pyqtSignal, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication
 
-from app_paths import BASE_DIR, ASSETS_DIR, ICON_PATH
+from app_paths import BASE_DIR, ASSETS_DIR, ICON_PATH, USER_DATA_DIR
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from brain.gemini_client import GeminiCritiqueEngine
@@ -40,7 +41,7 @@ from perception.window_tracker import front_window_info, get_foreground_window_i
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import desktop_want
+from brain import code_ideas, desktop_want
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -53,6 +54,7 @@ from ui.dynamic_pet_widget import DynamicDesktopPetWidget
 from ui.screen_pointer_overlay import ScreenPointerOverlay
 from ui.tray_icon import DesktopPetTray
 from ui.settings_window import SettingsWindow
+from ui import code_idea_dialog
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
 from perception import desktop_items
@@ -87,6 +89,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     speech_started = pyqtSignal(int)
     voice_toggle_requested = pyqtSignal()
     voice_result_ready = pyqtSignal(bool, str)
+    code_idea_ready = pyqtSignal(object, str)        # code_ideas.Idea or None, why not
     opened_on_desktop = pyqtSignal(str, object)      # its name, the window that was in front before
 
     def __init__(self, pet_widget, tray: DesktopPetTray, settings_win: SettingsWindow, pet_mode: str = "dynamic"):
@@ -144,12 +147,17 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._want = None                       # desktop_want.Want: what she would like to open
         self._opened_turn = 0                  # goes up with every new click or word of the user: older openings are not looked at
         self._desktop_shot = None              # the things on the desktop that her next answer may open
+        self._code_dialog = None               # her suggestion for the user's code, while it is being looked at
+        self._code_edit = None                 # code_ideas.Edit: the last one the user agreed to
+        self._code_refused = []                # what she said about those the user did not want
+        self._code_words, self._code_at = "", 0.0
         self._danmu_asked = None              # (when, sends it): the bullet comment she proposed
         self._click_shot = None                 # the screenshot sent with the user's words, if she may click on it
 
         # Connect controller signals
         self.critique_ready.connect(self._on_critique_ready)
         self.opened_on_desktop.connect(self._wait_for_opened)
+        self.code_idea_ready.connect(self._on_code_idea)
         self.idle_thought_ready.connect(self._on_idle_thought_ready)
         self.speech_started.connect(self._on_speech_started)
         self._init_voice_input()
@@ -263,6 +271,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         elif action == "abort_all":
             self.desktop_actor.stop()
             self.click_consent.cancel()
+            if self._code_dialog:
+                self._code_dialog.finish(code_idea_dialog.NO)
             self.pointer_overlay.clear()
             if hasattr(self.pet, "abort_dev_actions"):
                 self.pet.abort_dev_actions()
@@ -937,6 +947,118 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    # ---- What she would change in the user's code (brain/code_ideas.py) ----
+    CODE_TALK_SECONDS = 600.0
+
+    def _wants_code_review(self, comment: str, info: dict) -> bool:
+        coding = info.get("scene") == "work" or code_ideas.code_in_title(info.get("title", "")) or time.time() - self._code_at < self.CODE_TALK_SECONDS
+        return (bool(self.config_mgr.get("code_ideas_enabled", False)) and self.engine._dev_agent_on()
+                and code_ideas.asks_review(comment, coding))
+
+    def _answered_about_code(self, comment: str) -> bool:
+        """These words answer her open suggestion, or take the last one back."""
+        if self._code_dialog:
+            answer = code_ideas.answer_to_idea(comment)
+            if answer:
+                self._code_dialog.finish(answer)
+                return True
+        elif self._code_edit and time.time() - self._code_at < 3600 and code_ideas.asks_undo(comment):
+            self._undo_code()
+            return True
+        return False
+
+    def _review_code(self, comment: str, info: dict, seq: int):
+        """Runs with _is_analyzing set for `seq`; ends in code_idea_ready."""
+        folder = self.config_mgr.get("code_folder", "") or ""
+        if not os.path.isdir(folder):
+            self._is_analyzing = False
+            self._analyze_watchdog.stop()
+            self._set_pet_thinking(False)
+            self._ask_code_folder(comment)
+            return
+        if self._code_dialog:
+            self._code_dialog.finish(code_idea_dialog.NO)
+        self._code_words, self._code_at = comment, time.time()
+        self._analyze_watchdog.start((max(self.engine.timeout, 60) * 2 + 15) * 1000)
+        avoid = tuple(self._code_refused[-5:])
+
+        def worker():
+            try:
+                idea, why = self.engine.suggest_code(folder, info.get("title", ""), comment, avoid)
+            except Exception as e:
+                self.logger.error(f"锐评代码出错: {e}")
+                idea, why = None, "出了点问题"
+            if seq == self._analyze_seq:
+                self._is_analyzing = False
+                self.code_idea_ready.emit(idea, why)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _ask_code_folder(self, comment: str):
+        def answered(yes):
+            if not yes:
+                return
+            folder = QFileDialog.getExistingDirectory(None, "选择让她看代码的项目文件夹")
+            if folder:
+                self.config_mgr.save({"code_folder": folder})
+                self.logger.info(f"主人让她看这个文件夹里的代码：{folder}")
+                self.handle_user_reply(comment)
+        self._on_critique_ready("[excited] 想听本喵锐评代码？先告诉我看哪个项目文件夹喵！")
+        self.click_consent.start("选一个项目文件夹，她只读那里面的代码，看的那段会发给您选的 AI", self.pet.geometry().center(), True, answered,
+                                 yes="选文件夹", seconds=40)
+
+    def _on_code_idea(self, idea, why: str):
+        if idea is None:
+            self.logger.warning(f"这次没有给出改法：{why}。")
+            self._on_critique_ready(f"[helpless] 唔，这次没改成喵，{why}~")
+            return
+        if self.desktop_actor.stopped:
+            self._on_critique_ready("[helpless] 已经紧急停止啦，恢复以后本喵再说喵~")
+            return
+        self._on_critique_ready(idea.line)
+        shown = idea._replace(line=split_emotion(idea.line)[1])
+        self.logger.info(f"她想改 {idea.source.name} 第 {idea.start + 1} 行起的 {len(idea.old)} 行，等主人看对比。")
+        self._code_dialog = code_idea_dialog.CodeIdeaDialog(shown, lambda answer: self._answer_code_idea(shown, answer),
+                                                            self.pet.geometry().center())
+        self._code_dialog.show()
+        self._code_dialog.raise_()
+
+    CODE_REFUSED = ("[angry] 哼！不改就不改，你会后悔的喵！", "[sad] 本喵想了好久的说…行吧，留着你的旧代码喵。",
+                    "[smirk] 这次放过它，本喵记住这一行了喵~", "[helpless] 不懂猫的审美，没救了喵~")
+
+    def _answer_code_idea(self, idea, answer: str):
+        self._code_dialog, self._code_at = None, time.time()
+        if answer != code_idea_dialog.YES:
+            self._code_refused = (self._code_refused + [f"{idea.source.name}：{idea.line}"[:120]])[-5:]
+            self.logger.info(f"主人没有同意改 {idea.source.name}。")
+            if answer == code_idea_dialog.OTHER:
+                self.handle_user_reply(self._code_words)
+            elif not self.desktop_actor.stopped:
+                self._on_critique_ready(random.choice(self.CODE_REFUSED))
+            return
+        edit, why = code_ideas.apply(idea, self.config_mgr.get("code_folder", "") or "", os.path.join(USER_DATA_DIR, "code_backups"))
+        if edit is None:
+            self.logger.warning(f"没有改 {idea.source.name}：{why}。")
+            self._on_critique_ready(f"[helpless] 欸，没改成喵，{why}…")
+            return
+        self._code_edit = edit
+        self.logger.info(f"主人同意了，已改 {edit.name}；原来的备份在 {edit.backup}")
+        self._on_critique_ready("[excited] 改好啦喵！后悔的话说一声「改回来」~")
+        self.click_consent.start(f"已经改了 {os.path.basename(edit.path)}，要改回来吗？", self.pet.geometry().center(), True,
+                                 lambda yes: self._undo_code() if yes else None, yes="改回来", seconds=20)
+
+    def _undo_code(self):
+        edit, why = self._code_edit, "没有可以改回来的"
+        if edit:
+            why = code_ideas.undo(edit)
+        if why:
+            self.logger.warning(f"没有改回来：{why}。" + (f"原来的备份在 {edit.backup}" if edit else ""))
+            self._on_critique_ready(f"[helpless] 改不回来喵，{why}，原来的备份在 code_backups 文件夹里~")
+            return
+        self._code_edit = None
+        self.click_consent.cancel()
+        self.logger.info(f"已把 {edit.name} 改回原样。")
+        self._on_critique_ready("[sad] 改回去了喵…明明本喵的更可爱。")
+
     REPLY_TO_SECONDS = 600.0      # a reply this soon after her last line is about that line
 
     def _danmu_said_yes(self, comment: str) -> bool:
@@ -950,7 +1072,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         return True
 
     def handle_user_reply(self, user_comment: str, context: dict = None):
-        if self._danmu_said_yes(user_comment):
+        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment):
             return
         if self._is_analyzing and not self._auto_task:
             self.logger.info("她还在想上一句，这条回复先跳过。")
@@ -968,6 +1090,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if info.get("is_self", False):
             info["scene"] = "general"
         self.logger.info(f"主人回复互动: \"{without_secrets(user_comment)}\"")
+        if self._wants_code_review(user_comment, info):
+            self._review_code(user_comment, info, seq)
+            return
         self.rate_limiter.user_engaged()
         self._opened_turn += 1
         self._intent_region = self._click_shot = self._desktop_shot = None
