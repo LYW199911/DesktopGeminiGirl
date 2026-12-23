@@ -26,7 +26,7 @@ class List(unittest.TestCase):
         for word in ("shutdown", "restart", "reboot", "logoff", "sign_out", "hibernate", "关机", "重启", "注销", "清空", "卸载", "删除", "cmd", "powershell", "regedit"):
             self.assertNotIn(word, everything)
         for a in sa.ACTIONS.values():
-            self.assertIn(a.how, ("keys", "open", "window", "volume", "mic", "brightness", "radio", "theme", "lock"))
+            self.assertIn(a.how, ("keys", "open", "window", "volume", "mic", "brightness", "radio", "theme", "lock", "output"))
             if a.how == "keys":
                 self.assertFalse(sa.ALT in a.what, a)               # Alt+F4 and the like
         self.assertEqual(len(sa.ACTIONS), sum(len(g) for g in sa.GROUPS.values()))
@@ -61,6 +61,12 @@ class Words(unittest.TestCase):
         self.assertTrue(dw.only_system("帮我调高音量") and dw.only_system("打开蓝牙"))
         self.assertFalse(dw.only_system("把这个视频全屏") or dw.only_system("点一下设置") or dw.only_system("那你看看"))
 
+    def test_device_names_are_only_sent_when_asked_about(self):
+        for s in ("声音切到耳机", "用显示器放声音", "把输出换成扬声器", "声音从屏幕出来"):
+            self.assertTrue(dw.about_output(s) and dw.about_system(s), s)
+        for s in ("音量大一点", "打开蓝牙", "屏幕亮一点", "晚安"):
+            self.assertFalse(dw.about_output(s), s)
+
     def test_tags(self):
         text, tags = dw.parse_tags("去啦喵！[SYS: volume_set=30] 【SYS：bluetooth_on】")
         self.assertEqual((text, sa.pick(tags["sys"])), ("去啦喵！", [("volume_set", 30), ("bluetooth_on", None)]))
@@ -87,6 +93,29 @@ class Doing(unittest.TestCase):
         with mock.patch.object(sa, "_monitors", return_value=[]), mock.patch.object(sa, "_powershell", return_value="") as shell:
             self.assertIn("按钮", self.run_it("brightness_set", 30))
             self.assertIn("30", shell.call_args.args[0])
+
+    def test_sound_output(self):
+        def out(now):
+            return [sa.Output(n, k, n[:3], n[:3] == now) for n, k in (("CABLE Input (Virtual Cable)", "虚拟声卡"), ("G435 (Gaming Headset)", "耳机"),
+                                                                     ("DELL S2721DS (HD Audio)", "显示器或电视"), ("扬声器 (Realtek)", "扬声器"),
+                                                                     ("DELL U2720Q (HD Audio)", "显示器或电视"))]
+        find = lambda name: getattr(sa.find_output(out("G43"), name), "name", None)
+        self.assertEqual([find(n) for n in ("g435", "耳机", "扬声器")], ["G435 (Gaming Headset)", "G435 (Gaming Headset)", "扬声器 (Realtek)"])
+        self.assertEqual([find(n) for n in ("DELL", "显示器", "", "索尼")], [None] * 4)            # which one is not clear
+        self.assertEqual(sa.pick([("audio_output", " 「G435」"), ("audio_output", "x"), ("audio_output", "")]), [("audio_output", "G435")])
+        self.assertEqual(sa.title("audio_output", "G435"), "把声音切到「G435」")
+        self.assertEqual(sa.judge("audio_output", "trusted_auto")[0], "now")
+        with mock.patch.object(sa, "_use_output") as use:
+            with mock.patch.object(sa, "outputs", side_effect=[out("DEL"), out("G43")]):
+                self.assertEqual(self.run_it("audio_output", "耳机"), "")
+            use.assert_called_once_with("G43")
+            with mock.patch.object(sa, "outputs", return_value=out("DEL")):
+                self.assertIn("没有切过去", self.run_it("audio_output", "耳机"))
+                self.assertIn("没有找到", self.run_it("audio_output", "索尼"))
+            use.reset_mock()
+            with mock.patch.object(sa, "outputs", return_value=out("G43")):
+                self.assertEqual(self.run_it("audio_output", "耳机"), "")
+            use.assert_not_called()                                 # it is in use already
 
     def test_radio_says_what_happened(self):
         for got, said in (("On", ""), ("none", "没有找到"), ("Off", "没有切换成功")):

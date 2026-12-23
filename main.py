@@ -1201,7 +1201,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     may_click=bool(may_click and shot),
                     may_danmu=bool(may_danmu and shot),
                     desktop=desk["items"] if desk else (),
-                    system=(system_actions.menu(info.get("scene") == "game"), system_actions.status()) if may_system else ()
+                    system=(system_actions.menu(info.get("scene") == "game"), system_actions.status(desktop_want.about_output(user_comment))) if may_system else ()
                 )
                 if seq != self._analyze_seq:
                     return

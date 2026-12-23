@@ -42,6 +42,7 @@ _SYSTEM = re.compile(
     r"窗口|分屏|靠[左右]|任务管理器|计算器|记事本|画图|相机|摄像头|闹钟|时钟|几点|电量|浏览器|资源管理器|文件夹|回收站|控制面板|设置|勿扰|专注|免打扰|"
     r"电源|存储|空间|壁纸|任务栏|应用|启动项|鼠标|输入法|打印机|更新|关机|重启|睡眠|休眠|注销|电脑|"
     r"\b(?:volume|mute|unmute|brightness|bluetooth|start menu|dark mode|light mode|screenshot|task manager|calculator|settings|lock|minimi[sz]e|maximi[sz]e|louder|quieter|next song)\b", re.I)
+_OUTPUT = re.compile(r"耳机|耳麦|音箱|音响|喇叭|扬声器|外放|声卡|输出|(?:声音|音频).{0,8}(?:显示器|屏幕|电视|切|换|放到|哪)|(?:显示器|屏幕|电视).{0,3}(?:放|出|播).{0,2}声|切到|换到|用.{1,15}听|\b(?:headphones?|headset|speakers?|output)\b", re.I)
 _POINTS_AT = re.compile(r"看|瞧|瞅|这|那|点[开击一]|点下|弹幕|标签页|视频|画面")
 _TOGGLE = re.compile(r"暂停|停一下|停下|继续放|继续播|继续看|播放(?!量|列表|速度)|接着放|\b(?:pause|play|resume)\b", re.I)
 _ASKS_DANMU = re.compile(r"弹幕|彈幕|danm[au]ku|发(?:个|一|条|句|两)|换一|再来一", re.I)
@@ -111,7 +112,12 @@ def about_desktop(comment: str) -> bool:
 
 def about_system(comment: str) -> bool:
     """The user may want something done to the computer itself."""
-    return bool(_SYSTEM.search(comment or ""))
+    return bool(_SYSTEM.search(comment or "")) or about_output(comment)
+
+
+def about_output(comment: str) -> bool:
+    """Where the sound comes out: only then the names of those devices are sent along."""
+    return bool(_OUTPUT.search(comment or ""))
 
 
 def only_system(comment: str) -> bool:
@@ -230,6 +236,7 @@ SYSTEM_PROMPT = """【你能帮主人操作这台电脑】
 {status}
 - 附了就说一声你去弄了，一句话就好；这时还没有做，不要说已经好了。
 - 只有附了标签才会真的去做：话里答应了几件，就要附几个 [SYS]，例如「亮度调到 50，再放首歌」是 [SYS: brightness_set=50][SYS: media_play_pause]。没附就别说要去弄。
+- 切换声音输出是 [SYS: audio_output=设备名]，设备名照抄上面的声音输出设备名单；主人说耳机、显示器、扬声器时按名字和种类挑，虚拟声卡只在主人点名时才选。名单里没有就直说没看到，可能没连上；分不清是哪一个就先问；没有名单就不要用它。已经在用的那个不用切，直接告诉主人。
 - 清单里没有的就直说做不到，不要编代号。只有设置页面的（夜间模式、飞行模式、壁纸之类），就打开那一页，告诉主人接下来自己点。
 - 关机、重启、睡眠、注销、清空回收站、卸载软件你都不做，直说这种事要主人自己来。
 - 主人只是问一句（几点了、音量多少），直接回答，不要附。主人在说别的、只是提到这些词，也不要附。

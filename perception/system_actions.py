@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import time
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple, Union
 
 from .desktop_actor import LEVELS
 
@@ -46,6 +46,7 @@ GROUPS: Dict[str, Dict[str, Action]] = {
         "volume_set": Action("设置音量", "volume", "set"),
         "mute": Action("电脑静音", "volume", "mute"),
         "unmute": Action("取消静音", "volume", "unmute"),
+        "audio_output": Action("切换声音输出", "output", None),
         "mic_off": Action("麦克风静音", "mic", True),
         "mic_on": Action("打开麦克风", "mic", False, COUNT),
         "media_play_pause": _keys("暂停或继续播放音乐", 0xB3),
@@ -150,11 +151,16 @@ def menu(in_game: bool = False) -> str:
     return "\n".join(lines)
 
 
-def pick(tags) -> List[Tuple[str, Optional[int]]]:
+def pick(tags) -> List[Tuple[str, Union[int, str, None]]]:
     """The known ones among [(key, number text)], at most three and none twice."""
     out = []
     for key, number in tags or ():
         key = key.strip().lower()
+        if key == "audio_output":                   # which one is a name, not a number
+            name = (number or "").strip().strip("\"“”「」").strip()[:120]
+            if name and all(key != k for k, _ in out):
+                out.append((key, name))
+            continue
         m = re.fullmatch(r"\s*(\d{1,3})\s*%?\s*", number or "")
         n = min(100, int(m.group(1))) if m else None
         if key in ACTIONS and all(key != k for k, _ in out) and not (key.endswith("_set") and n is None):
@@ -162,8 +168,10 @@ def pick(tags) -> List[Tuple[str, Optional[int]]]:
     return out[:MAX_AT_ONCE]
 
 
-def title(key: str, number: Optional[int] = None) -> str:
+def title(key: str, number: Union[int, str, None] = None) -> str:
     text = ACTIONS[key].title
+    if key == "audio_output":
+        return f"把声音切到「{number}」"
     return text if number is None else f"{text}到 {number}%" if key.endswith("_set") else f"{text} {number}%"
 
 
@@ -237,6 +245,124 @@ def _volume(what: str, number: Optional[int]) -> str:
     now, _ = get_volume()
     step = STEP if number is None else number
     set_volume(number if what == "set" else now + step if what == "up" else now - step, muted=False if what != "down" else None)
+    return ""
+
+
+class Output(NamedTuple):
+    name: str                      # as the sound settings show it
+    kind: str
+    id: str
+    now: bool                      # sound comes out of it at present
+
+
+_FORMS = {1: "扬声器", 2: "线路输出", 3: "耳机", 5: "耳机", 6: "听筒", 8: "数字输出", 9: "显示器或电视"}
+_VIRTUAL = re.compile(r"virtual|cable|voicemeeter|虚拟", re.I)
+
+
+def outputs() -> List[Output]:
+    """What is connected and can play sound."""
+    from .ui_element import _GUID, _method, _release
+
+    class Key(ctypes.Structure):
+        _fields_ = [("guid", _GUID), ("n", ctypes.c_uint32)]
+
+    class Value(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_uint16), ("pad", ctypes.c_uint16 * 3), ("p", ctypes.c_void_p), ("q", ctypes.c_void_p)]
+    ole = ctypes.windll.ole32
+
+    def ident(device):
+        p = ctypes.c_void_p()
+        _method(device, 5, ctypes.c_void_p)(device, ctypes.byref(p))
+        try:
+            return ctypes.wstring_at(p.value)
+        finally:
+            ole.CoTaskMemFree(p)
+
+    def read(store, guid, n):
+        key, v = Key(_GUID(guid), n), Value()
+        _method(store, 5, ctypes.c_void_p, ctypes.c_void_p)(store, ctypes.byref(key), ctypes.byref(v))
+        try:
+            return ctypes.wstring_at(v.p) if v.type == 31 else (v.p or 0) & 0xFFFFFFFF if v.type == 19 else None
+        finally:
+            ole.PropVariantClear(ctypes.byref(v))
+
+    def work():
+        made, found, default = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        out = []
+        try:
+            ctypes.oledll.ole32.CoCreateInstance(ctypes.byref(_GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 23,
+                                                 ctypes.byref(_GUID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")), ctypes.byref(made))
+            _method(made, 3, ctypes.c_int, ctypes.c_uint32, ctypes.c_void_p)(made, 0, 1, ctypes.byref(found))        # speakers, active
+            now = ""
+            try:
+                _method(made, 4, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(made, 0, 1, ctypes.byref(default))
+                now = ident(default)
+            except OSError:
+                pass
+            count = ctypes.c_uint32()
+            _method(found, 3, ctypes.c_void_p)(found, ctypes.byref(count))
+            for i in range(count.value):
+                device, store = ctypes.c_void_p(), ctypes.c_void_p()
+                try:
+                    _method(found, 4, ctypes.c_uint32, ctypes.c_void_p)(found, i, ctypes.byref(device))
+                    _method(device, 4, ctypes.c_uint32, ctypes.c_void_p)(device, 0, ctypes.byref(store))
+                    name = read(store, "{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 14) or ""
+                    form = read(store, "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E}", 0)
+                    name = re.sub(r"[\[\]【】\r\n｜]", " ", name).strip()                   # (would break the tag)
+                    if name:
+                        this = ident(device)
+                        out.append(Output(name, "虚拟声卡" if _VIRTUAL.search(name) else _FORMS.get(form, "其他"), this, this == now))
+                except OSError:
+                    continue
+                finally:
+                    _release(store)
+                    _release(device)
+            return out
+        finally:
+            for p in (default, found, made):
+                _release(p)
+    return _com(work)
+
+
+def _use_output(device_id: str):
+    """Makes it the default, as the sound settings do. Windows has no documented call for this."""
+    from .ui_element import _GUID, _method, _release
+
+    def work():
+        policy = ctypes.c_void_p()
+        try:
+            ctypes.oledll.ole32.CoCreateInstance(ctypes.byref(_GUID("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}")), None, 23,
+                                                 ctypes.byref(_GUID("{F8679F50-850A-41CF-9C72-430F290290C8}")), ctypes.byref(policy))
+            for role in (0, 1, 2):                  # everything, music and videos, calls
+                _method(policy, 13, ctypes.c_wchar_p, ctypes.c_int)(policy, device_id, role)
+        finally:
+            _release(policy)
+    _com(work)
+
+
+def find_output(found: List[Output], name: str) -> Optional[Output]:
+    """By name, or by its kind if there is only one of that kind."""
+    def key(text):
+        return re.sub(r"[\W_]+", "", text or "").lower()
+    want = key(name)
+    if not want:
+        return None
+    for same in (lambda o: o.name == name, lambda o: key(o.name) == want, lambda o: want in key(o.name) and o.kind != "虚拟声卡",
+                 lambda o: want in key(o.name), lambda o: want in o.kind):
+        hits = [o for o in found if same(o)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def _output(_what, name: str) -> str:
+    o = find_output(outputs(), name)
+    if o is None:
+        return "没有找到这个输出设备，可能没连上或者没开机"
+    if not o.now:
+        _use_output(o.id)
+        if not any(x.now and x.id == o.id for x in outputs()):
+            return "系统没有切过去"
     return ""
 
 
@@ -377,7 +503,7 @@ def _window(what, hwnd: int) -> str:
     return ""
 
 
-def run(key: str, number: Optional[int] = None, hwnd: int = 0) -> str:
+def run(key: str, number: Union[int, str, None] = None, hwnd: int = 0) -> str:
     """Does it. Returns why not, or "". Not for the GUI thread."""
     if not IS_WIN:
         return "这个系统还不支持"
@@ -390,13 +516,13 @@ def run(key: str, number: Optional[int] = None, hwnd: int = 0) -> str:
         if a.how == "mic":
             set_volume(muted=a.what, flow=1)
             return ""
-        return {"keys": _press, "open": _start, "volume": _volume, "brightness": _brightness, "radio": _switch_radio,
+        return {"keys": _press, "open": _start, "volume": _volume, "brightness": _brightness, "radio": _switch_radio, "output": _output,
                 "theme": _theme}[a.how](a.what, number)
     except (OSError, subprocess.SubprocessError) as e:
-        return {"volume": "没有找到能调的扬声器", "mic": "没有找到麦克风"}.get(a.how, f"系统没有答应（{type(e).__name__}）")
+        return {"volume": "没有找到能调的扬声器", "output": "系统不让切换声音输出", "mic": "没有找到麦克风"}.get(a.how, f"系统没有答应（{type(e).__name__}）")
 
 
-def status() -> str:
+def status(with_outputs: bool = False) -> str:
     """What the user may ask about, in a line for the model. Not for the GUI thread."""
     if not IS_WIN:
         return ""
@@ -413,4 +539,10 @@ def status() -> str:
     p = Power()
     if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(p)) and p.percent <= 100 and not p.flag & 128:
         parts.append(f"电量 {p.percent}%" + ("，正在充电" if p.line == 1 else ""))
-    return "，".join(parts) + "。"
+    line = "，".join(parts) + "。"
+    if with_outputs:
+        try:
+            line += "\n声音输出设备（名字｜种类）：" + "；".join(f"{o.name}｜{o.kind}{'（现在用的）' if o.now else ''}" for o in outputs()) + "。"
+        except OSError:
+            pass
+    return line
