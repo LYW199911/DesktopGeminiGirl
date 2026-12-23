@@ -1,7 +1,8 @@
 import os
 import sys
 import json
-from typing import Dict, Any, Tuple
+import shutil
+from typing import Dict, Any, List, Tuple
 from app_paths import BASE_DIR, CONFIG_FILE
 
 IS_WIN = sys.platform == "win32"
@@ -82,6 +83,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "hachimic_dir": "",
     "ronova_tts_dir": "",
     "dynamic_fps": 15,
+    "dynamic_low_memory_mode": True,
     "dynamic_idle_style": "classic",
     "pet_headwear": "",
     "pet_scarf": False,
@@ -125,6 +127,8 @@ class ConfigManager:
 
     def _init(self):
         self.config = dict(DEFAULT_CONFIG)
+        self._disk: Dict[str, Any] = {}         # config.json as last read or written here
+        self._stamp = None
         self.load()
         # The lock used to leave walking and flying ticked in the settings
         if self.config.get("move_locked") and any(self.move_settings()):
@@ -145,9 +149,10 @@ class ConfigManager:
 
         if os.path.exists(CONFIG_FILE):
             try:
-                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
                     loaded = json.load(f)
                     self.config.update(loaded)
+                self._remember(loaded)
             except Exception as e:
                 print(f"[ConfigManager] Error reading config: {e}")
 
@@ -159,16 +164,53 @@ class ConfigManager:
 
         return self.config
 
-    def save(self, new_config: Dict[str, Any] = None):
+    @staticmethod
+    def _stat():
+        try:
+            return os.stat(CONFIG_FILE).st_mtime_ns
+        except OSError:
+            return None
+
+    def _remember(self, data: Dict[str, Any]):
+        self._disk, self._stamp = json.loads(json.dumps(data)), self._stat()
+
+    def take_edits(self) -> List[str]:
+        """Takes over what was changed in config.json by hand since it was last read or written here, and
+        returns the names. A file that is no longer valid JSON is kept as config.broken.json."""
+        if self._stat() in (None, self._stamp):
+            return []
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("not a list of settings")
+        except (OSError, ValueError) as e:
+            print(f"[ConfigManager] config.json cannot be read, kept as config.broken.json: {e}")
+            try:
+                shutil.copyfile(CONFIG_FILE, os.path.join(os.path.dirname(CONFIG_FILE), "config.broken.json"))
+            except OSError:
+                pass
+            self._stamp = self._stat()
+            return []
+        edited = {k: v for k, v in data.items() if k not in self._disk or self._disk[k] != v}
+        self.config.update(edited)
+        self._remember(data)
+        return list(edited)
+
+    def save(self, new_config: Dict[str, Any] = None) -> List[str]:
+        """Writes config.json. Returns the names of settings edited there by hand meanwhile: those are kept."""
+        edited = self.take_edits()
         if new_config:
             self.config.update(new_config)
         try:
             os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.config, f, ensure_ascii=False, indent=2)
+            self._remember(self.config)
             print("[ConfigManager] Settings saved to config.json")
         except Exception as e:
             print(f"[ConfigManager] Failed to save config: {e}")
+        return edited
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.config.get(key, default)

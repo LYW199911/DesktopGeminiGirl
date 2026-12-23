@@ -176,7 +176,6 @@ class DesktopPetController(QObject, VoiceInputMixin):
         # Settings window signals
         self.settings_win.settings_applied.connect(self.reload_settings)
         self.settings_win.appearance_preview.connect(self._on_appearance_preview)
-        self.settings_win.request_manual_critique.connect(self.trigger_manual_critique)
 
         # Global Hotkeys
         self.hotkeys = GlobalHotkeyManager(

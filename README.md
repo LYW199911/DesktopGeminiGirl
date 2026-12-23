@@ -42,7 +42,7 @@
 
 ![猫耳耳机、圣诞帽和围巾、生日帽、星星睡帽](docs/media/outfits.webp)
 
-> 上面动图里的换色、装扮和新动作需要先开启实时立绘：设置中心 →「语音与外观」→「待机动画风格」→ **Live2D 实时（实验性）**。默认是动态 WebP 立绘，也可以换成经典静态立绘。
+> 上面动图里的换色、装扮和新动作需要先开启实时立绘：设置中心 →「外观」→「立绘」→ **Live2D 实时**。默认是动态 WebP 立绘，也可以换成经典静态立绘。
 
 ---
 
@@ -121,14 +121,13 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
   - **支持自定义语音模型 / 本地克隆 API**：支持接入 OpenAI 兼容的 `/v1/audio/speech` 语音合成接口（如本地 **GPT-SoVITS**、**CosyVoice**、**Fish Audio** 等声音克隆项目），随心为桌宠赋予你的专属角色音色！
   - 支持随时快捷键一键静音。
 - **现代化独立 GUI 控制台与系统托盘**：
-  - 完整的管理中心（核心感知设置、API 请求超时时间自定义与一键恢复默认、立绘工坊、口癖与人设调教、实时运行流水日志）；
-  - 腾讯云一句话识别 API 密钥控制台一键跳转与快速复制，方便开箱配置语音输入；
+  - 精简的设置中心：页面上只放常用的选项，不常用的在 `config.json` 里（见下方「只在配置文件里的选项」）；
   - 跨平台开机自启（Windows 注册表 `Run` 项 / macOS `LaunchAgent` 用户守护项）；
-  - 随 Antigravity 启动（Windows，设置中心勾选「打开 Antigravity 时自动启动哈Gemi」）；
+  - 随 Antigravity 启动（Windows，设置中心 →「通用」→「跟着 Antigravity 启动」）；
   - 托盘小图标双击唤出、桌宠右键菜单。
 - **应用内检查更新与版本公告中心 (In-App Updates & Releases)**：
   - **开机自动感知**：应用启动时在后台静默异步查询 GitHub Releases，发现新版本时哈Gemi会主动通过动作、气泡与语音撒娇提醒主人更新；
-  - **可视化更新公告阅读器**：控制台底部与托盘菜单一键唤出“检查更新与公告”，在应用内直接阅读富文本排版的最新版本特性、开源致谢与更新日志；
+  - **可视化更新公告阅读器**：设置中心「通用」页与托盘菜单一键唤出“检查更新与公告”，在应用内直接阅读富文本排版的最新版本特性、开源致谢与更新日志；
   - **一键极速直连下载**：内置多线程流式下载器，进度条直观显示，一键自动保存至系统【下载】文件夹并弹出定位。
 - **安全与隐私保护**：
   - 密钥只保存在本机的 `config.json`（macOS 打包后保存在 `~/Library/Application Support/HaGemi/`），只用于请求你选择的服务商；
@@ -155,7 +154,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
 
 1. 到 [Releases](https://github.com/LYW199911/DesktopGeminiGirl/releases/latest) 下载对应系统的 zip，解压；
 2. Windows 双击 `Ha-Gemi.exe`，Mac 打开 `Ha-Gemi.app`；
-3. 右键桌宠打开设置中心，在「核心与感知」里选择 AI 接口，点【测试连接】后保存。
+3. 右键桌宠打开设置中心，在「AI 模型」里选择 AI 接口，点【测试连接】后保存。
 
 ### 方式二：源码运行（Windows / macOS）
 
@@ -186,18 +185,41 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
    - **麦克风 (Microphone)**：用于语音对线录音输入。
 
 4. **配置 API 渠道**：
-   - 启动后右键桌宠或点击托盘图标，在【核心与感知】中选择你的接口类型：
+   - 启动后右键桌宠或点击托盘图标，在【AI 模型】中选择你的接口类型：
      - **Google Antigravity 订阅通道 (推荐)**：
        1. 零配置，无需填任何 Key；
-       2. 在模型下拉框里选一个；列表会自动读取，也可以点「刷新模型」；
+       2. 在模型下拉框里选一个；列表会自动读取，也可以点「刷新」；
        3. 点击【测试连接】即可直接使用本机 Antigravity 会员配额！
      - **Google Cloud Vertex AI (GCP 算力/赠金)**：
        1. 区域推荐 `global`，模型推荐 `gemini-4-argon`（体验最新思考推理大模型）或 `gemini-2.5-flash`；
        2. 填入 GCP 项目 ID；
-       3. 认证方式任选其一：点击【浏览】选择 GCP 服务账号 JSON 密钥文件，或若本地已登录 gcloud 则直接留空凭据即可自动识别！
+       3. 认证方式任选其一：点击【选择…】选择 GCP 服务账号 JSON 密钥文件，或若本地已登录 gcloud 则直接留空凭据即可自动识别！
      - **Google Gemini 官方原生接口 (AI Studio)**：填入 AI Studio API Key（兼容 `AQ` 与 `AIzaSy` 前缀）。
      - **OpenRouter / OpenAI 兼容接口**：填入 URL 与 Key。
    - 点击【测试连接】并保存即可！
+
+### 只在配置文件里的选项
+
+设置中心 →「通用」→「配置文件」可以打开 `config.json`。改完保存文件，再点设置中心右下角的「保存并立即生效」。
+
+| 名字 | 默认 | 作用 |
+| - | - | - |
+| `api_timeout` | `35` | AI 最多等多少秒 |
+| `token_price_currency` | `"USD"` | 自己填单价时的货币：USD 或 CNY |
+| `comment_on_games` | `true` | 玩游戏时主动点评 |
+| `comment_on_videos` | `true` | 看视频和直播时主动点评 |
+| `comment_on_work` | `true` | 工作、写代码时主动点评 |
+| `bubble_duration` | `8` | 气泡停留几秒 |
+| `gravity_mode` | `"normal"` | 重力：normal 或 anti（右键菜单也能改） |
+| `ai_intent_enabled` | `true` | 让 AI 决定她看哪里、做什么动作 |
+| `ai_idle_think_minutes` | `8` | 没人理她时，隔几分钟想一次 |
+| `window_interaction_enabled` | `false` | 站在窗口上、贴边偷看 |
+| `window_carry_enabled` | `false` | 扛着窗口跑、推窗口 |
+| `auto_update_mode` | `"download_prompt"` | 有新版本时：download_prompt、notify_only 或 download_and_install |
+| `dynamic_fps` | `15` | 动态立绘的帧率，8 到 24 |
+| `dynamic_low_memory_mode` | `true` | 省内存（12 帧）；关掉更顺滑 |
+| `gemini_tts_model` | `"gemini-3.8-flash-tts"` | Gemini 语音的模型 |
+| `hachimic_url` | `"http://127.0.0.1:8794"` | HachiMic 的地址 |
 
 ---
 

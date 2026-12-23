@@ -29,7 +29,7 @@ PAGES = {
              "手动加一条，例如: 主人喜欢喝冰美式", "还没有，跟她聊聊你的喜好或计划吧"),
     "self": ("她的性格", "她慢慢养成的样子", "哪天学的",
              "你说过希望她怎么说话、是什么性格，或者喜欢、嫌弃她哪句话，她会记在这里，并慢慢修正自己。\n"
-             "用默认人设（任何一个性格预设）时生效；填了「高级自定义 System Prompt」就完全按你写的来，清空后这里的又会生效。",
+             "用默认人设（任何一个性格预设）时生效；填了「人设」里的「完全自己写」就完全按你写的来，清空后这里的又会生效。",
              "手动加一条，例如: 多撒娇，少说教", "还没有，直接告诉她你希望她怎么说话吧"),
     "seen": ("她看到的", "看到的事", "哪天看到",
              "她看你的屏幕说话时顺手记下的：队伍、进度、看过的视频、关注的 UP 主。变过的会留着以前的几次（鼠标停在上面可以看）。\n"
@@ -81,14 +81,18 @@ class MemoryDialog(QDialog):
         self.btn_delete.clicked.connect(self._delete)
         self.btn_clear = QPushButton("忘掉这一页")
         self.btn_clear.clicked.connect(self._clear)
+        self.btn_clear_all = QPushButton("全部忘掉…")
+        self.btn_clear_all.setToolTip("连最近的聊天和点评一起忘掉，回到初次见面。")
+        self.btn_clear_all.clicked.connect(self._clear_all)
         self.lbl_state = QLabel()
         close = QPushButton("关闭")
         close.clicked.connect(self.accept)
-        for b in (self.btn_add, self.btn_delete, self.btn_clear, close):
+        for b in (self.btn_add, self.btn_delete, self.btn_clear, self.btn_clear_all, close):
             b.setObjectName("SecondaryBtn")
             b.setAutoDefault(False)
         row.addWidget(self.btn_delete)
         row.addWidget(self.btn_clear)
+        row.addWidget(self.btn_clear_all)
         row.addWidget(self.lbl_state, 1, Qt.AlignmentFlag.AlignCenter)
         row.addWidget(close)
         lay.addLayout(row)
@@ -144,4 +148,13 @@ class MemoryDialog(QDialog):
         if QMessageBox.question(self, "忘掉这一页", f"让她忘掉「{PAGES[self.kind()][0]}」里的所有事吗？不能恢复。",
                                 yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) == yes:
             self.memory.clear(self.kind())
+            self.refresh()
+
+    def _clear_all(self):
+        yes = QMessageBox.StandardButton.Yes
+        if QMessageBox.question(self, "全部忘掉", "让她忘掉所有事吗？包括最近的聊天和点评、你告诉她的、她看到的，还有她养成的性格。不能恢复。",
+                                yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) == yes:
+            from brain.context_memory import ContextMemoryManager
+            ContextMemoryManager().clear()
+            self.memory.clear()
             self.refresh()

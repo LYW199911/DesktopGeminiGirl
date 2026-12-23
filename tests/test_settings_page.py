@@ -1,0 +1,183 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QSlider
+except ImportError:
+    QApplication = None
+
+import config_manager as cm
+
+# Values that this window does not show, or could not show exactly
+ODD = {"api_timeout": 77, "bubble_duration": 41, "comment_on_games": False, "comment_on_work": False, "gravity_mode": "anti",
+       "ai_intent_enabled": True, "ai_idle_think_minutes": 3, "auto_update_mode": "notify_only", "dynamic_fps": 30,
+       "dynamic_low_memory_mode": False, "gemini_tts_model": "my-tts", "hachimic_url": "http://127.0.0.1:1234",
+       "token_price_currency": "CNY", "token_custom_input_price": 0.123456, "cooldown_seconds": 600, "target_height": 700,
+       "bubble_scale": 300, "bubble_font_size": 40, "tts_rate": "+80%", "tts_pitch": "-40Hz", "persona_style": "元气毒舌",
+       "window_interaction_enabled": True, "window_carry_enabled": False, "dynamic_idle_style": "live2d_rt",
+       "tts_voice": "ja-JP-SomeoneNeural", "hachimic_voice": "mine", "model": "some-model-9", "vertex_location": "mars-1",
+       "asr_provider": "local_asr", "voice_hotkey": "Ctrl+Q", "capture_mode": "active_window", "made_up_by_hand": [1, 2],
+       "dev_agent_disclaimer_accepted": True, "dev_desktop_agent_enabled": True, "dev_agent_permission_level": "trusted_auto"}
+
+
+@unittest.skipIf(QApplication is None, "needs PyQt6")
+class Page(unittest.TestCase):
+    def setUp(self):
+        from ui.settings_window import SettingsWindow
+        from log_manager import get_log_manager
+        self.app = Page.app = QApplication.instance() or QApplication([])
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = os.path.join(tmp.name, "config.json")
+        self.cfg = cm.ConfigManager()
+        for p in (mock.patch.object(cm, "CONFIG_FILE", self.file), mock.patch.object(cm, "CYBER_WHALE_CONFIG", self.file + ".no"),
+                  mock.patch.dict(self.cfg.config, clear=True), mock.patch.object(cm.ConfigManager, "set_autostart"),
+                  mock.patch.object(SettingsWindow, "_refresh_models_async", lambda *a, **k: None),
+                  mock.patch.object(SettingsWindow, "_look_up_price"),
+                  mock.patch.object(type(get_log_manager()), "info"),        # not into the real log
+                  mock.patch("ui.settings_window.QMessageBox"), mock.patch("antigravity_watch.set_enabled")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def window(self, **values):
+        from ui.settings_window import SettingsWindow
+        self.cfg.config.clear()
+        self.cfg.config.update(json.loads(json.dumps({**cm.DEFAULT_CONFIG, **values})))
+        self.cfg.save()
+        w = SettingsWindow()
+        self.addCleanup(w.deleteLater)
+        return w
+
+    def disk(self):
+        with open(self.file, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_saving_without_a_change_changes_nothing(self):
+        kinds = [{"api_provider": p, "pet_mode": m, "tts_engine": t, "enable_pet_sprite": s} for p, m, t, s in (
+            ("gemini", "dynamic", "edge_tts", True), ("vertex", "static", "gemini_tts", True),
+            ("antigravity", "dynamic", "hachimic", True), ("openai_compatible", "static", "openai_tts", False))]
+        for odd in ({}, ODD):
+            for kind in kinds:
+                w = self.window(**{**odd, **kind})
+                before = self.disk()
+                w.save_and_apply()
+                w.save_and_apply()
+                self.assertEqual({k: v for k, v in self.disk().items() if before.get(k, "-") != v}, {}, kind)
+
+    def test_every_control_saves_only_its_own_setting(self):
+        w = self.window(**ODD)
+        may_go_together = [{"walk_enabled", "wandering_enabled"}, {"jetpack_fly_enabled", "wandering_enabled"},
+                           {"window_interaction_enabled", "window_carry_enabled"}, {"pet_mode", "dynamic_idle_style"},
+                           {"enable_pet_sprite", "enable_bubble", "enable_tts"},
+                           {"persona_style", "catchphrases"}, {"api_provider", "model"}]
+        # These have a file or nothing of their own behind them
+        others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope"}
+        seen = set()
+        for name, c in list(vars(w).items()):
+            if name in others or not isinstance(c, (QCheckBox, QComboBox, QLineEdit, QSlider)):
+                continue
+            w.save_and_apply()
+            before = self.disk()
+            old = c.isChecked() if isinstance(c, QCheckBox) else c.value() if isinstance(c, QSlider) else \
+                c.currentIndex() if isinstance(c, QComboBox) else c.text()
+            if isinstance(c, QCheckBox):
+                c.setChecked(not c.isChecked())
+            elif isinstance(c, QSlider):
+                c.setValue(c.minimum() + 3 if c.value() != c.minimum() + 3 else c.minimum() + 4)
+            elif isinstance(c, QComboBox):
+                c.setCurrentIndex(next(i for i in range(c.count()) if c.itemText(i) != c.currentText()))
+            else:
+                c.setText("7" if "price" in name or "budget" in name else "something else")
+            w.save_and_apply()
+            after = self.disk()
+            changed = {k for k in after if after[k] != before.get(k)}
+            for put in ("setChecked", "setValue", "setCurrentIndex", "setText"):
+                if hasattr(c, put) and not (put == "setText" and isinstance(c, QCheckBox)):
+                    getattr(c, put)(old)
+                    break
+            if name == "input_custom_voice":        # counts only while 自定义 is chosen
+                continue
+            self.assertTrue(changed, name)
+            self.assertTrue(len(changed) == 1 or any(changed <= t for t in may_go_together), (name, changed))
+            seen |= changed
+        self.assertGreater(len(seen), 45)
+
+    def test_what_was_saved_comes_back(self):
+        from ui.settings_window import SettingsWindow
+        w = self.window()
+        for name, c in list(vars(w).items()):
+            if isinstance(c, QCheckBox) and name != "chk_enable_sprite":
+                c.setChecked(not c.isChecked())
+            elif isinstance(c, QSlider):
+                c.setValue((c.minimum() + c.maximum()) // 3)
+        w._dev_disclaimer_accepted = True
+        w.combo_look.setCurrentIndex(2)
+        w.combo_tts_engine.setCurrentIndex(0)
+        w.combo_voice.setCurrentIndex(3)
+        w.input_name.setText("小哈")
+        w.save_and_apply()
+        again = SettingsWindow()
+        self.addCleanup(again.deleteLater)
+        self.assertEqual(again._values(), w._values())
+        self.assertEqual((self.disk()["pet_mode"], self.disk()["dynamic_idle_style"], self.disk()["pet_name"]), ("dynamic", "live2d_rt", "小哈"))
+
+    def test_edits_by_hand_are_kept(self):
+        w = self.window()
+        data = {**self.disk(), "api_timeout": 90, "bubble_duration": 3}
+        with open(self.file, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.utime(self.file, ns=(1, 1))              # surely another time than ours
+        w.slider_cooldown.setValue(99)
+        w.save_and_apply()
+        got = self.disk()
+        self.assertEqual((got["api_timeout"], got["bubble_duration"], got["cooldown_seconds"]), (90, 3, 99))
+        self.assertEqual(self.cfg.get("api_timeout"), 90)
+
+    def test_a_broken_file_is_kept_aside(self):
+        w = self.window(api_key="AIza" + "x" * 30)
+        with open(self.file, "w", encoding="utf-8") as f:
+            f.write('{"api_timeout": 90,,}')
+        os.utime(self.file, ns=(1, 1))
+        w.save_and_apply()
+        self.assertEqual(self.disk()["api_key"], "AIza" + "x" * 30)
+        with open(os.path.join(os.path.dirname(self.file), "config.broken.json"), encoding="utf-8") as f:
+            self.assertIn("90,,", f.read())
+
+    def test_hidden_options_are_listed_and_real(self):
+        from ui.settings_window import FILE_ONLY
+        w = self.window()
+        for key in FILE_ONLY:
+            self.assertIn(key, cm.DEFAULT_CONFIG)
+        self.assertEqual(set(FILE_ONLY) & set(w._values()), {"window_interaction_enabled", "window_carry_enabled"})
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        self.assertEqual([k for k in FILE_ONLY if f"`{k}`" not in readme], [])
+
+    def test_rows_fit_the_choice(self):
+        w = self.window()
+        shown = lambda r: not r.isHidden()
+        for i in range(w.combo_provider.count()):
+            w.combo_provider.setCurrentIndex(i)
+            p = w.combo_provider.currentData()
+            self.assertEqual((shown(w.row_api_url), shown(w.rows_vertex[0]), shown(w.row_agy_quick), shown(w.row_balance)),
+                             (p == "openai_compatible", p == "vertex", p == "antigravity", p == "openai_compatible"))
+        for i in range(w.combo_tts_engine.count()):
+            w.combo_tts_engine.setCurrentIndex(i)
+            e = w.combo_tts_engine.currentData()
+            self.assertEqual((shown(w.row_voice), shown(w.rows_edge[0]), shown(w.rows_custom_tts[0]), shown(w.row_service)),
+                             (e != "openai_tts", e == "edge_tts", e == "openai_tts", e in ("hachimic", "openai_tts")))
+        w.combo_look.setCurrentIndex(3)
+        self.assertEqual((shown(w.card_outfits), shown(w.card_moves)), (True, False))
+        w.chk_enable_sprite.setChecked(False)
+        self.assertEqual((shown(w.card_outfits), shown(w.card_bubble), w.chk_tts.isChecked()), (False, False, True))
+        self.assertTrue(w.row_code.isHidden())
+
+
+if __name__ == "__main__":
+    unittest.main()

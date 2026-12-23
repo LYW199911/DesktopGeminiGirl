@@ -11,10 +11,11 @@ import sys
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-                             QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QTreeWidget,
+from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel,
+                             QLineEdit, QMessageBox, QPushButton, QSizePolicy, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from .settings_kit import Card, Combo, Switch, page
 from brain.activity_log import SCENE_TITLES, SCENES, ActivityLog, format_duration
 
 PERIODS = (("今天", "today"), ("本周", "week"), ("本月", "month"), ("全部", "all"))
@@ -72,51 +73,38 @@ class TagsTab(QWidget):
         self.log = log or ActivityLog.instance()
         self._loading = False
 
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
-        content = QWidget()
-        lay = QVBoxLayout(content)
-        lay.setSpacing(14)
+        outside, lay = page("我的标签")
 
         # -------- recording
-        box = QGroupBox("记录设置")
-        g = QGridLayout(box)
-        self.chk_enabled = QCheckBox("记录我看了什么、玩了多久（只保存在本机）")
+        box = Card("记录")
+        self.chk_enabled = Switch()
         self.chk_enabled.toggled.connect(self._on_enabled)
-        g.addWidget(self.chk_enabled, 0, 0, 1, 2)
-        self.lbl_state = QLabel()
-        self.lbl_state.setWordWrap(True)
-        self.lbl_state.setStyleSheet(HINT)
-        g.addWidget(self.lbl_state, 1, 0, 1, 2)
-        g.addWidget(QLabel("明细保留:"), 2, 0)
-        self.combo_keep = QComboBox()
+        self.lbl_state = box.row("记录我看了什么、玩了多久", self.chk_enabled, hint=" ").hint
+        self.combo_keep = Combo()
         for text, days in RETENTION:
             self.combo_keep.addItem(text, days)
         self.combo_keep.currentIndexChanged.connect(self._on_keep)
-        g.addWidget(self.combo_keep, 2, 1)
-        g.addWidget(QLabel("不记录包含这些词的窗口:"), 3, 0)
+        box.row("明细保留", self.combo_keep)
         self.input_block = QLineEdit()
-        self.input_block.setPlaceholderText("用逗号分隔，例如: 微信, 工作报告, 某个网站")
+        self.input_block.setPlaceholderText("用逗号分开，例如 微信, 工作报告")
         self.input_block.editingFinished.connect(self._on_block)
-        g.addWidget(self.input_block, 3, 1)
+        box.row("不记录这些窗口", self.input_block, hint="标题或软件名里有这些词就跳过。")
         lay.addWidget(box)
 
         # -------- tags
-        box = QGroupBox("我的标签")
-        v = QVBoxLayout(box)
+        box = Card("这段时间的我")
+        v = QVBoxLayout()
         row = QHBoxLayout()
-        row.addWidget(QLabel("时间范围:"))
-        self.combo_period = QComboBox()
+        self.combo_period = Combo()
         for text, key in PERIODS:
             self.combo_period.addItem(text, key)
         self.combo_period.setCurrentIndex(1)
         self.combo_period.currentIndexChanged.connect(self.refresh)
-        row.addWidget(self.combo_period)
-        row.addStretch()
+        self.combo_period.setFixedWidth(100)
         self.lbl_total = QLabel()
         row.addWidget(self.lbl_total)
+        row.addStretch()
+        row.addWidget(self.combo_period)
         v.addLayout(row)
         self.chips = QWidget()
         self.chips_lay = QHBoxLayout(self.chips)
@@ -126,11 +114,12 @@ class TagsTab(QWidget):
         lbl = QLabel("标签由本地统计得出，不使用 AI。以后会加入由 AI 整理的兴趣标签。")
         lbl.setStyleSheet(HINT)
         v.addWidget(lbl)
+        box.wide(v)
         lay.addWidget(box)
 
         # -------- rankings
-        box = QGroupBox("看过的内容")
-        v = QVBoxLayout(box)
+        box = Card("看过的内容")
+        v = QVBoxLayout()
         self.tree = QTreeWidget()
         self.tree.setColumnCount(4)
         self.tree.setHeaderLabels(["内容", "来源", "时长", "次数"])
@@ -155,16 +144,18 @@ class TagsTab(QWidget):
         self.lbl_apps.setWordWrap(True)
         self.lbl_apps.setStyleSheet(HINT)
         v.addWidget(self.lbl_apps)
+        box.wide(v)
         lay.addWidget(box)
 
         # -------- day chart
-        box = QGroupBox("一天里什么时候最活跃")
-        v = QVBoxLayout(box)
+        box = Card("一天里什么时候最活跃")
+        v = QVBoxLayout()
         self.chart = HourChart()
         v.addWidget(self.chart)
         lbl = QLabel("紫色是 23 点到 5 点。")
         lbl.setStyleSheet(HINT)
         v.addWidget(lbl)
+        box.wide(v)
         lay.addWidget(box)
 
         # -------- data
@@ -180,10 +171,9 @@ class TagsTab(QWidget):
         lay.addLayout(row)
         lay.addStretch()
 
-        scroll.setWidget(content)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(scroll)
+        outer.addWidget(outside)
         self.load()
 
     # ------------------------------------------------------------------ settings
@@ -203,9 +193,9 @@ class TagsTab(QWidget):
 
     def _update_state(self):
         if not self.config_mgr.get("enable_persistent_memory", True):
-            text = "「核心与感知」里的长期记忆关着，所以现在不会记录。"
+            text = "「说话与互动」里的「记住聊过的事」关着，所以现在不会记录。"
         elif self.config_mgr.get("activity_log_enabled", False):
-            text = f"正在记录。数据文件：{self.log.path}"
+            text = "正在记录，只保存在这台电脑上。"
         else:
             text = "没有在记录。下面显示的是以前记下的内容（如果有）。"
         self.lbl_state.setText(text)

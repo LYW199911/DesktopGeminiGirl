@@ -38,13 +38,14 @@ class KeyField(unittest.TestCase):
                     self.addCleanup(w.deleteLater)
                     self.assertNotIn(KEY, w.input_key.text())
                     self.assertTrue(w.input_key.text())
-                    self.assertFalse(w.chk_agy_quick.isHidden())
+                    self.assertFalse(w.row_agy_quick.isHidden())
+                    self.assertEqual(w.row_agy_path.isHidden(), bool(found))
                     w.save_and_apply()
-                    self.assertEqual([s["api_key"] for s in saved if "api_key" in s][-1:], [KEY])
+                    self.assertTrue(all(s.get("api_key", KEY) == KEY for s in saved))
                     w.combo_provider.setCurrentIndex(w.combo_provider.findData("gemini"))
                     self.assertEqual(w.input_key.text(), KEY)
                     self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
-                    self.assertTrue(w.chk_agy_quick.isHidden())
+                    self.assertTrue(w.row_agy_quick.isHidden())
 
     def test_agy_model_list(self):
         """The list comes from agy, and never changes the model that the user picked."""
@@ -108,7 +109,7 @@ class KeyField(unittest.TestCase):
             self.assertTrue(w.chk_memory_all.isChecked())
             w.save_and_apply()
         self.assertIs(saved["memory_everything_enabled"], True)
-        self.assertEqual(saved["gravity_mode"], "anti")
+        self.assertNotIn("gravity_mode", saved)                 # not on the page any more: left as it is
 
 
 if __name__ == "__main__":
