@@ -332,7 +332,7 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|WANT|CARRY_WINDOW)\b", re.I)
+                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|CARRY_WINDOW)\b", re.I)
                 lines = [l for l in out.splitlines()
                          if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
@@ -837,6 +837,15 @@ class GeminiCritiqueEngine:
             return self._call_antigravity(sys_prompt, user_prompt, None, pet_name, quick=self._quick())
         return self._call_gemini_native(sys_prompt, user_prompt, None, pet_name)
 
+    def locate_button(self, image_b64: str, what: str):
+        """(x, y) in 0..1 of a small button on an enlarged piece of the screen, or None. Not for the GUI thread."""
+        call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
+                "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
+        text = call("你负责在截图里找按钮的准确位置，只按要求的格式回答。", desktop_want.LOCATE_PROMPT.format(what=what), image_b64,
+                    self.config_mgr.get("pet_name", "哈Gemi"))
+        spot = desktop_want.parse_tags(text)[1].get("point")
+        return spot[:2] if spot else None
+
     def generate_critique(
         self,
         scene: str,
@@ -876,6 +885,8 @@ class GeminiCritiqueEngine:
         extra.append(watching)
         if opened:
             extra.append(desktop_want.OPENED_PROMPT.format(what=opened))
+        elif window_title == "Program Manager" and image_b64 and self.may_click():
+            extra.append(desktop_want.ON_DESKTOP_PROMPT)
         reminder, note = self.long_memory.nudge(window_title)
         extra.append(reminder)
         if image_b64:
@@ -923,10 +934,13 @@ class GeminiCritiqueEngine:
         image_b64: Optional[str] = None,
         reply_to: str = "",
         want: Optional[desktop_want.Want] = None,
-        may_click: bool = False
+        may_click: bool = False,
+        may_danmu: bool = False,
+        desktop=()
     ) -> str:
         """reply_to: her line the user is answering; it may belong to another window's history.
-        want: what she said she would like to open. may_click: she may ask for a click this time."""
+        want: what she said she would like to open. may_click: she may ask for a click this time.
+        may_danmu: she may propose a bullet comment. desktop: the things there that she may open."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
@@ -957,7 +971,9 @@ class GeminiCritiqueEngine:
                 speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False, keep=taught),
                 self._reply_prompt(),
                 self._watching_prompt(window_title),
-                desktop_want.reply_prompt(want, may_click) if image_b64 else "",
+                desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
+                desktop_want.desktop_prompt(desktop, want),
+                desktop_want.HONEST_PROMPT,
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
                                               process=process_name, title=window_title)) if x),
             reply_to=reply_to

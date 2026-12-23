@@ -1,7 +1,9 @@
-"""The name of the control under a point of the screen, from Windows UI Automation (plain ctypes)."""
+"""The control under a point of the screen, from Windows UI Automation (plain ctypes)."""
 import sys
 import threading
 from typing import Tuple
+
+_NOTHING = {"name": "", "secret": False, "value": None}
 
 if sys.platform == "win32":
     import ctypes
@@ -23,7 +25,29 @@ if sys.platform == "win32":
             table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
             ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(obj)
 
-    def _read(x: int, y: int) -> Tuple[str, bool]:
+    _EDIT = 50004                                   # UIA_EditControlTypeId
+    _VALUE_PATTERN = 10002
+
+    def _value(element):
+        """What is written in a text box, None if it does not say."""
+        kind, pattern, text = ctypes.c_int(), ctypes.c_void_p(), ctypes.c_void_p()
+        _method(element, 21, ctypes.POINTER(ctypes.c_int))(element, ctypes.byref(kind))           # get_CurrentControlType
+        if kind.value != _EDIT:
+            return None
+        iid = _GUID("{A94CD8B1-0844-4CD6-9D2D-640537AB39E9}")
+        try:
+            _method(element, 14, ctypes.c_int, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))(    # GetCurrentPatternAs
+                element, _VALUE_PATTERN, ctypes.byref(iid), ctypes.byref(pattern))
+            if not pattern:
+                return None
+            _method(pattern, 4, ctypes.POINTER(ctypes.c_void_p))(pattern, ctypes.byref(text))     # get_CurrentValue
+            return ctypes.wstring_at(text) if text else ""
+        finally:
+            if text:
+                ctypes.windll.oleaut32.SysFreeString(text)
+            _release(pattern)
+
+    def _read(x: int, y: int) -> dict:
         ole32 = ctypes.windll.ole32
         started = ole32.CoInitializeEx(None, 0) >= 0
         uia, element, name = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
@@ -32,12 +56,12 @@ if sys.platform == "win32":
             ctypes.oledll.ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(uia))
             _method(uia, 7, wintypes.POINT, ctypes.POINTER(ctypes.c_void_p))(uia, wintypes.POINT(x, y), ctypes.byref(element))
             if not element:
-                return "", False
+                return dict(_NOTHING)
             _method(element, 23, ctypes.POINTER(ctypes.c_void_p))(element, ctypes.byref(name))    # get_CurrentName
             text = ctypes.wstring_at(name) if name else ""
             secret = wintypes.BOOL()
             _method(element, 35, ctypes.POINTER(wintypes.BOOL))(element, ctypes.byref(secret))    # get_CurrentIsPassword
-            return text, bool(secret)
+            return {"name": text, "secret": bool(secret), "value": None if secret else _value(element)}
         finally:
             if name:
                 ctypes.windll.oleaut32.SysFreeString(name)
@@ -47,10 +71,11 @@ if sys.platform == "win32":
                 ole32.CoUninitialize()
 
 
-def element_at(x: int, y: int, timeout: float = 1.0) -> Tuple[str, bool]:
-    """(name, is a password box) of what is at a physical screen point; ("", False) if that cannot be told."""
+def control_at(x: int, y: int, timeout: float = 1.0) -> dict:
+    """{"name", "secret": a password box, "value": the text in a text box or None} at a physical screen point.
+    A browser may only begin to tell after it was asked for the first time."""
     if sys.platform != "win32":
-        return "", False
+        return dict(_NOTHING)
     got = []
 
     def run():
@@ -62,4 +87,10 @@ def element_at(x: int, y: int, timeout: float = 1.0) -> Tuple[str, bool]:
     t = threading.Thread(target=run, daemon=True)   # a hung program must not hang the pet
     t.start()
     t.join(timeout)
-    return got[0] if got else ("", False)
+    return got[0] if got else dict(_NOTHING)
+
+
+def element_at(x: int, y: int, timeout: float = 1.0) -> Tuple[str, bool]:
+    """(name, is a password box); ("", False) if that cannot be told."""
+    c = control_at(x, y, timeout)
+    return c["name"], c["secret"]

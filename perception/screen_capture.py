@@ -36,6 +36,19 @@ def looks_changed(jpeg: bytes, region: Dict[str, int], x: int, y: int, size: Tup
         return True
 
 
+def enlarge(jpeg: bytes, region: Dict[str, int], x: int, y: int, part: Tuple[float, float] = (0.24, 0.2)) -> Tuple[str, Dict[str, float]]:
+    """(base64 of the part of a screenshot around a physical point, twice as large; the part in physical pixels)."""
+    img = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    kx, ky = img.width / region["width"], img.height / region["height"]
+    w, h = max(60, int(img.width * part[0])), max(60, int(img.height * part[1]))
+    left = int(max(0, min((x - region["left"]) * kx - w / 2, img.width - w)))
+    top = int(max(0, min((y - region["top"]) * ky - h / 2, img.height - h)))
+    buf = io.BytesIO()
+    img.crop((left, top, left + w, top + h)).resize((w * 2, h * 2), Image.Resampling.BICUBIC).save(buf, format="JPEG", quality=90)
+    return (base64.b64encode(buf.getvalue()).decode("utf-8"),
+            {"left": region["left"] + left / kx, "top": region["top"] + top / ky, "width": w / kx, "height": h / ky})
+
+
 def capture_screen_jpeg(
     max_width: int = 1440,
     quality: int = 82,

@@ -213,6 +213,7 @@ class Controller(unittest.TestCase):
         c = types.SimpleNamespace()
         c.config_mgr = types.SimpleNamespace(get=lambda k, d=None: cfg.get(k, d), move_modes=lambda: (False, False))
         c.activity = mock.Mock(enabled=lambda: False)
+        c.click_consent = mock.Mock(pending=lambda: False)
         c._is_sleeping = c._is_analyzing = c._voice_recording = c._voice_transcribing = False
         c.auto_mode, c.pet_mode, c.pet = True, "static", object()
         c.SCENE_SWITCHES, c.AWAY_SECONDS = self.C.SCENE_SWITCHES, self.C.AWAY_SECONDS

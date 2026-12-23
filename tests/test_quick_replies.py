@@ -122,6 +122,8 @@ class Controller(unittest.TestCase):
         c._dispatch_dev_tags = lambda t: (t, False)
         c._want, c.click_consent, c.desktop_actor = None, mock.Mock(), mock.Mock(stopped=False)
         c._reply_needs_screen = lambda *a: False
+        c._danmu_said_yes = lambda t: False
+        c._opened_turn = 0
         c._apply_intent = mock.Mock()
         c.critique_ready = types.SimpleNamespace(emit=c.said.append)
         c.engine = types.SimpleNamespace(timeout=30, generate_interactive_reply=lambda *a, **k: (c.asked.append((a, k)), "嗯")[1])

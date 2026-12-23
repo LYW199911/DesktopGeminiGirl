@@ -23,7 +23,7 @@ class KeyField(unittest.TestCase):
         from config_manager import ConfigManager
         from brain.gemini_client import AntigravityEngineHelper
         from ui.settings_window import SettingsWindow
-        self.app = QApplication.instance() or QApplication([])
+        KeyField.app = QApplication.instance() or QApplication([])      # kept: the log manager goes with it
         cfg = ConfigManager()
         saved = []
         with mock.patch.dict(cfg.config, {"api_provider": "antigravity", "api_key": KEY}), \
@@ -51,7 +51,7 @@ class KeyField(unittest.TestCase):
         from config_manager import ConfigManager
         from brain.gemini_client import AntigravityEngineHelper
         from ui.settings_window import SettingsWindow
-        self.app = QApplication.instance() or QApplication([])
+        KeyField.app = QApplication.instance() or QApplication([])      # kept: the log manager goes with it
         real = ["new-1", "new-1-high", "new-2"]
         names = lambda w: [w.combo_model.itemText(i) for i in range(w.combo_model.count())]
         with mock.patch.dict(ConfigManager().config, {"api_provider": "antigravity", "api_key": KEY, "model": "new-1-high"}), \
@@ -87,7 +87,7 @@ class KeyField(unittest.TestCase):
     def test_memory_and_gravity(self):
         from config_manager import ConfigManager
         from ui.settings_window import SettingsWindow
-        self.app = QApplication.instance() or QApplication([])
+        KeyField.app = QApplication.instance() or QApplication([])      # kept: the log manager goes with it
         cfg = ConfigManager()
         saved = {}
         with mock.patch.dict(cfg.config, {"memory_everything_enabled": False, "gravity_mode": "anti",
