@@ -1,14 +1,16 @@
 import sys
 from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint
-from PyQt6.QtGui import QFont, QPainter, QColor, QPen, QBrush, QPolygon
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont
+from .bubble_place import Tail
 from .quick_replies import QuickReplyBar
 
-class SpeechBubble(QWidget):
+class SpeechBubble(Tail, QWidget):
     closed = pyqtSignal()
     clicked = pyqtSignal()
     quick_reply = pyqtSignal(str)
+    TAIL = (10, 16, 18, 12, 2.5)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -128,29 +130,6 @@ class SpeechBubble(QWidget):
         self.hide_timer.setSingleShot(True)
         self.hide_timer.timeout.connect(self._on_hide_timeout)
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        cr = self.card.geometry()
-        tail_start_x = cr.right() - 40
-        tail_tip_x = cr.right() - 20
-        tail_tip_y = cr.bottom() + 12
-
-        tail_poly = QPolygon([
-            QPoint(tail_start_x, cr.bottom() - 2),
-            QPoint(tail_start_x + 18, cr.bottom() - 2),
-            QPoint(tail_tip_x, tail_tip_y)
-        ])
-
-        painter.setBrush(QBrush(QColor("#ffffff")))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawPolygon(tail_poly)
-
-        painter.setPen(QPen(QColor("#2d2645"), 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawLine(tail_start_x, cr.bottom() - 1, tail_tip_x, tail_tip_y)
-        painter.drawLine(tail_tip_x, tail_tip_y, tail_start_x + 18, cr.bottom() - 1)
-
     def apply_style_settings(self, bubble_scale: Optional[int] = None, bubble_font_size: Optional[int] = None):
         if bubble_scale is not None and bubble_font_size is not None:
             self._bubble_scale = max(0.5, min(2.5, float(bubble_scale) / 100.0))
@@ -222,6 +201,7 @@ class SpeechBubble(QWidget):
         self.hide_bubble()
 
     def show_text(self, text: str, duration_ms: Optional[int] = None):
+        self.moved_by_hand = False
         self.type_timer.stop()
         self.hide_timer.stop()
 
@@ -289,6 +269,7 @@ class SpeechBubble(QWidget):
     def mouseMoveEvent(self, event):
         if event.buttons() == Qt.MouseButton.LeftButton and hasattr(self, '_drag_pos'):
             self.move(event.globalPosition().toPoint() - self._drag_pos)
+            self.moved_by_hand = True
             event.accept()
 
     def mouseReleaseEvent(self, event):

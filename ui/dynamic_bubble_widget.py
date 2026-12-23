@@ -1,11 +1,12 @@
 import sys
 from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint
-from PyQt6.QtGui import QFont, QPainter, QColor, QPen, QBrush, QPolygon
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont
+from .bubble_place import Tail
 from .quick_replies import QuickReplyBar
 
-class DynamicSpeechBubble(QWidget):
+class DynamicSpeechBubble(Tail, QWidget):
     """
     Compact, manga-style comic speech bubble tailored specifically for the dynamic pet.
     Tightly wraps text with minimal whitespace, and accurately positions its comic tail.
@@ -29,7 +30,6 @@ class DynamicSpeechBubble(QWidget):
 
         self._full_text = ""
         self._current_index = 0
-        self.tail_flipped = False  # False: tail points down to pet below; True: tail points up
         self._bubble_scale = 1.0
         self._bubble_font_size = 11
         self._style_loaded = False
@@ -37,7 +37,6 @@ class DynamicSpeechBubble(QWidget):
         # Outer layout
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(6, 6, 6, 12)  # 12px bottom for tail (top when tail_flipped)
-        self._main_layout = main_layout
 
         # Inner comic card
         self.card = QFrame(self)
@@ -144,49 +143,6 @@ class DynamicSpeechBubble(QWidget):
         self.hide_timer.setSingleShot(True)
         self.hide_timer.timeout.connect(self._on_hide_timeout)
 
-        self._tail_side = "right"
-
-    def set_tail_side(self, side: str, up: bool = False):
-        """side: which end of the bubble the tail sits at. up: the pet is above the bubble (no room
-        over her head), so the tail goes on the top edge and points up."""
-        if side in ("left", "right") and self._tail_side != side:
-            self._tail_side = side
-            self.update()
-        if bool(up) != self.tail_flipped:
-            self.tail_flipped = bool(up)
-            self._main_layout.setContentsMargins(6, 12, 6, 6) if up else self._main_layout.setContentsMargins(6, 6, 6, 12)
-            self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        cr = self.card.geometry()
-        if self._tail_side == "left":
-            tail_start_x = cr.left() + 14
-            tail_tip_x = cr.left() + 14
-        else:
-            tail_start_x = cr.right() - 28
-            tail_tip_x = cr.right() - 14
-        if self.tail_flipped:
-            base_y, tail_tip_y, edge_y = cr.top() + 2, cr.top() - 10, cr.top() + 1
-        else:
-            base_y, tail_tip_y, edge_y = cr.bottom() - 2, cr.bottom() + 10, cr.bottom() - 1
-
-        tail_poly = QPolygon([
-            QPoint(tail_start_x, base_y),
-            QPoint(tail_start_x + 14, base_y),
-            QPoint(tail_tip_x, tail_tip_y)
-        ])
-
-        painter.setBrush(QBrush(QColor("#ffffff")))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawPolygon(tail_poly)
-
-        painter.setPen(QPen(QColor("#2d2645"), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawLine(tail_start_x, edge_y, tail_tip_x, tail_tip_y)
-        painter.drawLine(tail_tip_x, tail_tip_y, tail_start_x + 14, edge_y)
-
     def apply_style_settings(self, bubble_scale: Optional[int] = None, bubble_font_size: Optional[int] = None):
         if bubble_scale is not None and bubble_font_size is not None:
             self._bubble_scale = max(0.5, min(2.5, float(bubble_scale) / 100.0))
@@ -259,6 +215,7 @@ class DynamicSpeechBubble(QWidget):
         self.hide_bubble()
 
     def show_text(self, text: str, duration_ms: Optional[int] = None):
+        self.moved_by_hand = False
         self.type_timer.stop()
         self.hide_timer.stop()
 
@@ -321,6 +278,7 @@ class DynamicSpeechBubble(QWidget):
     def mouseMoveEvent(self, event):
         if event.buttons() == Qt.MouseButton.LeftButton and hasattr(self, '_drag_pos'):
             self.move(event.globalPosition().toPoint() - self._drag_pos)
+            self.moved_by_hand = True
             event.accept()
 
     def mouseReleaseEvent(self, event):

@@ -14,6 +14,7 @@ from PyQt6.QtGui import QPainter, QPixmap, QColor, QFont, QCursor, QTransform, Q
 from app_paths import ASSETS_DIR
 from brain.emotions import known
 from config_manager import ConfigManager
+from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
@@ -136,7 +137,7 @@ class FloatingParticle:
         self.alpha -= 5.5
         return self.alpha > 0
 
-class DynamicDesktopPetWidget(GravityMixin, QWidget):
+class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     user_replied = pyqtSignal(str)
@@ -173,7 +174,6 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
         self._wander_move_ticks = 0
         self._wander_mode = "walk_slow"
         self._wander_step_acc = 0.0
-        self._bubble_mirrored_right = False
         self._fly_v = (0.0, 0.0)  # (forward, up) share of JET_SPEED while flying
         self._fly_ticks = 0
         self._nav_state = None  # None, "jetpack_start", "jetpack_fly", "jetpack_end", "walking"
@@ -1053,40 +1053,10 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
             return self.trigger_floor_sit(announce=True, style=key)
         return self.trigger_gesture(key)
 
-    def _calc_bubble_pos(self, bw: int, bh: int) -> tuple[int, int]:
-        """Calculates exact bubble position so comic tail tip points directly at the cat ear, mirroring smoothly near left edge."""
-        head_cx = self.x() + int(self.width() * 0.5)
-        head_top_y = self.y() + int(24 * self.scale_factor)
-
-        # Left-side placement: right-bottom tail tip at `bx + bw - 14` points at `head_cx - 8`
-        bx_left = (head_cx - 8) - (bw - 14)
-        # Right-side mirrored placement: left-bottom tail tip at `bx + 14` points at `head_cx + 8`
-        bx_right = (head_cx + 8) - 14
-        by = head_top_y - bh + 14
-
-        below = False
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen:
-            geom = screen.availableGeometry()
-            # Hysteresis so bubble mirrors to right when near left edge and cleanly returns left when space is sufficient
-            if not self._bubble_mirrored_right and bx_left < geom.x() + 10:
-                self._bubble_mirrored_right = True
-            elif self._bubble_mirrored_right and bx_left >= geom.x() + 45:
-                self._bubble_mirrored_right = False
-
-            bx = bx_right if self._bubble_mirrored_right else bx_left
-            if bx + bw > geom.x() + geom.width() - 10:
-                bx = geom.x() + geom.width() - bw - 10
-            if bx < geom.x() + 10:
-                bx = geom.x() + 10
-            if by < geom.y() + 10:
-                by = self.y() + self.height() - 20     # no room over her head: hang below, tail up
-                below = True
-        else:
-            bx = bx_right if self._bubble_mirrored_right else bx_left
-
-        self.bubble.set_tail_side("left" if self._bubble_mirrored_right else "right", up=below)
-        return bx, by
+    def _bubble_anchor(self):
+        x, w, s = self.x(), self.width(), self.scale_factor
+        head = QPoint(x + int(w * 0.5) - 8, self.y() + int(24 * s) + 14)
+        return head, QRect(x + int(w * 0.32), self.y() + int(24 * s), int(w * 0.36), self.height() - int(24 * s) - 28)
 
     def switch_states(self) -> dict:
         """What the menu ticks; the controller replaces this with the live states."""
@@ -1143,7 +1113,7 @@ class DynamicDesktopPetWidget(GravityMixin, QWidget):
             self.raise_()
         self.bubble.set_replies(replies)
         bw, bh = self.bubble.calculate_size(text)
-        bx, by = self._calc_bubble_pos(bw, bh)
+        bx, by = self._calc_bubble_pos(bw, bh, new=True)
 
         self.bubble.move(bx, by)
         self.bubble.show_text(text, duration_ms=duration_ms)

@@ -3,8 +3,9 @@ import sys
 import time
 from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QMenu, QApplication
-from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QTimer
+from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QTimer
 from PyQt6.QtGui import QPixmap, QAction, QPainter
+from .bubble_place import PlacesBubble
 from .bubble_widget import SpeechBubble
 from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
@@ -31,7 +32,7 @@ OUTFIT_LABELS = {
     "relieved": "害羞无语擦汗"
 }
 
-class DesktopPetWidget(QWidget):
+class DesktopPetWidget(PlacesBubble, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     user_replied = pyqtSignal(str)
@@ -261,6 +262,10 @@ class DesktopPetWidget(QWidget):
             if sys.platform != "darwin":
                 self.raise_()
 
+    def _bubble_anchor(self):
+        x, y, w, h = self.x(), self.y(), self.width(), self.height()
+        return QPoint(x + w // 2 - 8, y + 6), QRect(x + int(w * 0.12), y + 6, int(w * 0.76), h - 12)
+
     def show_critique(self, text: str, duration_ms: Optional[int] = None, replies=None):
         """replies: quick answers shown as buttons under the text."""
         self.bubble._full_text = text
@@ -271,19 +276,7 @@ class DesktopPetWidget(QWidget):
         self.bubble.set_replies(replies)
         bw, bh = self.bubble.calculate_size(text)
 
-        # Position bubble nicely above-left of pet based on pre-measured size
-        bx = self.x() - bw + 45
-        by = self.y() - bh - 6
-
-        # Check screen bounds
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen:
-            geom = screen.availableGeometry()
-            if bx < geom.x() + 10:
-                bx = self.x() + self.width() - 30
-            if by < geom.y() + 10:
-                by = self.y() + self.height() + 10
-
+        bx, by = self._calc_bubble_pos(bw, bh, new=True)
         self.bubble.move(bx, by)
         self.bubble.show_text(text, duration_ms=duration_ms)
         if sys.platform != "darwin" and not bool(self.config_mgr.get("diag_disable_bubble_raise", False)):
@@ -322,9 +315,7 @@ class DesktopPetWidget(QWidget):
             new_pos = event.globalPosition().toPoint() - self._drag_pos
             self.move(new_pos)
             if self.bubble.isVisible():
-                bw = self.bubble.width()
-                bh = self.bubble.height()
-                self.bubble.move(new_pos.x() - bw + 45, new_pos.y() - bh - 6)
+                self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
                 if sys.platform != "darwin":
                     self.bubble.raise_()
             if self.interaction_dialog.isVisible():
