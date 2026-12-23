@@ -276,11 +276,11 @@ class Controller(unittest.TestCase):
         c.desktop_actor = mock.Mock(stopped=False)
         c.desktop_actor.look_under.return_value = CHROME
         c.activity.blocklist.return_value = []
-        c._want, c._click_shot, c._intent_region, c._desktop_shot = None, None, None, None
+        c._want = c._click_shot = c._intent_region = c._desktop_shot = c._system_for = None
         c._opened_turn = 1
         c.OPEN_WAIT_MS, c.DANMU_ASK_SECONDS = 10 ** 6, 40.0
         for name in ("_dispatch_dev_tags", "_ask_click", "_screen_changed", "_click_now", "_reply_needs_screen", "_ask_danmu", "_danmu_said_yes", "_ask_open", "_open_now", "_asks_by_setting",
-                     "_always_count_down", "_wait_for_opened"):
+                     "_always_count_down", "_wait_for_opened", "_ask_system"):
             setattr(c, name, getattr(self.cls, name).__get__(c))
         c._on_screenshot, c._to_logical = self.cls._on_screenshot, self.cls._to_logical
         for p in (mock.patch.object(main, "window_at", lambda x, y: CHROME), mock.patch.object(main, "element_at", lambda x, y: ("", False)),

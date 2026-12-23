@@ -5,7 +5,8 @@ She may only wish for something ([WANT: name]) when she looks around by herself.
 perception.desktop_actor then decides whether it needs the user's own yes, or is refused.
 Asked to, she may also propose a bullet comment ([DANMU:x,y,text]): it is only sent after the
 user has read it and said yes. Things on the desktop are opened by name ([OPEN: name]), and only
-from the list she was given (perception.desktop_items).
+from the list she was given (perception.desktop_items); so are things to do to the computer itself
+([SYS: key], perception.system_actions).
 """
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ _CLICK = re.compile(r"[\[【]\s*CLICK\s*[:：]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\
 _POINT = re.compile(r"[\[【]\s*POINT\s*[:：]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*(?:[,，]\s*([^\]】]*))?[\]】]", re.IGNORECASE)
 _DANMU = re.compile(r"[\[【]\s*DANMU\s*[:：]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*([^\]】]+)[\]】]", re.IGNORECASE)
 _OPEN = re.compile(r"[\[【]\s*OPEN\s*[:：]\s*([^\]】]+)[\]】]", re.IGNORECASE)
-_ANY = re.compile(r"[\[【]\s*(?:WANT|CLICK|DANMU|OPEN|POINT|CARRY_WINDOW)\b[^\]】]*(?:[\]】]|$)", re.IGNORECASE)
+_SYS = re.compile(r"[\[【]\s*SYS\s*[:：]\s*([a-zA-Z_]+)\s*(?:=\s*([^\]】]*))?[\]】]", re.IGNORECASE)
+_ANY = re.compile(r"[\[【]\s*(?:WANT|CLICK|DANMU|OPEN|SYS|POINT|CARRY_WINDOW)\b[^\]】]*(?:[\]】]|$)", re.IGNORECASE)
 
 # The user is talking about something on the screen: worth a screenshot with the answer
 _LOOK = re.compile(r"看|瞧|瞅|点(?:开|击|进|一下|下|它|个|这|那|吧|旁|左|右|上面|下面|中间|第)|标签页|暂停|静音|全屏|音量|倍速|快进|继续放|下一集|上一集|打开|播放|屏幕|画面|这里|这个|那个|怎么(?:打|过|玩|办)|攻略|报错|帮我|弹幕|\b(?:look|watch|open|click|play)\b", re.I)
@@ -32,6 +34,15 @@ _PLAYER = re.compile(r"暂停|停一下|继续放|继续播|播放|全屏|静音
 # Things on the desktop: all of it, or something to be opened
 _DESKTOP = re.compile(r"桌面|图标|快捷方式|(?:随便|随机|挑|选)[^，。,.]{0,6}(?:开|点|玩|看)|\b(?:desktop|icons?|shortcuts?)\b", re.I)
 _OPENS = re.compile(r"打开|开一下|开下|开个|点开|启动|运行|我想玩|\b(?:open|launch|start|run)\b", re.I)
+# The computer itself: sound, screen, radios, panels, windows, tools (and what she has to decline)
+_SYSTEM = re.compile(
+    r"音量|声音|静音|大声|小声|太吵|吵死|麦克风|切歌|换(?:一?首|歌)|[上下]一?[首曲]|音乐|放.{0,2}歌|听.{0,2}歌|亮度|屏幕?.{0,4}[亮暗]|太亮|太暗|刺眼|调[亮暗]|护眼|夜间|"
+    r"深色|浅色|暗色|黑夜模式|蓝牙|wi-?fi|无线|联网|断网|网络|飞行模式|投影|投屏|第二屏|副屏|开始(?:菜单|窗口|按钮|界面|栏)|搜索|快速设置|通知|"
+    r"剪贴板|剪切板|表情|语音输入|截图|截屏|截个|录(?:个|一下)?屏|关掉|关了|关一下|关闭|键盘|放大镜|锁屏|锁定|锁上|锁一下|显示桌面|回到桌面|任务视图|虚拟桌面|最小化|最大化|全都收|"
+    r"窗口|分屏|靠[左右]|任务管理器|计算器|记事本|画图|相机|摄像头|闹钟|时钟|几点|电量|浏览器|资源管理器|文件夹|回收站|控制面板|设置|勿扰|专注|免打扰|"
+    r"电源|存储|空间|壁纸|任务栏|应用|启动项|鼠标|输入法|打印机|更新|关机|重启|睡眠|休眠|注销|电脑|"
+    r"\b(?:volume|mute|unmute|brightness|bluetooth|start menu|dark mode|light mode|screenshot|task manager|calculator|settings|lock|minimi[sz]e|maximi[sz]e|louder|quieter|next song)\b", re.I)
+_POINTS_AT = re.compile(r"看|瞧|瞅|这|那|点[开击一]|点下|弹幕|标签页|视频|画面")
 _TOGGLE = re.compile(r"暂停|停一下|停下|继续放|继续播|继续看|播放(?!量|列表|速度)|接着放|\b(?:pause|play|resume)\b", re.I)
 _ASKS_DANMU = re.compile(r"弹幕|彈幕|danm[au]ku|发(?:个|一|条|句|两)|换一|再来一", re.I)
 _SEND = re.compile(r"^(?:嗯+|好[的呀啊吧嘞]?|行[啊吧]?|可以[的啊]?|ok|yes)(?:$|[，,。！!~～\s])|就发|发吧|发呀|发啊|直接发|发这|发出去|发送|^发$", re.I)
@@ -51,11 +62,14 @@ def _spot(m) -> Optional[Tuple[float, float, str]]:
 
 def parse_tags(text: str) -> Tuple[str, dict]:
     """(text without the tags, {"want": name, "click"/"point": (x, y, name) with x, y in 0..1,
-    "danmu": (x, y, the comment), "open": name of a thing on the desktop})."""
+    "danmu": (x, y, the comment), "open": name of a thing on the desktop, "sys": [(key, number text)]})."""
     found = {}
     m = _OPEN.search(text or "")
     if m and m.group(1).strip():
         found["open"] = m.group(1).strip().strip("\"“”「」").strip()[:260]
+    orders = _SYS.findall(text or "")
+    if orders:
+        found["sys"] = orders
     m = _WANT.search(text or "")
     if m and m.group(1).strip():
         found["want"] = re.sub(r"\s+", " ", m.group(1)).strip()[:40]
@@ -93,6 +107,17 @@ def is_live(title: str) -> bool:
 def about_desktop(comment: str) -> bool:
     """The user speaks of the desktop as a whole."""
     return bool(_DESKTOP.search(comment or ""))
+
+
+def about_system(comment: str) -> bool:
+    """The user may want something done to the computer itself."""
+    return bool(_SYSTEM.search(comment or ""))
+
+
+def only_system(comment: str) -> bool:
+    """So plainly about the computer that no screenshot is needed for it."""
+    c = comment or ""
+    return about_system(c) and not _POINTS_AT.search(c) and not about_player(c.replace("音量", "").replace("声音", ""))
 
 
 def asks_open(comment: str) -> bool:
@@ -197,6 +222,25 @@ def desktop_prompt(items, want: Optional[Want] = None) -> str:
     return DESKTOP_PROMPT.format(items="\n".join(
         f"{i.name}｜{i.kind}{'' if i.exists else '（失效的快捷方式）'}｜{i.days}" for i in items),
         wish=f"\n- 你刚才说过想看看「{want.what}」。主人这句话要是答应你，而它就在名单里，就附它的 [OPEN]；要是拒绝，就不附。" if want else "")
+
+
+SYSTEM_PROMPT = """【你能帮主人操作这台电脑】
+主人让你做下面清单里的事，就在末尾附 [SYS: 代号]，一次最多三个。音量和亮度可以带数字：[SYS: volume_set=30] 是调到 30%，[SYS: volume_up=20] 是再大 20%，不带数字就是 10%。
+{menu}
+{status}
+- 附了就说一声你去弄了，一句话就好；这时还没有做，不要说已经好了。
+- 只有附了标签才会真的去做：话里答应了几件，就要附几个 [SYS]，例如「亮度调到 50，再放首歌」是 [SYS: brightness_set=50][SYS: media_play_pause]。没附就别说要去弄。
+- 清单里没有的就直说做不到，不要编代号。只有设置页面的（夜间模式、飞行模式、壁纸之类），就打开那一页，告诉主人接下来自己点。
+- 关机、重启、睡眠、注销、清空回收站、卸载软件你都不做，直说这种事要主人自己来。
+- 主人只是问一句（几点了、音量多少），直接回答，不要附。主人在说别的、只是提到这些词，也不要附。
+- 主人嫌你自己说话太大声或太小声，不要附，告诉主人在设置中心的「声音」里调。
+- 主人说关掉网页、标签页，用 tab_close，只关这一页；只有明说关掉窗口、关掉整个软件时才用 window_close。
+- 视频网页里的暂停、静音、全屏，前面写了可以 [CLICK] 就用 [CLICK]；放歌软件的暂停和切歌用 media 开头的。
+- 主人在打游戏时也可以做清单里的事，这不算替主人操作游戏。"""
+
+
+def system_prompt(menu: str, status: str) -> str:
+    return SYSTEM_PROMPT.format(menu=menu, status=status) if menu else ""
 
 
 HONEST_PROMPT = """【做不到就直说】

@@ -986,11 +986,13 @@ class GeminiCritiqueEngine:
         want: Optional[desktop_want.Want] = None,
         may_click: bool = False,
         may_danmu: bool = False,
-        desktop=()
+        desktop=(),
+        system: tuple = ()
     ) -> str:
         """reply_to: her line the user is answering; it may belong to another window's history.
         want: what she said she would like to open. may_click: she may ask for a click this time.
-        may_danmu: she may propose a bullet comment. desktop: the things there that she may open."""
+        may_danmu: she may propose a bullet comment. desktop: the things there that she may open.
+        system: (list, state) of what she may do to the computer itself."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
@@ -1023,6 +1025,7 @@ class GeminiCritiqueEngine:
                 self._watching_prompt(window_title),
                 desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
                 desktop_want.desktop_prompt(desktop, want),
+                desktop_want.system_prompt(*system) if system else "",
                 desktop_want.HONEST_PROMPT,
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
                                               process=process_name, title=window_title)) if x),

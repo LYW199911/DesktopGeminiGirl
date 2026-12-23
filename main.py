@@ -57,7 +57,7 @@ from ui.settings_window import SettingsWindow
 from ui import code_idea_dialog
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
-from perception import desktop_items
+from perception import desktop_items, system_actions
 from perception.ui_element import control_at, element_at
 from version import VERSION
 
@@ -147,6 +147,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._want = None                       # desktop_want.Want: what she would like to open
         self._opened_turn = 0                  # goes up with every new click or word of the user: older openings are not looked at
         self._desktop_shot = None              # the things on the desktop that her next answer may open
+        self._system_for = None                # the words and window her next answer may do something to the computer for
         self._code_dialog = None               # her suggestion for the user's code, while it is being looked at
         self._code_edit = None                 # code_ideas.Edit: the last one the user agreed to
         self._code_refused = []                # what she said about those the user did not want
@@ -300,6 +301,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         clean, tags = desktop_want.parse_tags(text)
         shot, self._click_shot = self._click_shot, None      # only an answer to the user has one
         desk, self._desktop_shot = self._desktop_shot, None
+        asked, self._system_for = self._system_for, None
         cfg = self.config_mgr
         if not (cfg.get("dev_desktop_agent_enabled", False) and cfg.get("dev_agent_disclaimer_accepted", False)):
             return clean, False
@@ -320,6 +322,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 return clean, True
             self.logger.warning(f"没有打开桌面上的「{tags['open']}」：{why}。")
             return f"{clean}（这次没打开：{why}）", False
+        if tags.get("sys") and asked:
+            why = self._ask_system(tags["sys"], asked)
+            if not why:
+                return clean, self.click_consent.pending()
+            self.logger.warning(f"没有做系统操作：{why}。")
+            return f"{clean}（这次没做：{why}）", False
         if tags.get("click") and shot:
             why = self._ask_click(tags["click"], shot)
             if not why:
@@ -413,6 +421,61 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.click_consent.start(text, p, verdict == "ask", answered, yes="让她开",
                                  other="以后自动开" if self._asks_by_setting(verdict) else "")
         return ""
+
+    def _ask_system(self, tags, asked: dict) -> str:
+        """The user wants something done to the computer: at once if it is easily undone, else after a
+        countdown or a yes. Returns why not, or ""."""
+        if self.desktop_actor.stopped:
+            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+        orders = system_actions.pick(tags)
+        if not orders:
+            return "这个本喵不会"
+        window, level = asked["window"], self.config_mgr.get("dev_agent_permission_level", "observe_only")
+        verdicts = [system_actions.judge(k, level, desktop_want.says_no(asked["comment"]), window.get("scene") == "game") for k, _ in orders]
+        for wanted in ("no", "ask", "count", "now"):            # the strictest of them counts
+            verdict, why = next((v for v in verdicts if v[0] == wanted), ("", ""))
+            if verdict:
+                break
+        if verdict == "no":
+            return why
+        if window.get("is_self") and any(system_actions.ACTIONS[k].how == "window" for k, _ in orders):
+            return "没看清你说的是哪个窗口，先点一下那个窗口再叫我"
+        if any(k.startswith("tab_") for k, _ in orders) and process_stem(window.get("process", "")) not in BROWSERS:
+            return "前面的窗口不是浏览器"
+        what = "、".join(system_actions.title(*o) for o in orders)
+        if any(k in ("window_close", "tab_close") for k, _ in orders) and window.get("title"):
+            what += f"「{window['title'][:24]}」"
+        if verdict == "now":
+            self._do_system(orders, window)
+            return ""
+        self.logger.info(f"她要{what}，" + (f"先问主人：{why}。" if verdict == "ask" else "倒数中，按 Esc 可以取消。"))
+
+        def answered(yes):
+            if yes == OTHER:
+                self._always_count_down()
+            if yes:
+                self._do_system(orders, window)
+            else:
+                self.logger.info(f"没有{what}：主人没有同意。")
+        self.click_consent.start(f"让她{what}吗？" if verdict == "ask" else f"她要{what}", self.pet.geometry().center(), verdict == "ask",
+                                 answered, yes="可以", other="以后不用问" if self._asks_by_setting(verdict) else "")
+        return ""
+
+    def _do_system(self, orders, window: dict):
+        def worker():
+            time.sleep(0.3)                         # the box the user typed in is closing
+            for key, number in orders:
+                if self.desktop_actor.stopped:
+                    return
+                what = system_actions.title(key, number)
+                why = system_actions.run(key, number, window.get("hwnd") or 0)
+                if why:
+                    self.logger.warning(f"没有做成「{what}」：{why}。")
+                    self.critique_ready.emit(f"[helpless] 欸，「{what}」没弄成喵，{why}…")
+                    return
+                self.logger.info(f"[DevAgent] {what}")
+                time.sleep(0.4)
+        threading.Thread(target=worker, daemon=True).start()
 
     def _open_now(self, item):
         if self.desktop_actor.stopped:
@@ -1094,9 +1157,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return
         self.rate_limiter.user_engaged()
         self._opened_turn += 1
-        self._intent_region = self._click_shot = self._desktop_shot = None
+        self._intent_region = self._click_shot = self._desktop_shot = self._system_for = None
         want = self._want if self._want and self._want.fresh() else None
-        look = self._reply_needs_screen(user_comment, info, want)
+        may_system = (desktop_want.about_system(user_comment) and sys.platform == "win32" and self.engine.may_click()
+                      and not self.desktop_actor.stopped)
+        look = self._reply_needs_screen(user_comment, info, want) and not (may_system and want is None and desktop_want.only_system(user_comment))
         may_click = look and info.get("scene") != "game" and self.engine.may_click() and not self.desktop_actor.stopped
         may_danmu = may_click and desktop_want.asks_danmu(user_comment) and has_danmu(info.get("process", ""), info.get("title", ""))
         over = self._over_video(info) if may_click and desktop_want.about_player(user_comment) else None
@@ -1135,13 +1200,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     want=want,
                     may_click=bool(may_click and shot),
                     may_danmu=bool(may_danmu and shot),
-                    desktop=desk["items"] if desk else ()
+                    desktop=desk["items"] if desk else (),
+                    system=(system_actions.menu(info.get("scene") == "game"), system_actions.status()) if may_system else ()
                 )
                 if seq != self._analyze_seq:
                     return
                 self._intent_region = shot["region"] if shot else None
                 self._click_shot = shot if may_click else None
                 self._desktop_shot = desk
+                self._system_for = {"comment": user_comment, "window": info} if may_system else None
                 if text and str(text).strip():
                     self.critique_ready.emit(str(text))
                 else:
@@ -1180,6 +1247,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         emotion, clean_text = split_emotion(raw_text)
         clean_text, replies = parse_replies(clean_text)
         clean_text, intent = parse_intent(clean_text)
+        if intent and intent.get("do") == "push" and "SYS" in clean_text:
+            intent.pop("do")                    # she arranges the window through Windows this time
         clean_text, clicking = self._dispatch_dev_tags(clean_text)
         if clicking and intent:
             intent.pop("go", None)              # she must not walk in front of what she points at
