@@ -1,7 +1,8 @@
 import os
 import sys
 import json
-from typing import Dict, Any, Tuple
+import shutil
+from typing import Dict, Any, List, Tuple
 from app_paths import BASE_DIR, CONFIG_FILE
 
 IS_WIN = sys.platform == "win32"
@@ -28,6 +29,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "vertex_credentials_file": "",
     "model": "gemini-3.8-flash",
     "antigravity_cli_path": "",
+    "antigravity_quick": True,         # think little before her own short lines
     "tencent_secret_id": "",
     "tencent_secret_key": "",
     "asr_provider": "tencent",
@@ -37,10 +39,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "wandering_enabled": False,
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
-    "move_locked": False,  # 禁止移动：walk/fly 的设置保持不变，解锁后照旧
+    "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she hovers there
+    "move_locked": False,             # 右键「禁止移动」：漫步和飞行都已取消勾选，并且原地不动
+    "move_restore": None,             # 上次开着的 [漫步, 飞行]，右键「恢复移动」时还原
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
+    "code_ideas_enabled": False,      # brain/code_ideas.py: off, and not in the settings
+    "code_folder": "",                # the project whose code she may read, and change after a yes to each change
     "window_interaction_enabled": False,
     "window_carry_enabled": False,
     "ai_intent_enabled": True,        # the model chooses where she looks / goes / what she does
@@ -59,6 +65,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "bubble_font_size": 11,
     "enable_tts": True,
     "enable_bubble": True,
+    "quick_replies_enabled": True,     # a few answers to click under her line
     "enable_pet_sprite": True,
     "tts_engine": "edge_tts",
     "tts_voice": "zh-CN-XiaoyiNeural",
@@ -70,7 +77,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "tts_model": "",
     "gemini_tts_voice": "Aoede",
     "gemini_tts_model": "gemini-3.8-flash-tts",
+    "hachimic_url": "http://127.0.0.1:8794",
+    "hachimic_voice": "kimi",
+    "hachimic_speed": 1.0,
+    "hachimic_dir": "",
+    "ronova_tts_dir": "",
     "dynamic_fps": 15,
+    "dynamic_low_memory_mode": True,
     "dynamic_idle_style": "classic",
     "pet_headwear": "",
     "pet_scarf": False,
@@ -81,7 +94,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "comment_on_games": True,
     "comment_on_videos": True,
     "comment_on_work": True,
+    "smart_talk_enabled": True,        # comment less while nothing is new, and not while the user is away
     "enable_persistent_memory": True,
+    "memory_everything_enabled": False,  # also note what she sees (teams, videos, creators) and private things she is told
+    "activity_log_enabled": False,     # "我的标签": log what is in the foreground and for how long (local only)
+    "activity_retention_days": 90,     # keep the details this long (0 = for ever); older ones become monthly totals
+    "activity_blocklist": [],          # never log windows whose title or program contains one of these
+    "activity_intro_shown": False,     # she has announced the feature once
     "auto_check_update": True,
     "auto_update_mode": "download_prompt",
     "show_qq_group_popup": True,
@@ -108,7 +127,12 @@ class ConfigManager:
 
     def _init(self):
         self.config = dict(DEFAULT_CONFIG)
+        self._disk: Dict[str, Any] = {}         # config.json as last read or written here
+        self._stamp = None
         self.load()
+        # The lock used to leave walking and flying ticked in the settings
+        if self.config.get("move_locked") and any(self.move_settings()):
+            self._switch_move(False)
 
     def load(self) -> Dict[str, Any]:
         # 1. Fallback / inherit API key from cyber-whale if empty
@@ -125,9 +149,10 @@ class ConfigManager:
 
         if os.path.exists(CONFIG_FILE):
             try:
-                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
                     loaded = json.load(f)
                     self.config.update(loaded)
+                self._remember(loaded)
             except Exception as e:
                 print(f"[ConfigManager] Error reading config: {e}")
 
@@ -139,16 +164,53 @@ class ConfigManager:
 
         return self.config
 
-    def save(self, new_config: Dict[str, Any] = None):
+    @staticmethod
+    def _stat():
+        try:
+            return os.stat(CONFIG_FILE).st_mtime_ns
+        except OSError:
+            return None
+
+    def _remember(self, data: Dict[str, Any]):
+        self._disk, self._stamp = json.loads(json.dumps(data)), self._stat()
+
+    def take_edits(self) -> List[str]:
+        """Takes over what was changed in config.json by hand since it was last read or written here, and
+        returns the names. A file that is no longer valid JSON is kept as config.broken.json."""
+        if self._stat() in (None, self._stamp):
+            return []
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("not a list of settings")
+        except (OSError, ValueError) as e:
+            print(f"[ConfigManager] config.json cannot be read, kept as config.broken.json: {e}")
+            try:
+                shutil.copyfile(CONFIG_FILE, os.path.join(os.path.dirname(CONFIG_FILE), "config.broken.json"))
+            except OSError:
+                pass
+            self._stamp = self._stat()
+            return []
+        edited = {k: v for k, v in data.items() if k not in self._disk or self._disk[k] != v}
+        self.config.update(edited)
+        self._remember(data)
+        return list(edited)
+
+    def save(self, new_config: Dict[str, Any] = None) -> List[str]:
+        """Writes config.json. Returns the names of settings edited there by hand meanwhile: those are kept."""
+        edited = self.take_edits()
         if new_config:
             self.config.update(new_config)
         try:
             os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.config, f, ensure_ascii=False, indent=2)
+            self._remember(self.config)
             print("[ConfigManager] Settings saved to config.json")
         except Exception as e:
             print(f"[ConfigManager] Failed to save config: {e}")
+        return edited
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.config.get(key, default)
@@ -160,6 +222,21 @@ class ConfigManager:
         """(walk, fly) as chosen in the settings."""
         legacy = bool(self.get("wandering_enabled", False))
         return bool(self.get("walk_enabled", legacy)), bool(self.get("jetpack_fly_enabled", legacy))
+
+    def _switch_move(self, on: bool):
+        was = self.move_settings()
+        if any(was):
+            self.config["move_restore"] = list(was)
+        last = self.get("move_restore")
+        if not (isinstance(last, (list, tuple)) and len(last) == 2 and any(last)):
+            last = (True, False)                # never been on: walking only
+        walk, fly = (bool(last[0]), bool(last[1])) if on else (False, False)
+        self.config.update(walk_enabled=walk, jetpack_fly_enabled=fly, wandering_enabled=walk or fly, move_locked=not on)
+
+    def set_moving(self, on: bool):
+        """The menu's 禁止移动 / 恢复移动: unticks walking and flying in the settings, or ticks again what was on."""
+        self._switch_move(on)
+        self.save()
 
     def move_modes(self) -> Tuple[bool, bool]:
         """(walk, fly) she may use right now: neither while movement is locked."""

@@ -1,0 +1,329 @@
+import os
+import sys
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtWidgets import QApplication
+    HAS_QT = True
+except ImportError:
+    HAS_QT = False
+
+
+class Clock:
+    """Stands in for `time` in the pet's modules: 1/60 s per step."""
+
+    def __init__(self):
+        self.t = 1000.0
+
+    def perf_counter(self):
+        return self.t
+
+    time = perf_counter
+
+
+@unittest.skipUnless(HAS_QT, "needs PyQt6")
+class Gravity(unittest.TestCase):
+    def pet(self, **cfg):
+        from config_manager import ConfigManager
+        import ui.dynamic_pet_widget as dpw
+        import ui.pet_gravity as pg
+        self.app = QApplication.instance() or QApplication([])
+        self.clock = Clock()
+        base = {"gravity_mode": "normal", "move_locked": False, "walk_enabled": False, "jetpack_fly_enabled": False,
+                "dev_desktop_agent_enabled": False, "window_interaction_enabled": False,
+                "dynamic_idle_style": "live2d_rt", "pet_pos_x": None, "pet_pos_y": None, "target_height": 240}
+        for p in (mock.patch.object(ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),
+                  mock.patch.object(ConfigManager, "load", lambda s: s.config),      # (never the user's own file)
+                  mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock)):
+            p.start()
+            self.addCleanup(p.stop)
+        patch = mock.patch.dict(ConfigManager().config, {**base, **cfg})     # before she loads her drawings
+        patch.start()
+        self.addCleanup(patch.stop)
+        p = dpw.DynamicDesktopPetWidget()
+        p.physics_timer.stop()
+        self.addCleanup(p.deleteLater)
+        p._gravity_seen = p.gravity_mode()
+        p._move_locked = bool(cfg.get("move_locked"))
+        p._air = None
+        p.move(300, p._ground_y())
+        p.set_action("idle")
+        self.steps(p, 2)
+        return p
+
+    def steps(self, p, n, until=None):
+        for i in range(n):
+            self.clock.t += 1 / 60
+            p._step_60fps()
+            if until and until():
+                return i + 1
+        return n
+
+    def mouse(self, p, kind, x, y):
+        glob = QPointF(x, y)
+        ev = QMouseEvent(kind, QPointF(p.mapFromGlobal(glob)), glob, Qt.MouseButton.LeftButton,
+                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        {QEvent.Type.MouseButtonPress: p.mousePressEvent, QEvent.Type.MouseMove: p.mouseMoveEvent,
+         QEvent.Type.MouseButtonRelease: p.mouseReleaseEvent}[kind](ev)
+
+    def drag(self, p, dy, dx=0):
+        x, y = p.x() + p.width() // 2, p.y() + p.height() // 2
+        self.mouse(p, QEvent.Type.MouseButtonPress, x, y)
+        for i in range(1, 11):
+            self.mouse(p, QEvent.Type.MouseMove, x + dx * i // 10, y + dy * i // 10)
+            self.steps(p, 1)
+            self.assertEqual(p.current_action_key, "dangling")
+        self.mouse(p, QEvent.Type.MouseButtonRelease, x + dx, y + dy)
+
+    def test_dropped_falls_to_the_taskbar(self):
+        for style in ("live2d_rt", "classic"):
+            p = self.pet(dynamic_idle_style=style)
+            p.reload_textures()
+            ground = p._ground_y()
+            self.drag(p, -300)
+            self.assertEqual(p.current_action_key, "dangling")
+            last, seen = p.y(), []
+            n = self.steps(p, 200, lambda: seen.append(p.y()) or p._air is None)
+            self.assertLess(n, 60)
+            self.assertEqual(seen, sorted(seen))
+            self.assertGreater(seen[0], last - 1)
+            self.assertEqual(p.y(), ground)
+            self.steps(p, 3)
+            self.assertEqual(p.current_action_key, "idle")
+            geom = p.screen().availableGeometry()
+            self.assertAlmostEqual(p.y() + 15 + 323 * p.scale_factor, geom.y() + geom.height(), delta=1)
+
+    def test_anti_gravity_stands_where_dropped(self):
+        for lock in (False, True):
+            for style in ("live2d_rt", "classic"):
+                p = self.pet(gravity_mode="anti", move_locked=lock, dynamic_idle_style=style)
+                self.drag(p, -260, 60)
+                at = p.pos()
+                seen = set()
+                self.steps(p, 600, lambda: seen.add((p.x(), p.y(), p.current_action_key, p._air)))
+                self.assertEqual(seen, {(at.x(), at.y(), "idle", None)})
+                self.drag(p, -90)                   # and again somewhere else
+                at = p.pos()
+                self.steps(p, 100)
+                self.assertEqual((p.pos(), p.current_action_key), (at, "idle"))
+                p._run_intent(None, "wave", None)
+                p.show()
+                p._run_intent(None, "wave", None)
+                self.assertEqual((p.pos(), p.current_action_key), (at, "wave" if style == "live2d_rt" else "happy"))
+
+    def test_anti_gravity_flies_between_places(self):
+        rect = {"left": 0, "top": 0, "width": 10, "height": 10}
+        for dx, dy in ((150, 0), (-120, 60), (0, -90), (200, 1000)):
+            p = self.pet(gravity_mode="anti", walk_enabled=True, jetpack_fly_enabled=True)
+            got = []
+            p.focus_arrived.connect(got.append)
+            self.drag(p, -260, 60)
+            to = (p.x() + dx, min(p._ground_y(), p.y() + dy))
+            p.move_to_focus(*to, focus_rect=rect)
+            order = []
+            self.steps(p, 1500, lambda: (order.append(p.current_action_key) if order[-1:] != [p.current_action_key] else None)
+                       or p._nav_state is None)
+            self.assertEqual(order, ["jetpack_start", "jetpack_fly", "jetpack_end", "idle"])
+            self.assertEqual(((p.x(), p.y()), got, p._air), (to, [rect], None))
+            self.steps(p, 200)
+            self.assertEqual((p.x(), p.y(), p.current_action_key), (*to, "idle"))
+
+    def test_anti_gravity_stays_when_she_may_not_fly(self):
+        p = self.pet(gravity_mode="anti", walk_enabled=True)
+        self.drag(p, -260, 60)
+        at = p.pos()
+        p.show()
+        p.move_to_focus(p.x() + 200, p.y())
+        p._run_intent("left", None, None)
+        self.steps(p, 60 * 60)
+        self.assertEqual((p.pos(), p._nav_state), (at, None))
+        self.assertTrue(p.is_flying())          # the menu offers to bring her down, and that works
+        p.request_flight(False)
+        self.steps(p, 1500, lambda: p._nav_state is None)
+        self.assertEqual((p.y(), p.is_flying(), p.current_action_key), (p._ground_y(), False, "idle"))
+
+    def test_anti_gravity_click_in_flight_and_other_reactions(self):
+        p = self.pet(gravity_mode="anti")
+        p.request_flight(True)
+        self.steps(p, 900, lambda: p._nav_state == "jetpack_fly" and p.y() < p._ground_y() - 60)
+        x, y = p.x() + p.width() // 2, p.y() + p.height() - 60
+        self.mouse(p, QEvent.Type.MouseButtonPress, x, y)
+        self.mouse(p, QEvent.Type.MouseButtonRelease, x, y)
+        at = p.pos()
+        self.steps(p, 5)
+        self.assertEqual((p.pos(), p.current_action_key), (at, "jetpack_end"))
+        p.trigger_happy_reaction()
+        self.steps(p, 600)
+        self.assertEqual((p.pos(), p.current_action_key, p._nav_state), (at, "idle", None))
+
+    def test_take_off_hovers_until_landed(self):
+        p = self.pet()
+        ground = p._ground_y()
+        p.request_flight(True)
+        self.assertEqual(p._nav_state, "jetpack_start")
+        self.steps(p, 900, lambda: p._air == "hover")
+        self.assertEqual(p._air, "hover")
+        self.assertLess(p.y(), ground - 100)
+        up = p.y()
+        self.steps(p, 3000)
+        self.assertEqual((p.y(), p.current_action_key), (up, "jetpack_fly"))
+        p.request_flight(False)
+        seen = set()
+        self.steps(p, 900, lambda: seen.add((p.current_action_key, p.y() >= ground - 4)) or p._nav_state is None)
+        self.assertEqual(p.y(), ground)
+        self.assertEqual({k for k, low in seen if not low}, {"jetpack_fly"})
+        self.assertIn(("jetpack_end", True), seen)
+        self.steps(p, 3)
+        self.assertEqual(p.current_action_key, "idle")
+
+    def test_own_flight_never_walks_in_the_air(self):
+        p = self.pet(walk_enabled=True, jetpack_fly_enabled=True)
+        ground = p._ground_y()
+        rect = {"left": 0, "top": 0, "width": 10, "height": 10}
+        got = []
+        p.focus_arrived.connect(got.append)
+        p.move_to_focus(200, ground - 300, focus_rect=rect)
+        self.steps(p, 900, lambda: p._air == "hover")
+        self.assertEqual(got, [rect])
+        p.move_to_focus(500, p.y())             # level: would be a walk on the ground
+        self.assertEqual((p._nav_state, p.current_action_key), ("jetpack_fly", "jetpack_fly"))
+        walked_up = []
+        self.steps(p, 60 * 240, lambda: p.current_action_key in ("walk", "walk_slow", "ninja_run", "idle")
+                   and p.y() < p._ground_y() - 4 and walked_up.append(p.y()))
+        self.assertEqual(walked_up, [])
+
+    def test_drag_out_of_a_flight_and_click(self):
+        p = self.pet()
+        p.request_flight(True)
+        self.steps(p, 900, lambda: p._nav_state == "jetpack_fly" and p.y() < p._ground_y() - 60)
+        x, y = p.x() + p.width() // 2, p.y() + p.height() - 60
+        self.mouse(p, QEvent.Type.MouseButtonPress, x, y)
+        self.mouse(p, QEvent.Type.MouseButtonRelease, x, y)
+        self.steps(p, 5)
+        self.assertEqual((p._air, p.current_action_key), ("hover", "jetpack_fly"))
+        self.drag(p, -80)
+        self.steps(p, 120, lambda: p._air is None)
+        self.assertEqual(p.y(), p._ground_y())
+
+    def test_switching_modes(self):
+        p = self.pet()
+        p.config_mgr.config["gravity_mode"] = "anti"
+        self.steps(p, 1500, lambda: p._nav_state is None and not p._on_ground())
+        self.assertEqual((p._aloft(), p.current_action_key), (True, "idle"))    # went up by herself to show it
+        p.config_mgr.config["gravity_mode"] = "normal"
+        self.steps(p, 1)
+        self.assertEqual(p._air, "fall")
+        self.steps(p, 200, lambda: p._air is None)
+        self.assertEqual(p.y(), p._ground_y())
+        p.request_flight(True)
+        self.steps(p, 900, lambda: p._air == "hover")
+        at = p.pos()
+        p.config_mgr.config["gravity_mode"] = "anti"
+        self.steps(p, 600)
+        self.assertEqual((p.pos(), p._air, p.current_action_key), (at, None, "idle"))
+        self.assertTrue(p.trigger_floor_sit())
+        self.steps(p, 200)
+        self.assertEqual((p.pos(), p.current_action_key), (at, "sit_loop"))
+        p.config_mgr.config["gravity_mode"] = "normal"      # gets up and drops
+        self.steps(p, 400)
+        self.assertEqual((p.y(), p.current_action_key), (p._ground_y(), "idle"))
+
+    def test_flying_switched_off_brings_her_down(self):
+        p = self.pet(jetpack_fly_enabled=True)
+        p.move_to_focus(300, p._ground_y() - 250)
+        self.steps(p, 900, lambda: p._nav_state == "jetpack_fly" and p.y() < p._ground_y() - 100)
+        p.config_mgr.config["jetpack_fly_enabled"] = False
+        self.steps(p, 900, lambda: p._nav_state is None and p._air is None and p._on_ground())
+        self.assertEqual(p.y(), p._ground_y())
+
+    def test_lock(self):
+        p = self.pet(jetpack_fly_enabled=True)
+        p.move_to_focus(300, p._ground_y() - 250)
+        self.steps(p, 900, lambda: p._nav_state == "jetpack_fly" and p.y() < p._ground_y() - 100)
+        p.config_mgr.config["move_locked"] = True
+        p.set_move_locked(True)
+        at = p.pos()
+        self.steps(p, 600)
+        self.assertEqual((p.pos(), p._air, p.current_action_key), (at, "hover", "jetpack_fly"))
+        p.request_flight(False)
+        self.steps(p, 10)
+        self.assertEqual(p.pos(), at)
+        self.drag(p, -90)                       # let go of, she drops all the same
+        self.steps(p, 200)
+        self.assertEqual((p.y(), p._air), (p._ground_y(), None))
+
+    def test_lock_in_an_anti_gravity_flight(self):
+        p = self.pet(gravity_mode="anti", jetpack_fly_enabled=True)
+        p.move_to_focus(300, p._ground_y() - 250)
+        self.steps(p, 900, lambda: p._nav_state == "jetpack_fly" and p.y() < p._ground_y() - 100)
+        p.config_mgr.config["move_locked"] = True
+        p.set_move_locked(True)
+        at = p.pos()
+        self.steps(p, 600)
+        self.assertEqual((p.pos(), p._nav_state, p.current_action_key), (at, None, "idle"))
+
+    def test_the_model_is_offered_only_what_she_can_do(self):
+        from brain.intent import intent_prompt
+        for walk, fly in ((False, False), (True, False), (False, True)):
+            text = intent_prompt(True, walk, fly, True, True)
+            for act in ("peek=", "push="):
+                self.assertEqual(act in text, walk or fly)
+            self.assertIn("sit=", text)
+
+    def test_locked_she_still_acts_in_her_place(self):
+        for mode, up in (("normal", 0), ("anti", 0), ("anti", 200)):
+            p = self.pet(move_locked=True, gravity_mode=mode)
+            p.show()
+            y = p._ground_y() - up
+            p.move(300, y)
+            for go, do, action in (("left", "sit", "sit_loop"), ("window", "hug", "sit_loop"), ("closer", "wave", "wave"), (None, "peek", "idle")):
+                spot = (p.x() + p.width() // 2, p.y() + p.height())
+                p._run_intent(go, do, None)
+                self.steps(p, 240, lambda: p.current_action_key == action)
+                self.assertEqual(p.current_action_key, action, (go, do, y))
+                self.assertEqual((p.x() + p.width() // 2, p.y() + p.height()), spot, (go, do, y))
+                self.assertFalse(p._is_peeking or p._is_moving_nav())
+                p.abort_dev_actions()
+                self.steps(p, 900, lambda: p.current_action_key == "idle" and p._sit_state is None)
+                self.assertEqual(p.current_action_key, "idle", (go, do, y))
+
+    def test_asleep(self):
+        p = self.pet()
+        p.move(300, p._ground_y() - 200)
+        p._is_sleeping_anim = True
+        p.set_action("sleep_loop")
+        self.steps(p, 600, lambda: p._air is None)
+        self.assertEqual((p.y(), p.current_action_key, p._is_sleeping_anim), (p._ground_y(), "sleep_loop", True))
+        self.assertFalse(p._rig.carried)
+        p.config_mgr.config["gravity_mode"] = "anti"
+        self.steps(p, 5)
+        self.assertIsNone(p._air)               # not woken up to fly
+        p.move(300, p.y() - 200)
+        self.steps(p, 5)
+        at = p.pos()
+        self.assertEqual((p._air, p.current_action_key), (None, "sleep_loop"))
+        p.wake_from_sleep_animation()
+        self.steps(p, 900, lambda: p.current_action_key == "idle")
+        self.assertEqual((p.pos(), p.current_action_key, p._is_sleeping_anim), (at, "idle", False))
+
+    def test_pose_from_the_air_and_resize(self):
+        p = self.pet()
+        p.request_flight(True)
+        self.steps(p, 900, lambda: p._air == "hover")
+        self.assertTrue(p.request_pose("wave"))
+        self.steps(p, 1500, lambda: p.current_action_key == "wave")
+        self.assertEqual((p.current_action_key, p.y()), ("wave", p._ground_y()))
+        self.steps(p, 400)
+        for h in (150, 320):
+            p.update_size(h)
+            self.steps(p, 5)
+            self.assertEqual((p.y(), p.current_action_key), (p._ground_y(), "idle"))
+
+
+if __name__ == "__main__":
+    unittest.main()

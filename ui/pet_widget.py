@@ -3,11 +3,13 @@ import sys
 import time
 from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QMenu, QApplication
-from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QTimer
+from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QTimer
 from PyQt6.QtGui import QPixmap, QAction, QPainter
+from .bubble_place import PlacesBubble
 from .bubble_widget import SpeechBubble
 from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
+from brain.emotions import known
 from config_manager import ConfigManager
 from app_paths import ASSETS_DIR
 
@@ -18,6 +20,11 @@ EMOTION_MAP = {
     "relieved": "avatar_relieved.png"
 }
 
+# The four drawings stand for all of brain.emotions.EMOTIONS
+DRAWING_FOR = {"happy": "confident", "helpless": "relieved", "shy": "relieved", "sad": "relieved", "angry": "shocked",
+               "love": "confident", "idea": "confident", "sleepy": "relieved", "excited": "confident", "touched": "relieved",
+               "smirk": "confident", "disgusted": "relieved", "guilty": "relieved", "hungry": "confident", "dizzy": "shocked"}
+
 OUTFIT_LABELS = {
     "confident": "自信傲娇立绘",
     "curious": "呆萌疑惑Q版",
@@ -25,7 +32,7 @@ OUTFIT_LABELS = {
     "relieved": "害羞无语擦汗"
 }
 
-class DesktopPetWidget(QWidget):
+class DesktopPetWidget(PlacesBubble, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     user_replied = pyqtSignal(str)
@@ -75,6 +82,7 @@ class DesktopPetWidget(QWidget):
         # Bubble (Passive Comic Speech Bubble with Typewriter effect)
         self.bubble = SpeechBubble()
         self.bubble.clicked.connect(self.reopen_last_bubble)
+        self.bubble.quick_reply.connect(self.user_replied.emit)
 
         # Interaction Dialog (Interactive reply card)
         self.interaction_dialog = InteractionDialog()
@@ -130,11 +138,12 @@ class DesktopPetWidget(QWidget):
         self.target_height = new_height
         self._load_avatar(self.avatar_path)
 
-    def set_emotion(self, emotion: str):
+    def set_emotion(self, emotion: str, hold_ms: int = 0):
         """Automatically switch outfit/expression based on critique emotion."""
         cfg_outfits = self.config_mgr.get("outfits", {})
-        fallback = EMOTION_MAP.get(emotion.lower(), "avatar_standing.png")
-        filename = cfg_outfits.get(emotion.lower(), fallback)
+        key = known(emotion)
+        key = DRAWING_FOR.get(key, key)
+        filename = cfg_outfits.get(key, EMOTION_MAP[key])
         full_path = os.path.join(ASSETS_DIR, filename)
         if os.path.exists(full_path) and self.current_filename != filename:
             print(f"[DesktopPet] Emotion triggered avatar switch: [{emotion}] -> {filename}", flush=True)
@@ -253,27 +262,21 @@ class DesktopPetWidget(QWidget):
             if sys.platform != "darwin":
                 self.raise_()
 
-    def show_critique(self, text: str, duration_ms: Optional[int] = None):
+    def _bubble_anchor(self):
+        x, y, w, h = self.x(), self.y(), self.width(), self.height()
+        return QPoint(x + w // 2 - 8, y + 6), QRect(x + int(w * 0.12), y + 6, int(w * 0.76), h - 12)
+
+    def show_critique(self, text: str, duration_ms: Optional[int] = None, replies=None):
+        """replies: quick answers shown as buttons under the text."""
         self.bubble._full_text = text
         if not getattr(self, "_sprite_enabled", True) or not self.config_mgr.get("enable_bubble", True):
             return
         if sys.platform != "darwin":
             self.raise_()
+        self.bubble.set_replies(replies)
         bw, bh = self.bubble.calculate_size(text)
 
-        # Position bubble nicely above-left of pet based on pre-measured size
-        bx = self.x() - bw + 45
-        by = self.y() - bh - 6
-
-        # Check screen bounds
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen:
-            geom = screen.availableGeometry()
-            if bx < geom.x() + 10:
-                bx = self.x() + self.width() - 30
-            if by < geom.y() + 10:
-                by = self.y() + self.height() + 10
-
+        bx, by = self._calc_bubble_pos(bw, bh, new=True)
         self.bubble.move(bx, by)
         self.bubble.show_text(text, duration_ms=duration_ms)
         if sys.platform != "darwin" and not bool(self.config_mgr.get("diag_disable_bubble_raise", False)):
@@ -312,9 +315,7 @@ class DesktopPetWidget(QWidget):
             new_pos = event.globalPosition().toPoint() - self._drag_pos
             self.move(new_pos)
             if self.bubble.isVisible():
-                bw = self.bubble.width()
-                bh = self.bubble.height()
-                self.bubble.move(new_pos.x() - bw + 45, new_pos.y() - bh - 6)
+                self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
                 if sys.platform != "darwin":
                     self.bubble.raise_()
             if self.interaction_dialog.isVisible():

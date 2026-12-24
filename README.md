@@ -21,7 +21,14 @@
 - **看屏幕吐槽**：识别你正在玩的游戏、看的视频、写的代码，主动点评；也可以按 `Ctrl + F9` 随时叫她。
 - **聊天和语音**：打字或说话都行，她会用语音回答，音色、语速和人设都能改。
 - **自己决定做什么**：看哪里、去哪里、做什么动作，可以由 AI 自己选。
+- **点开她好奇的东西**（Windows，实验性，默认关闭）：看到想看的视频她会说出来，你回一句「那你看看」，她圈出位置、倒数 3 秒再点开，之后接着和你聊这个视频。随时可以拒绝；也可以让她「点下暂停」「点旁边的标签页」。付款、登录、删除这类按钮一律先问你，游戏里只动嘴不动手。
+- **打开桌面上的东西**（同上，实验性）：说「打开桌面上的…」，她圈出图标、倒数 3 秒再打开；说「桌面上随便挑一个玩」，她自己挑；问「我桌面上有什么」，她会吐槽放了很久没动的东西。只会打开，不会移动或删除；脚本和安装程序总是先问你。这时会把桌面上的文件名发给你选的 AI 服务，像隐私的名字不发。
+- **帮你操作电脑**（同上，实验性）：说「音量调到 30」「声音切到耳机」「屏幕暗一点」「打开蓝牙」「打开开始菜单」「把窗口放左边」「帮我截图」「打开任务管理器」，她替你做；夜间模式、壁纸这类没有开关可用的，她会打开对应的设置页面。能马上改回来的直接做，关蓝牙、锁屏、关窗口先倒数 3 秒，断开 Wi-Fi 一定先问你。她只会做一张固定清单里的事，关机、重启、睡眠、注销、删除和卸载都不在里面。
+- **气泡不挡事**：她说话时，气泡会避开你正在用的窗口，挪到她旁边、脚下或头顶的空处；实在没地方（比如全屏）就照常在她左上角。
+- **帮你发弹幕**（同上，实验性）：说「帮我发个弹幕」，可以自己给原话，也可以让她看着画面想一句。弹幕用你登录的账号公开发送，所以每一条都先给你看原文，你点「发送」才会发，不满意可以「换一句」。
 - **喷气背包、散步、睡觉**：在桌面上走动、飞行、打瞌睡，摸头会开心，拎起来会挣扎。
+- **重力和反重力**：正常重力下拎起来松手会掉回任务栏；反重力下拖到哪里就站在哪里，她自己要去别处时才背上喷气背包飞过去。右键菜单可以切换、起飞、降落。
+- **会记事**：记得你说过的事，也会按你的喜好慢慢修正自己的性格；可选打开「什么都记」，记住你的游戏队伍、看过的视频。记忆只存在本机，但说话时会发给你自己选的 AI 服务。
 - **换色和装扮**：头发、眼睛、衣服随意换色，支持 RGB 炫彩，还有帽子、耳机和围巾。
 - **随 Antigravity 启动**（Windows，可选）：打开 Antigravity，她就自己出来。
 
@@ -37,7 +44,7 @@
 
 ![猫耳耳机、圣诞帽和围巾、生日帽、星星睡帽](docs/media/outfits.webp)
 
-> 上面动图里的换色、装扮和新动作需要先开启实时立绘：设置中心 →「语音与外观」→「待机动画风格」→ **Live2D 实时（实验性）**。默认是动态 WebP 立绘，也可以换成经典静态立绘。
+> 上面动图里的换色、装扮和新动作需要先开启实时立绘：设置中心 →「外观」→「立绘」→ **Live2D 实时**。默认是动态 WebP 立绘，也可以换成经典静态立绘。
 
 ---
 
@@ -53,7 +60,7 @@
 软件本身免费。AI 调用按你选择的服务商规则计算，会消耗对应账号的额度或产生费用。
 
 ### 她会上传我的屏幕吗？
-需要看屏幕时，截图会发给你自己选择的 AI 服务商，用来生成点评，不会发给本项目的作者。不想让她主动看屏幕，可以在右键菜单的「快捷开关」里关掉自动感知，只在按 `Ctrl + F9` 时才让她看。API Key 只保存在你的电脑上。
+需要看屏幕时，截图会发给你自己选择的 AI 服务商，用来生成点评，不会发给本项目的作者。不想让她主动看屏幕，可以在右键菜单的「快捷开关」里关掉自动感知，只在按 `Ctrl + F9` 时才让她看。打开了「Dev 桌面互动」时，你的话提到屏幕上的东西，也会随这句话发送一张当前窗口的截图。API Key 只保存在你的电脑上。
 
 ### Mac 提示「已损坏，无法打开」怎么办？
 应用没有经过 Apple 签名公证。把它放进「应用程序」后，在终端执行 `xattr -cr /Applications/Ha-Gemi.app` 再打开。
@@ -90,7 +97,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
   - **Google Antigravity 订阅通道 (免Key/烧会员额度)**：
     - 针对有 Antigravity 会员订阅的开发者量身打造，**无需申请或配置任何 API Key**；
     - 自动复用本机已登录的 Google Antigravity 会员凭证（支持 `google-antigravity` Python SDK 与 `agy` 原生 CLI 双通道桥接）；
-    - 支持 `gemini-3.8-flash-high`、`claude-sonnet-4-6`、`claude-opus-4-6-thinking` 等顶级订阅模型；
+    - 模型列表直接向 `agy` 读取，你的订阅里有什么就能选什么（如 `gemini-4-hydrogen`、`claude-sonnet-5-5`）；
     - 彻底远离 AI Studio 429 免费池排队限流，也无需担心 Vertex AI 产生意外账单扣费，真正实现“桌宠整天挂机随心烧会员算力”。
   - **Google Cloud Vertex AI (GCP 算力/赠金通道)**：
     - 针对 AI Studio 高峰期频繁忙碌 (429 / Resource Exhausted) 的高可用解决方案；
@@ -105,7 +112,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
   - **macOS**：原生基于系统级 `afplay` 音频引擎，零外置依赖，极速响应并支持随时切断打断。
 - **表情工坊与立绘差分**：
   - 内置 4 套情绪立绘差分（自信傲娇、呆萌疑惑、抱头震惊、无语擦汗）；
-  - 根据 AI 评论的情绪标签（`[shocked]`、`[curious]`、`[relieved]`、`[confident]`）全自动无缝切换立绘姿态；
+  - AI 给每句话选一种情绪（开心、喜欢、兴奋、感动、得意、坏笑、好奇、灵光一闪、震惊、无奈、嫌弃、害羞、生气、难过、犯困、心虚、嘴馋、晕乎乎），动态立绘会带着对应的表情把话说完；静态立绘切换到最接近的一张；
   - **支持本地上传任意立绘**：内置智能去白底抠图算法，任意白底 JPG/PNG 自动秒转透明背景立绘。
 - **自适应漫画气泡框**：
   - 纯白可爱圆角漫画气泡框配系统自适应黑体字体（macOS 完美匹配苹方 PingFang SC / 华文黑体，Windows 完美匹配微软雅黑），自带萌系小尾巴；
@@ -116,14 +123,13 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
   - **支持自定义语音模型 / 本地克隆 API**：支持接入 OpenAI 兼容的 `/v1/audio/speech` 语音合成接口（如本地 **GPT-SoVITS**、**CosyVoice**、**Fish Audio** 等声音克隆项目），随心为桌宠赋予你的专属角色音色！
   - 支持随时快捷键一键静音。
 - **现代化独立 GUI 控制台与系统托盘**：
-  - 完整的管理中心（核心感知设置、API 请求超时时间自定义与一键恢复默认、立绘工坊、口癖与人设调教、实时运行流水日志）；
-  - 腾讯云一句话识别 API 密钥控制台一键跳转与快速复制，方便开箱配置语音输入；
+  - 精简的设置中心：页面上只放常用的选项，不常用的在 `config.json` 里（见下方「只在配置文件里的选项」）；
   - 跨平台开机自启（Windows 注册表 `Run` 项 / macOS `LaunchAgent` 用户守护项）；
-  - 随 Antigravity 启动（Windows，设置中心勾选「打开 Antigravity 时自动启动哈Gemi」）；
+  - 随 Antigravity 启动（Windows，设置中心 →「通用」→「跟着 Antigravity 启动」）；
   - 托盘小图标双击唤出、桌宠右键菜单。
 - **应用内检查更新与版本公告中心 (In-App Updates & Releases)**：
   - **开机自动感知**：应用启动时在后台静默异步查询 GitHub Releases，发现新版本时哈Gemi会主动通过动作、气泡与语音撒娇提醒主人更新；
-  - **可视化更新公告阅读器**：控制台底部与托盘菜单一键唤出“检查更新与公告”，在应用内直接阅读富文本排版的最新版本特性、开源致谢与更新日志；
+  - **可视化更新公告阅读器**：设置中心「通用」页与托盘菜单一键唤出“检查更新与公告”，在应用内直接阅读富文本排版的最新版本特性、开源致谢与更新日志；
   - **一键极速直连下载**：内置多线程流式下载器，进度条直观显示，一键自动保存至系统【下载】文件夹并弹出定位。
 - **安全与隐私保护**：
   - 密钥只保存在本机的 `config.json`（macOS 打包后保存在 `~/Library/Application Support/HaGemi/`），只用于请求你选择的服务商；
@@ -150,7 +156,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
 
 1. 到 [Releases](https://github.com/LYW199911/DesktopGeminiGirl/releases/latest) 下载对应系统的 zip，解压；
 2. Windows 双击 `Ha-Gemi.exe`，Mac 打开 `Ha-Gemi.app`；
-3. 右键桌宠打开设置中心，在「核心与感知」里选择 AI 接口，点【测试连接】后保存。
+3. 右键桌宠打开设置中心，在「AI 模型」里选择 AI 接口，点【测试连接】后保存。
 
 ### 方式二：源码运行（Windows / macOS）
 
@@ -181,18 +187,41 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
    - **麦克风 (Microphone)**：用于语音对线录音输入。
 
 4. **配置 API 渠道**：
-   - 启动后右键桌宠或点击托盘图标，在【核心与感知】中选择你的接口类型：
+   - 启动后右键桌宠或点击托盘图标，在【AI 模型】中选择你的接口类型：
      - **Google Antigravity 订阅通道 (推荐)**：
        1. 零配置，无需填任何 Key；
-       2. 模型可选 `gemini-3.8-flash-high`、`claude-sonnet-4-6` 等；
+       2. 在模型下拉框里选一个；列表会自动读取，也可以点「刷新」；
        3. 点击【测试连接】即可直接使用本机 Antigravity 会员配额！
      - **Google Cloud Vertex AI (GCP 算力/赠金)**：
        1. 区域推荐 `global`，模型推荐 `gemini-4-argon`（体验最新思考推理大模型）或 `gemini-2.5-flash`；
        2. 填入 GCP 项目 ID；
-       3. 认证方式任选其一：点击【浏览】选择 GCP 服务账号 JSON 密钥文件，或若本地已登录 gcloud 则直接留空凭据即可自动识别！
+       3. 认证方式任选其一：点击【选择…】选择 GCP 服务账号 JSON 密钥文件，或若本地已登录 gcloud 则直接留空凭据即可自动识别！
      - **Google Gemini 官方原生接口 (AI Studio)**：填入 AI Studio API Key（兼容 `AQ` 与 `AIzaSy` 前缀）。
      - **OpenRouter / OpenAI 兼容接口**：填入 URL 与 Key。
    - 点击【测试连接】并保存即可！
+
+### 只在配置文件里的选项
+
+设置中心 →「通用」→「配置文件」可以打开 `config.json`。改完保存文件，再点设置中心右下角的「保存并立即生效」。
+
+| 名字 | 默认 | 作用 |
+| - | - | - |
+| `api_timeout` | `35` | AI 最多等多少秒 |
+| `token_price_currency` | `"USD"` | 自己填单价时的货币：USD 或 CNY |
+| `comment_on_games` | `true` | 玩游戏时主动点评 |
+| `comment_on_videos` | `true` | 看视频和直播时主动点评 |
+| `comment_on_work` | `true` | 工作、写代码时主动点评 |
+| `bubble_duration` | `8` | 气泡停留几秒 |
+| `gravity_mode` | `"normal"` | 重力：normal 或 anti（右键菜单也能改） |
+| `ai_intent_enabled` | `true` | 让 AI 决定她看哪里、做什么动作 |
+| `ai_idle_think_minutes` | `8` | 没人理她时，隔几分钟想一次 |
+| `window_interaction_enabled` | `false` | 站在窗口上、贴边偷看 |
+| `window_carry_enabled` | `false` | 扛着窗口跑、推窗口 |
+| `auto_update_mode` | `"download_prompt"` | 有新版本时：download_prompt、notify_only 或 download_and_install |
+| `dynamic_fps` | `15` | 动态立绘的帧率，8 到 24 |
+| `dynamic_low_memory_mode` | `true` | 省内存（12 帧）；关掉更顺滑 |
+| `gemini_tts_model` | `"gemini-3.8-flash-tts"` | Gemini 语音的模型 |
+| `hachimic_url` | `"http://127.0.0.1:8794"` | HachiMic 的地址 |
 
 ---
 

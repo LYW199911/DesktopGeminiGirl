@@ -1,5 +1,6 @@
 # Local Configuration (contains user API Keys & private chat memory - DO NOT COMMIT!)
 config.json
+config.broken.json
 memory.json
 
 # Byte-compiled / optimized / DLL files
@@ -38,3 +39,12 @@ desktop.ini
 
 docs/ref_inspiration/
 
+
+# Personal data written by the pet
+activity.db
+activity.db-journal
+user_profile_skill.md
+long_memory.json*
+token_usage/
+code_backups/
+my_profile_report.md

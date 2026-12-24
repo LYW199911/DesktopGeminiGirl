@@ -13,6 +13,42 @@ def last_capture_region() -> Optional[Dict[str, int]]:
     return dict(_last_region) if _last_region else None
 
 
+def looks_changed(jpeg: bytes, region: Dict[str, int], x: int, y: int, size: Tuple[int, int] = (200, 130)) -> bool:
+    """Whether the screen around a physical point no longer shows what the screenshot of `region` did
+    (scrolled, another tab, something opened over it). Unsure counts as changed."""
+    try:
+        shot = Image.open(io.BytesIO(jpeg)).convert("L")
+        w, h = size
+        left = max(region["left"], min(x - w // 2, region["left"] + region["width"] - w))
+        top = max(region["top"], min(y - h // 2, region["top"] + region["height"] - h))
+        kx, ky = shot.width / region["width"], shot.height / region["height"]
+        old = shot.crop((int((left - region["left"]) * kx), int((top - region["top"]) * ky),
+                         int((left + w - region["left"]) * kx), int((top + h - region["top"]) * ky)))
+        with mss.mss() as sct:
+            now = sct.grab({"left": left, "top": top, "width": w, "height": h})
+        now = Image.frombytes("RGB", now.size, now.bgra, "raw", "BGRX").convert("L")
+        small = (20, 13)
+        a = old.resize(small, Image.Resampling.BOX).tobytes()
+        b = now.resize(small, Image.Resampling.BOX).tobytes()
+        return sum(abs(p - q) for p, q in zip(a, b)) / len(a) > 18
+    except Exception as e:
+        print(f"[ScreenCapture] cannot compare the screen: {e}", flush=True)
+        return True
+
+
+def enlarge(jpeg: bytes, region: Dict[str, int], x: int, y: int, part: Tuple[float, float] = (0.24, 0.2)) -> Tuple[str, Dict[str, float]]:
+    """(base64 of the part of a screenshot around a physical point, twice as large; the part in physical pixels)."""
+    img = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    kx, ky = img.width / region["width"], img.height / region["height"]
+    w, h = max(60, int(img.width * part[0])), max(60, int(img.height * part[1]))
+    left = int(max(0, min((x - region["left"]) * kx - w / 2, img.width - w)))
+    top = int(max(0, min((y - region["top"]) * ky - h / 2, img.height - h)))
+    buf = io.BytesIO()
+    img.crop((left, top, left + w, top + h)).resize((w * 2, h * 2), Image.Resampling.BICUBIC).save(buf, format="JPEG", quality=90)
+    return (base64.b64encode(buf.getvalue()).decode("utf-8"),
+            {"left": region["left"] + left / kx, "top": region["top"] + top / ky, "width": w / kx, "height": h / ky})
+
+
 def capture_screen_jpeg(
     max_width: int = 1440,
     quality: int = 82,

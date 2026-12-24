@@ -10,10 +10,11 @@ import os
 import sys
 import io
 import gc
-import re
+import random
 import threading
 import time
 import ctypes
+from contextlib import nullcontext
 
 # Force UTF-8 on Windows
 if sys.stdout:
@@ -26,19 +27,25 @@ import antigravity_watch
 if antigravity_watch.FLAG in sys.argv:       # waits for Antigravity, without loading Qt
     sys.exit(antigravity_watch.run())
 
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QObject, pyqtSignal, QTimer, Qt
+from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtCore import QObject, QPoint, pyqtSignal, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication
 
-from app_paths import BASE_DIR, ASSETS_DIR, ICON_PATH
+from app_paths import BASE_DIR, ASSETS_DIR, ICON_PATH, USER_DATA_DIR
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from brain.gemini_client import GeminiCritiqueEngine
 from brain.rate_limiter import CritiqueRateLimiter
 from tts.edge_speaker import EdgeSpeaker
-from perception.window_tracker import get_foreground_window_info
-from perception.screen_capture import capture_screen_jpeg, last_capture_region
+from perception.window_tracker import front_window_info, get_foreground_window_info, window_at
+from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
+from brain.emotions import split_emotion
 from brain.intent import parse_intent
+from brain import code_ideas, desktop_want
+from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem
+from brain.user_profile import without_secrets
+from brain.quick_reply import parse_replies
+from brain.speech_style import split_silent
 from perception.hotkey_listener import GlobalHotkeyManager
 from perception.voice_controller import VoiceInputMixin
 
@@ -47,7 +54,11 @@ from ui.dynamic_pet_widget import DynamicDesktopPetWidget
 from ui.screen_pointer_overlay import ScreenPointerOverlay
 from ui.tray_icon import DesktopPetTray
 from ui.settings_window import SettingsWindow
-from perception.desktop_actor import DesktopActor
+from ui import code_idea_dialog
+from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
+from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
+from perception import desktop_items, system_actions
+from perception.ui_element import control_at, element_at
 from version import VERSION
 
 
@@ -78,6 +89,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
     speech_started = pyqtSignal(int)
     voice_toggle_requested = pyqtSignal()
     voice_result_ready = pyqtSignal(bool, str)
+    code_idea_ready = pyqtSignal(object, str)        # code_ideas.Idea or None, why not
+    opened_on_desktop = pyqtSignal(str, object)      # its name, the window that was in front before
 
     def __init__(self, pet_widget, tray: DesktopPetTray, settings_win: SettingsWindow, pet_mode: str = "dynamic"):
         super().__init__()
@@ -91,7 +104,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Brain & TTS Engines
         self.engine = GeminiCritiqueEngine()
-        self.rate_limiter = CritiqueRateLimiter(cooldown_seconds=self.config_mgr.get("cooldown_seconds", 45))
+        self.rate_limiter = CritiqueRateLimiter(cooldown_seconds=self.config_mgr.get("cooldown_seconds", 45),
+                                                adaptive=bool(self.config_mgr.get("smart_talk_enabled", True)))
         self.speaker = EdgeSpeaker(
             voice=self.config_mgr.get("tts_voice", "zh-CN-XiaoyiNeural"),
             rate=self.config_mgr.get("tts_rate", "+10%"),
@@ -104,6 +118,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             gemini_api_key=self.config_mgr.get("api_key", ""),
             gemini_voice=self.config_mgr.get("gemini_tts_voice", "Aoede"),
             gemini_model=self.config_mgr.get("gemini_tts_model", "gemini-3.8-flash-tts"),
+            hachimic_url=self.config_mgr.get("hachimic_url", "http://127.0.0.1:8794"),
+            hachimic_voice=self.config_mgr.get("hachimic_voice", "kimi"),
+            hachimic_speed=self.config_mgr.get("hachimic_speed", 1.0),
             volume=self.config_mgr.get("tts_volume", 100)
         )
         self.speaker.on_start = lambda duration: self.speech_started.emit(duration)
@@ -111,6 +128,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.auto_mode = self.config_mgr.get("auto_mode", True)
         self._is_analyzing = False
         self._analyze_seq = 0
+        self._auto_task = False                 # the running request is her own look, not the user's
+        self._last_line = ("", 0.0)             # what she said last, and when
         self._analyze_watchdog = QTimer(self)
         self._analyze_watchdog.setSingleShot(True)
         self._analyze_watchdog.timeout.connect(self._on_analyze_watchdog_timeout)
@@ -124,9 +143,22 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._move_settings = self.config_mgr.move_settings()
         self.pointer_overlay = ScreenPointerOverlay()
         self.desktop_actor = DesktopActor(logger=self.logger)
+        self.click_consent = ClickConsent(self.desktop_actor.escape_pressed)
+        self._want = None                       # desktop_want.Want: what she would like to open
+        self._opened_turn = 0                  # goes up with every new click or word of the user: older openings are not looked at
+        self._desktop_shot = None              # the things on the desktop that her next answer may open
+        self._system_for = None                # the words and window her next answer may do something to the computer for
+        self._code_dialog = None               # her suggestion for the user's code, while it is being looked at
+        self._code_edit = None                 # code_ideas.Edit: the last one the user agreed to
+        self._code_refused = []                # what she said about those the user did not want
+        self._code_words, self._code_at = "", 0.0
+        self._danmu_asked = None              # (when, sends it): the bullet comment she proposed
+        self._click_shot = None                 # the screenshot sent with the user's words, if she may click on it
 
         # Connect controller signals
         self.critique_ready.connect(self._on_critique_ready)
+        self.opened_on_desktop.connect(self._wait_for_opened)
+        self.code_idea_ready.connect(self._on_code_idea)
         self.idle_thought_ready.connect(self._on_idle_thought_ready)
         self.speech_started.connect(self._on_speech_started)
         self._init_voice_input()
@@ -145,7 +177,6 @@ class DesktopPetController(QObject, VoiceInputMixin):
         # Settings window signals
         self.settings_win.settings_applied.connect(self.reload_settings)
         self.settings_win.appearance_preview.connect(self._on_appearance_preview)
-        self.settings_win.request_manual_critique.connect(self.trigger_manual_critique)
 
         # Global Hotkeys
         self.hotkeys = GlobalHotkeyManager(
@@ -156,6 +187,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             voice_hotkey=self.config_mgr.get("voice_hotkey", "Ctrl+F1")
         )
         self.hotkeys.start()
+
+        # "我的标签": what is in the foreground and for how long (off unless the user turns it on)
+        self.activity = ActivityLog.instance()
 
         # Desktop perception timer (2.5s)
         self.monitor_timer = QTimer(self)
@@ -185,14 +219,30 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 QTimer.singleShot(1800, self._check_update_on_startup)
             elif self.config_mgr.get("show_qq_group_popup", True):
                 QTimer.singleShot(1800, self._show_qq_group_popup)
+            if not self.config_mgr.get("activity_intro_shown", False):
+                QTimer.singleShot(180000, self._announce_activity_log)
+
+    def _announce_activity_log(self):
+        """Once: tell the user about "我的标签" (it is off until they turn it on)."""
+        if self.config_mgr.get("activity_intro_shown", False) or self.activity.enabled():
+            return
+        if self._is_analyzing or getattr(self, "_is_sleeping", False):
+            QTimer.singleShot(60000, self._announce_activity_log)
+            return
+        self.config_mgr.save({"activity_intro_shown": True})
+        self.critique_ready.emit("[curious] 新功能喵！本喵可以帮你记下爱看什么、玩了多久，整理成你的专属标签。"
+                                 "默认是关着的，数据只存在你电脑上，想试试就去设置中心「我的标签」打开~")
 
     def _bind_pet_signals(self, pet):
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
-        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode)}
+        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode),
+                                     "stopped": self.desktop_actor.stopped}
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
         pet.user_replied.connect(self.handle_user_reply)
+        pet.interaction_dialog.opened.connect(self.engine.expect_reply)
+        pet.bubble.reply_bar.hovered.connect(self.engine.expect_reply)
         pet.toggle_tts.connect(self.toggle_tts)
         pet.toggle_auto.connect(self.toggle_auto)
         pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
@@ -203,6 +253,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             pet.focus_arrived.connect(self._on_focus_arrived)
         if hasattr(pet, "voice_input_start"):
             pet.voice_input_start.connect(self._start_voice_input)
+            pet.voice_input_start.connect(self.engine.expect_reply)
         if hasattr(pet, "voice_input_stop"):
             pet.voice_input_stop.connect(self._finish_voice_recording)
         if hasattr(pet, "dev_action_requested"):
@@ -218,73 +269,379 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.logger.info(f"[DevAgent] {msg}")
             self.critique_ready.emit(f"[relieved] {msg}")
         elif action == "abort_all":
-            self.desktop_actor.abort_all()
+            self.desktop_actor.stop()
+            self.click_consent.cancel()
+            if self._code_dialog:
+                self._code_dialog.finish(code_idea_dialog.NO)
             self.pointer_overlay.clear()
             if hasattr(self.pet, "abort_dev_actions"):
                 self.pet.abort_dev_actions()
             self.critique_ready.emit("[relieved] 已紧急停止所有 Dev 互动动作喵！")
+        elif action == "resume":
+            self.desktop_actor.resume()
+            self.critique_ready.emit("[happy] 好耶，本喵又可以动手啦，不过还是会先问你的喵~")
 
-    def _confirm_dev_click(self, desc: str, x: int, y: int) -> bool:
-        from PyQt6.QtWidgets import QMessageBox
-        self.pointer_overlay.point_at(x, y, label=f"待确认点击: {desc}", duration_ms=8000)
-        reply = QMessageBox.question(
-            None,
-            "Dev Agent 点击确认",
-            f"哈Gemi 请求执行鼠标点击：\n\n说明：{desc}\n坐标：({x}, {y})\n\n是否允许执行？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        return reply == QMessageBox.StandardButton.Yes
+    @staticmethod
+    def _to_logical(x: float, y: float) -> QPoint:
+        """A physical desktop pixel (screenshots, the mouse) in Qt's own coordinates."""
+        for s in QGuiApplication.screens():
+            g, k = s.geometry(), s.devicePixelRatio() or 1.0
+            if g.x() <= x < g.x() + g.width() * k and g.y() <= y < g.y() + g.height() * k:
+                return QPoint(int(round(g.x() + (x - g.x()) / k)), int(round(g.y() + (y - g.y()) / k)))
+        return QPoint(int(x), int(y))
 
-    def _dispatch_dev_tags(self, text: str) -> str:
-        """Parse optional [POINT:x,y,label], [CLICK:x,y,reason], [CARRY_WINDOW] tags when Dev mode is enabled."""
-        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
-            return text
-        if not bool(self.config_mgr.get("dev_agent_disclaimer_accepted", False)):
-            return text
+    @staticmethod
+    def _on_screenshot(spot, region) -> tuple:
+        """A spot (0..1 of the screenshot) in physical desktop pixels."""
+        return (int(region["left"] + spot[0] * region["width"]), int(region["top"] + spot[1] * region["height"]))
 
-        screen = QGuiApplication.primaryScreen()
-        geom = screen.availableGeometry() if screen else None
+    def _dispatch_dev_tags(self, text: str) -> tuple:
+        """(text without [WANT] [POINT] [CLICK] [CARRY_WINDOW], whether she is about to click something)."""
+        carry = "[CARRY_WINDOW]" in text
+        clean, tags = desktop_want.parse_tags(text)
+        shot, self._click_shot = self._click_shot, None      # only an answer to the user has one
+        desk, self._desktop_shot = self._desktop_shot, None
+        asked, self._system_for = self._system_for, None
+        cfg = self.config_mgr
+        if not (cfg.get("dev_desktop_agent_enabled", False) and cfg.get("dev_agent_disclaimer_accepted", False)):
+            return clean, False
+        if carry and cfg.get("window_carry_enabled", False) and hasattr(self.pet, "trigger_window_carry"):
+            self.pet.trigger_window_carry()
+        if tags.get("want") and self.engine.may_click():
+            self._want = desktop_want.Want(tags["want"])
+            self.logger.scene(f"她想点开看看：「{tags['want']}」（等主人答应）")
+        if tags.get("danmu") and shot and shot.get("danmu"):
+            why = self._ask_danmu(tags["danmu"], shot)
+            if not why:
+                return clean, True
+            self.logger.warning(f"没有发弹幕：{why}。")
+            return f"{clean}（这次没发：{why}）", False
+        if tags.get("open") and desk:
+            why = self._ask_open(tags["open"], desk)
+            if not why:
+                return clean, True
+            self.logger.warning(f"没有打开桌面上的「{tags['open']}」：{why}。")
+            return f"{clean}（这次没打开：{why}）", False
+        if tags.get("sys") and asked:
+            why = self._ask_system(tags["sys"], asked)
+            if not why:
+                return clean, self.click_consent.pending()
+            self.logger.warning(f"没有做系统操作：{why}。")
+            return f"{clean}（这次没做：{why}）", False
+        if tags.get("click") and shot:
+            why = self._ask_click(tags["click"], shot)
+            if not why:
+                return clean, True
+            self.logger.warning(f"没有点「{tags['click'][2]}」：{why}。")
+            clean = f"{clean}（这次没点：{why}）"
+        if tags.get("point") and self._intent_region:
+            p = self._to_logical(*self._on_screenshot(tags["point"], self._intent_region))
+            self.pointer_overlay.point_at(p.x(), p.y(), label=tags["point"][2] or "这里喵！", duration_ms=5000)
+        return clean, False
 
-        def _to_px(vx: int, vy: int):
-            if geom and 0 <= vx <= 1000 and 0 <= vy <= 1000:
-                return (
-                    geom.x() + int(round(geom.width() * (vx / 1000.0))),
-                    geom.y() + int(round(geom.height() * (vy / 1000.0))),
-                )
-            return vx, vy
+    def _ask_click(self, spot, shot: dict) -> str:
+        """She answered the user that she will open something: circle it, then ask or count down.
+        Returns why not, or ""."""
+        what = spot[2] or "这个"
+        x, y = self._on_screenshot(spot, shot["region"])
+        if self.desktop_actor.stopped:
+            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+        window = self.desktop_actor.look_under(x, y)
+        element, secret = element_at(x, y) if window.get("hwnd") else ("", False)
+        verdict, why = judge(window, element, secret, what, self.config_mgr.get("dev_agent_permission_level", "observe_only"),
+                             refused=desktop_want.says_no(shot["comment"]), blocklist=self.activity.blocklist())
+        if verdict == "no":
+            return why
+        if not shot.get("over") and self._screen_changed(x, y, shot):
+            return "画面已经变了"
+        if verdict == "auto" and window_at(x, y).get("is_self"):
+            verdict, why = "ask", "她自己挡在前面，看不准那里是什么"
+        self.logger.info(f"她要点开「{what}」({x}, {y})，" + (f"先问主人：{why}。" if verdict == "ask" else "倒数中，按 Esc 可以取消。"))
+        p = self._to_logical(x, y)
+        wait = int((ASK_SECONDS if verdict == "ask" else COUNTDOWN) * 1000)
+        self.pointer_overlay.point_at(p.x(), p.y(), label=what, duration_ms=wait + 500)
+        if shot.get("over"):
+            shot = {**shot, "aim": self._aim_at_button(x, y, what, window, shot)}
+        text = f"让她点「{what}」吗？" if verdict == "ask" else f"她要点「{what}」"
 
-        # [POINT:x,y,label]
-        m_pt = re.search(r'\[POINT:\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([^\]]+))?\]', text)
-        if m_pt:
-            px, py = _to_px(int(m_pt.group(1)), int(m_pt.group(2)))
-            lbl = (m_pt.group(3) or "这里喵！").strip()
-            self.pointer_overlay.point_at(px, py, label=lbl, duration_ms=5000)
-            text = text[:m_pt.start()] + text[m_pt.end():]
+        def answered(yes):
+            self.pointer_overlay.clear()
+            if yes == OTHER:
+                self._always_count_down()
+            if yes and shot.get("over"):
+                QTimer.singleShot(150, lambda: self._click_player(x, y, window, what, shot))
+            elif yes:                               # once the circle is off the screen
+                QTimer.singleShot(150, lambda: self._click_now(x, y, window["hwnd"], what, shot))
+            else:
+                self.logger.info(f"没有点「{what}」：主人没有同意。")
+        self.click_consent.start(text, p, verdict == "ask", answered, other="以后自动点" if self._asks_by_setting(verdict) else "")
+        return ""
 
-        # [CLICK:x,y,reason]
-        m_ck = re.search(r'\[CLICK:\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([^\]]+))?\]', text)
-        if m_ck:
-            cx, cy = _to_px(int(m_ck.group(1)), int(m_ck.group(2)))
-            reason = (m_ck.group(3) or "AI 请求点击").strip()
-            self.desktop_actor.reset_abort()
-            self.desktop_actor.click_at(
-                cx, cy,
-                reason=reason,
-                permission_level=self.config_mgr.get("dev_agent_permission_level", "observe_only"),
-                dev_enabled=True,
-                disclaimer_accepted=True,
-                confirm_fn=self._confirm_dev_click,
-            )
-            text = text[:m_ck.start()] + text[m_ck.end():]
+    def _asks_by_setting(self, verdict: str) -> bool:
+        return verdict == "ask" and self.config_mgr.get("dev_agent_permission_level") == "confirm_each"
 
-        # [CARRY_WINDOW]
-        if "[CARRY_WINDOW]" in text:
-            if bool(self.config_mgr.get("window_carry_enabled", False)) and hasattr(self.pet, "trigger_window_carry"):
-                self.pet.trigger_window_carry()
-            text = text.replace("[CARRY_WINDOW]", "")
+    def _always_count_down(self):
+        self.config_mgr.save({"dev_agent_permission_level": "trusted_auto"})
+        self.logger.info("主人选了以后倒数 3 秒自动点（设置中心可以改回来）。")
 
-        return text.strip()
+    def _ask_open(self, name: str, desk: dict) -> str:
+        """She answered the user that she will open something on the desktop: circle its icon if it can be
+        seen, then ask or count down. Returns why not, or ""."""
+        if self.desktop_actor.stopped:
+            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+        item = desktop_items.find(desk["items"], name)
+        if item is None:
+            return "桌面上没有找到它"
+        verdict, why = desktop_items.judge_open(item, self.config_mgr.get("dev_agent_permission_level", "observe_only"),
+                                                refused=desktop_want.says_no(desk["comment"]))
+        if verdict == "no":
+            return why
+        self.logger.info(f"她要打开桌面上的「{item.name}」（{item.kind}），"
+                         + (f"先问主人：{why}。" if verdict == "ask" else "倒数中，按 Esc 可以取消。"))
+        spot = desktop_items.spot_of(item, desk["spots"])
+        if spot:
+            p = self._to_logical(*spot)
+            wait = int((ASK_SECONDS if verdict == "ask" else COUNTDOWN) * 1000)
+            self.pointer_overlay.point_at(p.x(), p.y(), label=item.name[:20], duration_ms=wait + 500)
+            if hasattr(self.pet, "apply_intent"):
+                self.pet.apply_intent({"do": "none"}, spot)              # she looks at it
+        else:
+            p = self.pet.geometry().center()
+        shown = item.name if len(item.name) <= 30 else item.name[:29] + "…"
+        text = f"让她打开{item.kind}「{shown}」吗？" if verdict == "ask" else f"她要打开「{shown}」"
+
+        def answered(yes):
+            self.pointer_overlay.clear()
+            if yes == OTHER:
+                self._always_count_down()
+            if yes:
+                self._open_now(item)
+            else:
+                self.logger.info(f"没有打开「{item.name}」：主人没有同意。")
+        self.click_consent.start(text, p, verdict == "ask", answered, yes="让她开",
+                                 other="以后自动开" if self._asks_by_setting(verdict) else "")
+        return ""
+
+    def _ask_system(self, tags, asked: dict) -> str:
+        """The user wants something done to the computer: at once if it is easily undone, else after a
+        countdown or a yes. Returns why not, or ""."""
+        if self.desktop_actor.stopped:
+            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+        orders = system_actions.pick(tags)
+        if not orders:
+            return "这个本喵不会"
+        window, level = asked["window"], self.config_mgr.get("dev_agent_permission_level", "observe_only")
+        verdicts = [system_actions.judge(k, level, desktop_want.says_no(asked["comment"]), window.get("scene") == "game") for k, _ in orders]
+        for wanted in ("no", "ask", "count", "now"):            # the strictest of them counts
+            verdict, why = next((v for v in verdicts if v[0] == wanted), ("", ""))
+            if verdict:
+                break
+        if verdict == "no":
+            return why
+        if window.get("is_self") and any(system_actions.ACTIONS[k].how == "window" for k, _ in orders):
+            return "没看清你说的是哪个窗口，先点一下那个窗口再叫我"
+        if any(k.startswith("tab_") for k, _ in orders) and process_stem(window.get("process", "")) not in BROWSERS:
+            return "前面的窗口不是浏览器"
+        what = "、".join(system_actions.title(*o) for o in orders)
+        if any(k in ("window_close", "tab_close") for k, _ in orders) and window.get("title"):
+            what += f"「{window['title'][:24]}」"
+        if verdict == "now":
+            self._do_system(orders, window)
+            return ""
+        self.logger.info(f"她要{what}，" + (f"先问主人：{why}。" if verdict == "ask" else "倒数中，按 Esc 可以取消。"))
+
+        def answered(yes):
+            if yes == OTHER:
+                self._always_count_down()
+            if yes:
+                self._do_system(orders, window)
+            else:
+                self.logger.info(f"没有{what}：主人没有同意。")
+        self.click_consent.start(f"让她{what}吗？" if verdict == "ask" else f"她要{what}", self.pet.geometry().center(), verdict == "ask",
+                                 answered, yes="可以", other="以后不用问" if self._asks_by_setting(verdict) else "")
+        return ""
+
+    def _do_system(self, orders, window: dict):
+        def worker():
+            time.sleep(0.3)                         # the box the user typed in is closing
+            for key, number in orders:
+                if self.desktop_actor.stopped:
+                    return
+                what = system_actions.title(key, number)
+                why = system_actions.run(key, number, window.get("hwnd") or 0)
+                if why:
+                    self.logger.warning(f"没有做成「{what}」：{why}。")
+                    self.critique_ready.emit(f"[helpless] 欸，「{what}」没弄成喵，{why}…")
+                    return
+                self.logger.info(f"[DevAgent] {what}")
+                time.sleep(0.4)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _open_now(self, item):
+        if self.desktop_actor.stopped:
+            return
+        self._want = None
+        self._opened_turn += 1
+        before = front_window_info()
+        front = (before.get("hwnd"), before.get("title"), self._opened_turn)
+
+        def worker():                               # a network drive or a virus scan may take its time
+            why = desktop_items.open_item(item)
+            if why:
+                self.logger.warning(f"没有打开「{item.name}」：{why}。")
+                self.critique_ready.emit(f"[helpless] 欸，没打开喵，{why}…")
+                return
+            self.logger.info(f"[DevAgent] 打开了桌面上的「{item.name}」")
+            # What is in the user's own papers and folders is only looked at if she looks at everything anyway
+            if self.auto_mode or item.kind not in (desktop_items.DOCUMENT, desktop_items.FOLDER, desktop_items.OTHER, desktop_items.SCRIPT):
+                self.opened_on_desktop.emit(item.name, front)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _wait_for_opened(self, what: str, front: tuple, tries: int = 6):
+        """Programs take a while to show their window: she says nothing about the one that was there before."""
+        if front[2] != self._opened_turn:
+            return
+        info = front_window_info()
+        if (info.get("hwnd"), info.get("title")) == front[:2] or info.get("is_self") or not info.get("title") or desktop_items.is_desktop(info):
+            if tries:
+                QTimer.singleShot(2500, lambda: self._wait_for_opened(what, front, tries - 1))
+            return
+        QTimer.singleShot(2000, lambda: self._look_at_opened(what, front[2]))
+
+    DANMU_ASK_SECONDS = 40.0      # to read it, too
+
+    def _ask_danmu(self, tag, shot: dict) -> str:
+        """She proposes a bullet comment: show it word for word, and send it only after a yes.
+        Returns why not, or ""."""
+        text = tag[2]
+        x, y = self._on_screenshot(tag, shot["region"])
+        if self.desktop_actor.stopped:
+            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+        window = self.desktop_actor.look_under(x, y)
+        why = judge_danmu(window, self.desktop_actor.control_under(x, y),
+                          self.config_mgr.get("dev_agent_permission_level", "observe_only"), self.activity.blocklist())
+        if why:
+            return why
+        self.logger.info(f"她想发弹幕「{text}」({x}, {y})，等主人同意。")
+        p = self._to_logical(x, y)
+        self.pointer_overlay.point_at(p.x(), p.y(), label="弹幕输入框", duration_ms=int(self.DANMU_ASK_SECONDS * 1000) + 500)
+
+        def send():
+            self._danmu_asked = None
+            QTimer.singleShot(150, lambda: self._send_danmu(x, y, window["hwnd"], text))
+        self._danmu_asked = (time.time(), send)     # "发吧" is a yes too, though speaking closes the bar
+
+        def answered(answer):
+            self.pointer_overlay.clear()
+            if answer == OTHER:
+                self.handle_user_reply("换一句弹幕吧，刚才那句不太合适")
+            elif answer:                            # once the circle is off the screen
+                send()
+            else:
+                self.logger.info("还没有发弹幕：主人没有点「发送」。")
+        self.click_consent.start(f"用您的账号发弹幕：「{text}」", p, True, answered, yes="发送", other="换一句",
+                                 seconds=self.DANMU_ASK_SECONDS)
+        return ""
+
+    DANMU_RESULTS = {"sent": "[happy] 「{text}」发出去啦喵！",
+                     "typed": "[confident] 字已经帮你打好啦，{why}，主人自己按一下回车就能发喵~",
+                     "unsure": "[helpless] 本喵按了发送，可是{why}，可能是没登录或者发太快了，主人看一眼喵~",
+                     "no": "[helpless] 弹幕没发出去喵，{why}…"}
+
+    def _send_danmu(self, x: int, y: int, hwnd: int, text: str):
+        def worker():
+            try:
+                result, why = self.desktop_actor.send_danmu(x, y, hwnd, text)
+            except Exception as e:
+                self.logger.error(f"发弹幕出错: {e}")
+                result, why = "no", "出了点问题"
+            if result != "sent":
+                self.logger.warning(f"弹幕「{text}」没有确认发出（{result}）：{why}。")
+            self.critique_ready.emit(self.DANMU_RESULTS[result].format(text=text, why=why))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _screen_changed(self, x: int, y: int, shot: dict) -> bool:
+        """Whether the target no longer looks as on the screenshot; not told while she stands in front of it."""
+        return not window_at(x, y).get("is_self") and looks_changed(shot["jpeg"], shot["region"], x, y)
+
+    def _aim_at_button(self, x: int, y: int, what: str, window: dict, shot: dict):
+        """Looks at an enlarged piece of the picture for the exact place of a small player button, while the
+        countdown runs: next to it is the progress bar. Returns what waits for the place (None: not found),
+        or None if she clicks on the picture itself, which is large enough."""
+        r = shot["region"]
+        height = (y - r["top"]) / max(1, r["height"])
+        if desktop_want.toggles_play(what, shot["comment"]) and not desktop_want.is_live(window.get("title", "")) and 0.15 < height < 0.7:
+            return None
+        found = []
+
+        def look():
+            try:
+                image, part = enlarge(shot.get("full") or shot["jpeg"], r, x, y)
+                spot = self.engine.locate_button(image, what)
+                if spot:
+                    found.append((int(part["left"] + spot[0] * part["width"]), int(part["top"] + spot[1] * part["height"])))
+            except Exception as e:
+                self.logger.error(f"找按钮的位置时出错: {e}")
+        t = threading.Thread(target=look, daemon=True)
+        t.start()
+
+        def wait():
+            t.join(self.AIM_SECONDS)
+            return found[0] if found else None
+        return wait
+
+    AIM_SECONDS = 10.0            # after the countdown; it usually has the place by then
+
+    def _click_player(self, x: int, y: int, window: dict, what: str, shot: dict):
+        def worker():
+            nonlocal x, y
+            if shot.get("aim"):
+                turn, spot = self._opened_turn, shot["aim"]()
+                if turn != self._opened_turn:
+                    return                      # the user said something else meanwhile
+                if spot is None:
+                    self.logger.warning(f"没有点「{what}」：放大以后没有找到这个按钮。")
+                    self.critique_ready.emit("[helpless] 唔，本喵没看准按钮在哪，怕点歪，就先没点喵~")
+                    return
+                x, y = spot
+            try:
+                ok, why = self.desktop_actor.click_player(x, y, window, shot["over"], what)
+            except Exception as e:
+                ok, why = False, f"出了点问题 ({e})"
+            if not ok:
+                self.logger.warning(f"没有点「{what}」：{why}。")
+                self.critique_ready.emit("[helpless] 欸，画面变了，本喵怕点错，就先没点喵~")
+        self._want = None
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _click_now(self, x: int, y: int, hwnd: int, what: str, shot: dict):
+        ok, why = (False, "画面已经变了") if self._screen_changed(x, y, shot) else self.desktop_actor.click(x, y, hwnd, what)
+        if not ok:
+            self.logger.warning(f"没有点「{what}」：{why}。")
+            self.critique_ready.emit("[helpless] 欸，画面变了，本喵怕点错，就先没点喵~")
+            return
+        self._want = None
+        self._opened_turn += 1
+        turn = self._opened_turn
+        QTimer.singleShot(self.OPEN_WAIT_MS, lambda: self._look_at_opened(what, turn))
+
+    OPEN_WAIT_MS = 4500           # for the page to load
+
+    def _look_at_opened(self, what: str, turn: int, tries: int = 4):
+        """After her click: remember what she is watching, and say something about it."""
+        if turn != self._opened_turn:
+            return                              # the user has moved on ("换一个")
+        if self._is_analyzing or self._voice_recording or self._voice_transcribing or self.click_consent.pending():
+            if tries:
+                QTimer.singleShot(3000, lambda: self._look_at_opened(what, turn, tries - 1))
+            return
+        info = front_window_info()
+        title, process = info.get("title", ""), info.get("process", "")
+        if info.get("is_self") or not title or is_private(process, title, self.activity.blocklist()):
+            return
+        self.engine.watching = desktop_want.Watching(what, title)
+        self.logger.scene(f"正在看她点开的「{what}」：{title}")
+        self._start_critique_task(info["scene"], title, process, rect=info.get("rect"), force=True, opened=what)
 
     def _enter_sleep_from_pet(self):
         self.set_sleep_mode(True)
@@ -405,6 +762,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self._show_qq_group_popup()
 
     def show_settings(self):
+        if not self.settings_win.isVisible():      # (open already: keep ticks not saved yet)
+            self.settings_win.sync_move_settings()
         self.settings_win.show()
         self.settings_win.raise_()
         self.settings_win.activateWindow()
@@ -427,6 +786,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         cfg = self.config_mgr.config
         self.auto_mode = cfg.get("auto_mode", True)
         self.rate_limiter.cooldown_seconds = float(cfg.get("cooldown_seconds", 45))
+        self.rate_limiter.adaptive = bool(cfg.get("smart_talk_enabled", True))
 
         self.speaker.update_config(
             voice=cfg.get("tts_voice", "zh-CN-XiaoyiNeural"),
@@ -440,6 +800,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             gemini_api_key=cfg.get("api_key", ""),
             gemini_voice=cfg.get("gemini_tts_voice", "Aoede"),
             gemini_model=cfg.get("gemini_tts_model", "gemini-3.8-flash-tts"),
+            hachimic_url=cfg.get("hachimic_url", "http://127.0.0.1:8794"),
+            hachimic_voice=cfg.get("hachimic_voice", "kimi"),
+            hachimic_speed=cfg.get("hachimic_speed", 1.0),
             volume=cfg.get("tts_volume", 100)
         )
 
@@ -464,10 +827,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     self.pet.reload_outfits()
             self.pet.set_sprite_enabled(sprite_on)
 
-        # Switching walking or flying on in the settings also lifts the movement lock
+        # Walking or flying ticked in the settings: she may move. Both unticked: remember what was on
+        # for 恢复移动 in the menu.
         before, self._move_settings = self._move_settings, self.config_mgr.move_settings()
-        if self.config_mgr.get("move_locked", False) and any(on and not was for was, on in zip(before, self._move_settings)):
-            self._set_move_locked(False)
+        if any(self._move_settings):
+            if self.config_mgr.get("move_locked", False):
+                self.config_mgr.save({"move_locked": False})
+                self._sync_move_lock()
+        elif any(before):
+            self.config_mgr.save({"move_restore": list(before)})
         if hasattr(self, "hotkeys"):
             self.hotkeys.update_voice_hotkey(cfg.get("voice_hotkey", "Ctrl+F1"))
 
@@ -479,9 +847,17 @@ class DesktopPetController(QObject, VoiceInputMixin):
     }
 
     def _check_desktop_state(self):
+        info = None
+        if self.activity.enabled():
+            info = get_foreground_window_info()
+            self.activity.feed(info)
+        else:
+            self.activity.feed({})              # closes a running session when it was just turned off
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
-        info = get_foreground_window_info()
+        if self.click_consent.pending():        # she would see, and talk about, her own countdown
+            return
+        info = info or get_foreground_window_info()
         scene = info["scene"]
         title = info["title"]
         proc = info["process"]
@@ -495,9 +871,14 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if switch and not bool(self.config_mgr.get(switch, True)):
             self._note_auto_pause(f"设置里关掉了「{label}」")
             return
+        if self.rate_limiter.adaptive and scene not in ("video", "game"):
+            idle = last_input_idle_seconds()        # films and gamepads leave the keyboard alone too
+            if idle is not None and idle >= self.AWAY_SECONDS:
+                self._note_auto_pause("主人离开了电脑（一段时间没有碰键盘鼠标）")
+                return
         self._note_auto_pause(None)
 
-        if self.rate_limiter.should_trigger_auto(scene, title):
+        if self.rate_limiter.should_trigger_auto(scene, title, proc):
             walk_on, fly_on = self.config_mgr.move_modes()
             if self.pet_mode == "dynamic" and hasattr(self.pet, "move_to_focus") and (walk_on or fly_on) and not getattr(self.pet, "_nav_state", None):
                 import random
@@ -513,14 +894,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     if not walk_on and abs(ty - self.pet.y()) < 140:
                         pass
                     else:
-                        self.rate_limiter.record_critique(scene, title)
+                        self.rate_limiter.record_critique(scene, title, proc)
                         self._pending_focus_ctx = (scene, title, proc)
                         self.logger.scene(f"准备移动至焦点局部区域观察: [{scene}] {title} -> ({tx}, {ty}) 区域={sub_rect}")
                         self.pet.move_to_focus(tx, ty, focus_rect=sub_rect)
                         return
             self.logger.scene(f"自动捕获场景: [{scene}] 窗口: {title} ({proc})")
-            self._start_critique_task(scene, title, proc, rect=info.get("rect"))
+            self._start_critique_task(scene, title, proc, rect=info.get("rect"), auto=True)
 
+    AWAY_SECONDS = 180.0          # no keyboard or mouse for this long: nobody is there to talk to
     AUTO_PAUSE_LOG_AFTER = 10.0   # seconds; a quick click on the pet is not worth a log line
 
     def _note_auto_pause(self, reason):
@@ -546,7 +928,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.logger.info(f"自动观察暂停：{reason}。")
 
     def _on_focus_arrived(self, sub_rect):
-        if self._is_analyzing or self._voice_recording or self._voice_transcribing:
+        if self.click_consent.pending() or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             self._pending_focus_ctx = None
             return
         ctx = self._pending_focus_ctx
@@ -559,11 +941,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
             title = info.get("title", "")
             proc = info.get("process", "")
         self.logger.scene(f"抵达焦点位置，开始局部锐评: [{scene}] {title} 区域={sub_rect}")
-        self._start_critique_task(scene, title, proc, rect=sub_rect, force=True)
+        self._start_critique_task(scene, title, proc, rect=sub_rect, force=True, auto=True)
 
     def trigger_manual_critique(self):
         if getattr(self, "_is_sleeping", False) or self._is_analyzing:
             return
+        self.click_consent.cancel()
         info = get_foreground_window_info()
         if info.get("is_self", False):
             info["scene"] = "general"
@@ -578,14 +961,22 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self._set_pet_thinking(False)
             self.logger.warning("分析请求超时未返回，已自动解除锁定并恢复待机。")
 
-    def _start_critique_task(self, scene: str, title: str, proc: str, rect=None, force: bool = False):
+    def _start_critique_task(self, scene: str, title: str, proc: str, rect=None, force: bool = False, auto: bool = False,
+                             opened: str = ""):
+        """force: do not count it for the cooldown (already counted, or asked for by the user).
+        auto: her own idea, so she may also decide that there is nothing to say.
+        opened: what she has just clicked on."""
         self._is_analyzing = True
+        self._auto_task = auto
         self._analyze_seq += 1
         seq = self._analyze_seq
         self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
         self._set_pet_thinking(True)
         if not force:
-            self.rate_limiter.record_critique(scene, title)
+            self.rate_limiter.record_critique(scene, title, proc)
+        silence = "never"
+        if auto and self.rate_limiter.adaptive:
+            silence = "allowed" if self.rate_limiter.may_stay_silent() else "over"
 
         def worker():
             try:
@@ -594,9 +985,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 image_b64 = cap[1] if cap else None
                 self._intent_region = last_capture_region() if cap else None
 
-                text = self.engine.generate_critique(scene, title, proc, image_b64)
+                text = self.engine.generate_critique(scene, title, proc, image_b64, silence=silence, opened=opened)
                 if seq != self._analyze_seq:
                     return
+                if silence != "never":
+                    quiet, rest = split_silent(str(text or ""))
+                    self.rate_limiter.record_outcome(quiet)
+                    if quiet:
+                        self.logger.scene("看了一眼，没有新鲜事，这次不说话。")
+                        self.critique_ready.emit(rest)      # no words: at most an action, no bubble
+                        return
                 if text and str(text).strip():
                     self.critique_ready.emit(str(text))
                 else:
@@ -611,30 +1009,206 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def handle_user_reply(self, user_comment: str, context: dict = None):
-        if self._is_analyzing:
+    # ---- What she would change in the user's code (brain/code_ideas.py) ----
+    CODE_TALK_SECONDS = 600.0
+
+    def _wants_code_review(self, comment: str, info: dict) -> bool:
+        coding = info.get("scene") == "work" or code_ideas.code_in_title(info.get("title", "")) or time.time() - self._code_at < self.CODE_TALK_SECONDS
+        return (bool(self.config_mgr.get("code_ideas_enabled", False)) and self.engine._dev_agent_on()
+                and code_ideas.asks_review(comment, coding))
+
+    def _answered_about_code(self, comment: str) -> bool:
+        """These words answer her open suggestion, or take the last one back."""
+        if self._code_dialog:
+            answer = code_ideas.answer_to_idea(comment)
+            if answer:
+                self._code_dialog.finish(answer)
+                return True
+        elif self._code_edit and time.time() - self._code_at < 3600 and code_ideas.asks_undo(comment):
+            self._undo_code()
+            return True
+        return False
+
+    def _review_code(self, comment: str, info: dict, seq: int):
+        """Runs with _is_analyzing set for `seq`; ends in code_idea_ready."""
+        folder = self.config_mgr.get("code_folder", "") or ""
+        if not os.path.isdir(folder):
+            self._is_analyzing = False
+            self._analyze_watchdog.stop()
+            self._set_pet_thinking(False)
+            self._ask_code_folder(comment)
             return
-        self._is_analyzing = True
+        if self._code_dialog:
+            self._code_dialog.finish(code_idea_dialog.NO)
+        self._code_words, self._code_at = comment, time.time()
+        self._analyze_watchdog.start((max(self.engine.timeout, 60) * 2 + 15) * 1000)
+        avoid = tuple(self._code_refused[-5:])
+
+        def worker():
+            try:
+                idea, why = self.engine.suggest_code(folder, info.get("title", ""), comment, avoid)
+            except Exception as e:
+                self.logger.error(f"锐评代码出错: {e}")
+                idea, why = None, "出了点问题"
+            if seq == self._analyze_seq:
+                self._is_analyzing = False
+                self.code_idea_ready.emit(idea, why)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _ask_code_folder(self, comment: str):
+        def answered(yes):
+            if not yes:
+                return
+            folder = QFileDialog.getExistingDirectory(None, "选择让她看代码的项目文件夹")
+            if folder:
+                self.config_mgr.save({"code_folder": folder})
+                self.logger.info(f"主人让她看这个文件夹里的代码：{folder}")
+                self.handle_user_reply(comment)
+        self._on_critique_ready("[excited] 想听本喵锐评代码？先告诉我看哪个项目文件夹喵！")
+        self.click_consent.start("选一个项目文件夹，她只读那里面的代码，看的那段会发给您选的 AI", self.pet.geometry().center(), True, answered,
+                                 yes="选文件夹", seconds=40)
+
+    def _on_code_idea(self, idea, why: str):
+        if idea is None:
+            self.logger.warning(f"这次没有给出改法：{why}。")
+            self._on_critique_ready(f"[helpless] 唔，这次没改成喵，{why}~")
+            return
+        if self.desktop_actor.stopped:
+            self._on_critique_ready("[helpless] 已经紧急停止啦，恢复以后本喵再说喵~")
+            return
+        self._on_critique_ready(idea.line)
+        shown = idea._replace(line=split_emotion(idea.line)[1])
+        self.logger.info(f"她想改 {idea.source.name} 第 {idea.start + 1} 行起的 {len(idea.old)} 行，等主人看对比。")
+        self._code_dialog = code_idea_dialog.CodeIdeaDialog(shown, lambda answer: self._answer_code_idea(shown, answer),
+                                                            self.pet.geometry().center())
+        self._code_dialog.show()
+        self._code_dialog.raise_()
+
+    CODE_REFUSED = ("[angry] 哼！不改就不改，你会后悔的喵！", "[sad] 本喵想了好久的说…行吧，留着你的旧代码喵。",
+                    "[smirk] 这次放过它，本喵记住这一行了喵~", "[helpless] 不懂猫的审美，没救了喵~")
+
+    def _answer_code_idea(self, idea, answer: str):
+        self._code_dialog, self._code_at = None, time.time()
+        if answer != code_idea_dialog.YES:
+            self._code_refused = (self._code_refused + [f"{idea.source.name}：{idea.line}"[:120]])[-5:]
+            self.logger.info(f"主人没有同意改 {idea.source.name}。")
+            if answer == code_idea_dialog.OTHER:
+                self.handle_user_reply(self._code_words)
+            elif not self.desktop_actor.stopped:
+                self._on_critique_ready(random.choice(self.CODE_REFUSED))
+            return
+        edit, why = code_ideas.apply(idea, self.config_mgr.get("code_folder", "") or "", os.path.join(USER_DATA_DIR, "code_backups"))
+        if edit is None:
+            self.logger.warning(f"没有改 {idea.source.name}：{why}。")
+            self._on_critique_ready(f"[helpless] 欸，没改成喵，{why}…")
+            return
+        self._code_edit = edit
+        self.logger.info(f"主人同意了，已改 {edit.name}；原来的备份在 {edit.backup}")
+        self._on_critique_ready("[excited] 改好啦喵！后悔的话说一声「改回来」~")
+        self.click_consent.start(f"已经改了 {os.path.basename(edit.path)}，要改回来吗？", self.pet.geometry().center(), True,
+                                 lambda yes: self._undo_code() if yes else None, yes="改回来", seconds=20)
+
+    def _undo_code(self):
+        edit, why = self._code_edit, "没有可以改回来的"
+        if edit:
+            why = code_ideas.undo(edit)
+        if why:
+            self.logger.warning(f"没有改回来：{why}。" + (f"原来的备份在 {edit.backup}" if edit else ""))
+            self._on_critique_ready(f"[helpless] 改不回来喵，{why}，原来的备份在 code_backups 文件夹里~")
+            return
+        self._code_edit = None
+        self.click_consent.cancel()
+        self.logger.info(f"已把 {edit.name} 改回原样。")
+        self._on_critique_ready("[sad] 改回去了喵…明明本喵的更可爱。")
+
+    REPLY_TO_SECONDS = 600.0      # a reply this soon after her last line is about that line
+
+    def _danmu_said_yes(self, comment: str) -> bool:
+        """Sends the bullet comment she just proposed if these words are a yes to it."""
+        asked, self._danmu_asked = self._danmu_asked, None      # anything else said is about something new
+        if not asked or time.time() - asked[0] > self.DANMU_ASK_SECONDS + 20 or not desktop_want.says_send(comment):
+            return False
+        self.click_consent.cancel()
+        self.logger.info(f"主人同意发弹幕: \"{comment}\"")
+        asked[1]()
+        return True
+
+    def handle_user_reply(self, user_comment: str, context: dict = None):
+        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment):
+            return
+        if self._is_analyzing and not self._auto_task:
+            self.logger.info("她还在想上一句，这条回复先跳过。")
+            return
+        self._is_analyzing = True               # an automatic look gives way: its answer is dropped by seq
+        self._auto_task = False
         self._analyze_seq += 1
         seq = self._analyze_seq
         self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
         self._set_pet_thinking(True)
-        info = context or get_foreground_window_info()
+        line, said_at = self._last_line
+        reply_to = line if time.time() - said_at <= self.REPLY_TO_SECONDS else ""
+        self.click_consent.cancel()             # whatever the user says now comes first
+        info = context or front_window_info()
         if info.get("is_self", False):
             info["scene"] = "general"
-        self.logger.info(f"主人回复互动: \"{user_comment}\"")
-        self._intent_region = None          # replies have no screenshot
+        self.logger.info(f"主人回复互动: \"{without_secrets(user_comment)}\"")
+        if self._wants_code_review(user_comment, info):
+            self._review_code(user_comment, info, seq)
+            return
+        self.rate_limiter.user_engaged()
+        self._opened_turn += 1
+        self._intent_region = self._click_shot = self._desktop_shot = self._system_for = None
+        want = self._want if self._want and self._want.fresh() else None
+        may_system = (desktop_want.about_system(user_comment) and sys.platform == "win32" and self.engine.may_click()
+                      and not self.desktop_actor.stopped)
+        look = self._reply_needs_screen(user_comment, info, want) and not (may_system and want is None and desktop_want.only_system(user_comment))
+        may_click = look and info.get("scene") != "game" and self.engine.may_click() and not self.desktop_actor.stopped
+        may_danmu = may_click and desktop_want.asks_danmu(user_comment) and has_danmu(info.get("process", ""), info.get("title", ""))
+        over = self._over_video(info) if may_click and desktop_want.about_player(user_comment) else None
+        on_desktop = desktop_items.is_desktop(info)
+        whole_desktop = desktop_want.about_desktop(user_comment) or (on_desktop and (want is not None or desktop_want.about_screen(user_comment)))
+        may_open = ((whole_desktop or want is not None or desktop_want.asks_open(user_comment)) and info.get("scene") != "game"
+                    and self.engine.may_click() and not self.desktop_actor.stopped)
 
         def worker():
             try:
+                image_b64 = shot = desk = None
+                if may_open:
+                    items = desktop_items.worth_telling(desktop_items.scan(self.activity.blocklist()),
+                                                        f"{user_comment} {want.what if want else ''}", whole_desktop)
+                    if items:
+                        desk = {"items": items, "spots": desktop_items.icon_spots(), "comment": user_comment}
+                if look:
+                    time.sleep(0.25)            # the box the user typed in is closing
+                    with (self.desktop_actor.hovering(*over, info["hwnd"]) if over else nullcontext(False)) as woken:
+                        cap = capture_screen_jpeg(max_width=1440, quality=80, crop_rect=info.get("rect"))
+                        full = capture_screen_jpeg(max_width=10000, quality=90, crop_rect=info.get("rect")) if woken else None
+                    if cap:
+                        image_b64 = cap[1]
+                        shot = {"jpeg": cap[0], "region": last_capture_region(), "comment": user_comment,
+                                "danmu": may_danmu, "over": over if woken else None, "full": full[0] if full else None}
+                        if may_danmu:               # wakes the browser: it tells about its text boxes from the second time on
+                            r = shot["region"]
+                            control_at(r["left"] + r["width"] // 2, r["top"] + r["height"] // 2)
                 text = self.engine.generate_interactive_reply(
                     info.get("scene", "general"),
                     info.get("title", ""),
                     info.get("process", ""),
-                    user_comment
+                    user_comment,
+                    image_b64=image_b64,
+                    reply_to=reply_to,
+                    want=want,
+                    may_click=bool(may_click and shot),
+                    may_danmu=bool(may_danmu and shot),
+                    desktop=desk["items"] if desk else (),
+                    system=(system_actions.menu(info.get("scene") == "game"), system_actions.status(desktop_want.about_output(user_comment))) if may_system else ()
                 )
                 if seq != self._analyze_seq:
                     return
+                self._intent_region = shot["region"] if shot else None
+                self._click_shot = shot if may_click else None
+                self._desktop_shot = desk
+                self._system_for = {"comment": user_comment, "window": info} if may_system else None
                 if text and str(text).strip():
                     self.critique_ready.emit(str(text))
                 else:
@@ -649,24 +1223,43 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    @staticmethod
+    def _over_video(info: dict):
+        """A point most likely over the picture of a page or player, where moving the mouse shows its buttons."""
+        r = info.get("rect") or {}
+        if process_stem(info.get("process", "")) not in BROWSERS | PLAYERS or not info.get("hwnd") or not r.get("width"):
+            return None
+        return int(r["left"] + 0.42 * r["width"]), int(r["top"] + 0.42 * r["height"])
+
+    def _reply_needs_screen(self, comment: str, info: dict, want) -> bool:
+        """Whether to send a fresh screenshot with the user's words (only with the Dev switch on)."""
+        if not self.engine._dev_agent_on() or not info.get("title") or info.get("is_self"):
+            return False
+        if is_private(info.get("process", ""), info.get("title", ""), self.activity.blocklist()):
+            return False
+        return want is not None or desktop_want.about_screen(comment)
+
+    QUICK_REPLY_MS = 14000
+
     def _on_critique_ready(self, raw_text: str):
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
-        emotion = "confident"
-        clean_text = raw_text
-
-        m = re.match(r'^\s*\[([a-zA-Z]+)\]\s*(.*)', raw_text, re.DOTALL)
-        if m:
-            emotion = m.group(1).lower()
-            clean_text = m.group(2).strip()
-
-        clean_text = self._dispatch_dev_tags(clean_text)
+        emotion, clean_text = split_emotion(raw_text)
+        clean_text, replies = parse_replies(clean_text)
         clean_text, intent = parse_intent(clean_text)
+        if intent and intent.get("do") == "push" and "SYS" in clean_text:
+            intent.pop("do")                    # she arranges the window through Windows this time
+        clean_text, clicking = self._dispatch_dev_tags(clean_text)
+        if clicking and intent:
+            intent.pop("go", None)              # she must not walk in front of what she points at
+        if clean_text:
+            self._last_line = (clean_text, time.time())
         self._last_ai_at = time.time()
 
         if clean_text:
             self.logger.critique(f"[{emotion.upper()}] {clean_text}")
-            self.pet.set_emotion(emotion)
+            # Kept on her face about as long as the line takes to read; speech, once it starts, sets the end
+            self.pet.set_emotion(emotion, max(8000 if self.speaker.enabled else 4000, 2500 + 130 * len(clean_text)))
         self._apply_intent(intent)
         if not clean_text:
             return
@@ -681,7 +1274,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         tts_active = self.speaker.enabled
         initial_duration = max(base_ms + 10000, 18000) if tts_active else max(base_ms, 6000 + len(clean_text) * 70)
 
-        self.pet.show_critique(clean_text, duration_ms=initial_duration)
+        if replies and self.config_mgr.get("quick_replies_enabled", True):
+            initial_duration = max(initial_duration, self.QUICK_REPLY_MS)     # time to read and choose
+        else:
+            replies = []
+        self.pet.show_critique(clean_text, duration_ms=initial_duration, replies=replies)
         self.speaker.speak_async(clean_text)
 
     def _on_speech_started(self, duration_ms: int):
@@ -801,7 +1398,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if raw_text.startswith("[relieved] 喵呜"):
             return                                  # an error/busy line, not her own idea
         self._intent_region = None                  # no screenshot this time: ignore any look
-        clean, intent = parse_intent(re.sub(r'^\s*\[[a-zA-Z]+\]\s*', '', raw_text))
+        clean, intent = parse_intent(desktop_want.strip_tags(parse_replies(split_emotion(raw_text)[1])[0]))
         if clean:
             self.engine.context_memory.record_critique("general", "自由活动", clean,
                                                        pet_name=self.config_mgr.get("pet_name", "哈Gemi"))
@@ -822,22 +1419,23 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.critique_ready.emit(msg)
 
     def toggle_move_lock(self):
-        locked = not self.config_mgr.get("move_locked", False)
-        self._set_move_locked(locked)
-        if locked:
-            msg = "已禁止移动，先乖乖站在这里喵~"
-        elif any(self.config_mgr.move_settings()):
-            msg = "已恢复之前的移动设置喵~"
+        """The menu's 禁止移动 / 恢复移动: the same switch as walking and flying in the settings."""
+        moving = not any(self.config_mgr.move_settings())
+        self.config_mgr.set_moving(moving)
+        self._move_settings = self.config_mgr.move_settings()
+        self._sync_move_lock()
+        self.settings_win.sync_move_settings()
+        if moving:
+            names = [n for n, on in zip(("漫步", "飞行"), self._move_settings) if on]
+            msg = f"已恢复移动喵~ 现在开着：{'、'.join(names)}"
         else:
-            msg = "已恢复移动喵~ 不过设置里的漫步和飞行都关着，要勾上我才会自己走动哦！"
+            msg = "已禁止移动，先乖乖站在这里喵~"
         self.logger.info(msg)
         self.critique_ready.emit(msg)
 
-    def _set_move_locked(self, locked: bool):
-        """Kept in the config beside the walk / fly settings, which stay as they are."""
-        self.config_mgr.save({"move_locked": bool(locked)})
+    def _sync_move_lock(self):
         if hasattr(self.pet, "set_move_locked"):
-            self.pet.set_move_locked(locked)
+            self.pet.set_move_locked(bool(self.config_mgr.get("move_locked", False)))
 
     def toggle_sleep_mode(self):
         self.set_sleep_mode(not getattr(self, "_is_sleeping", False))
@@ -848,6 +1446,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if sleeping:
             if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
                 self.monitor_timer.stop()
+            self.activity.feed({})              # sleeping pauses the activity log too: close the session
             if getattr(self, "_voice_recording", False):
                 self._finish_voice_recording()
             try:
@@ -890,6 +1489,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def quit(self):
         self.logger.info("退出哈Gemi")
         self._cleanup_voice_input()
+        self.engine.antigravity_helper.session.close()
         if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
             self.monitor_timer.stop()
         try:
@@ -951,6 +1551,10 @@ def main():
         QTimer.singleShot(2500, app.quit)
 
     exit_code = app.exec()
+    try:
+        ActivityLog.instance().close()
+    except Exception as e:
+        print(f"[ActivityLog] close failed: {e}", flush=True)
 
     if sys.platform == "win32" and mutex:
         ctypes.windll.kernel32.CloseHandle(mutex)

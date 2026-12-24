@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import subprocess
 import sys
+import threading
 
 IS_WIN = sys.platform == "win32"
 CREATE_NO_WINDOW = 0x08000000 if IS_WIN else 0
@@ -30,16 +31,62 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
         time.sleep(wait)
 
 
+_verbatim = threading.local()       # .on: this thread asks for code, which must come back as it was written
+
+
+def _tidy(text: str) -> str:
+    """Her line without quotation marks around or in it."""
+    if getattr(_verbatim, "on", False):
+        return text.strip()
+    return text.replace('"', '').replace('“', '').replace('”', '').strip()
+
+
+def _gemini_config(model: str, temperature: float) -> dict:
+    """Generation settings for one short line. Thinking counts against maxOutputTokens: a model that
+    cannot switch it off needs room for it, or it ends with the line still unsaid."""
+    m = model.lower()
+    if "flash" in m or "2.5" in m or "3.8" in m:
+        thinking = {"thinkingBudget": 0}
+    else:
+        thinking = {"thinkingLevel": "low"}
+    return {"temperature": temperature, "maxOutputTokens": 8192, "thinkingConfig": thinking}
+
+
+def _post_gemini(url: str, payload: dict, **kwargs):
+    """_post_busy_retry, once more without the thinking setting if this model does not know it."""
+    r = _post_busy_retry(url, json=payload, **kwargs)
+    if r.status_code == 400 and "thinking" in r.text.lower():
+        config = {k: v for k, v in payload["generationConfig"].items() if k != "thinkingConfig"}
+        r = _post_busy_retry(url, json={**payload, "generationConfig": config}, **kwargs)
+    return r
+
+
+def _why_empty(result: dict) -> str:
+    """Why a Gemini answer holds no text, for the log."""
+    blocked = (result.get("promptFeedback") or {}).get("blockReason")
+    if blocked:
+        return f"请求被 Google 的安全过滤拦下了 ({blocked})"
+    candidates = result.get("candidates") or [{}]
+    reason = candidates[0].get("finishReason") or "没有说明原因"
+    if reason == "MAX_TOKENS":
+        thought = (result.get("usageMetadata") or {}).get("thoughtsTokenCount") or 0
+        return f"输出额度用完了，其中思考占了 {thought} tokens (MAX_TOKENS)"
+    return f"结束原因: {reason}"
+
+
 def _busy_test_message(service: str, model: str, r) -> str:
     return (f"{service} 暂时繁忙 ({r.status_code})：这是 Google 那边该模型 ({model}) 的临时高峰，"
             f"不是 API Key 或网络的问题。稍等一两分钟再测试，或先换一个模型。\n详情: {r.text[:140]}")
-from typing import Optional, Tuple, Dict, Any
+from typing import Optional, Tuple, Dict, Any, List
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt
 from .context_memory import ContextMemoryManager
-from .user_profile import UserProfileManager
+from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
+from . import code_ideas, desktop_want, long_memory, quick_reply, speech_style
+from .emotions import EMOTIONS
+from .agy_session import AgySession, Unsupported, list_models
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -48,12 +95,19 @@ def is_valid_gemini_key(key: str) -> bool:
     k = key.strip()
     return bool(re.match(r"^(AIza[A-Za-z0-9_-]{20,}|AQ\.[A-Za-z0-9_-]{15,}|AQ[\w.-]{15,})$", k))
 
+# When nothing is chosen. The settings page asks agy for the real list; these stand in until then.
+DEFAULT_AGY_MODEL = "gemini-4-hydrogen"
+AGY_MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen",
+              "claude-opus-5-5", "claude-sonnet-5-5")
+
+
 class AntigravityEngineHelper:
     """Google Antigravity SDK & agy CLI 调度器 (直接消耗用户的 Antigravity 会员订阅算力)"""
     def __init__(self, config_mgr=None, logger=None):
         self.config_mgr = config_mgr
         self.logger = logger
         self._agy_bin = self._find_agy_binary()
+        self.session = AgySession(logger)
 
     def reload(self):
         self._agy_bin = self._find_agy_binary()
@@ -151,6 +205,13 @@ class AntigravityEngineHelper:
                 return p
         return None
 
+    def list_models(self, custom_path: Optional[str] = None) -> List[str]:
+        """The models agy offers this account now. Raises when it cannot tell."""
+        agy = self._find_agy_binary(custom_path) if custom_path else self._agy_bin
+        if not agy:
+            raise RuntimeError("没有找到 agy 命令行，请先在上面指定路径。")
+        return list_models(agy)
+
     def is_available(self) -> bool:
         try:
             import google.antigravity
@@ -159,18 +220,20 @@ class AntigravityEngineHelper:
             pass
         return self._agy_bin is not None and os.path.exists(self._agy_bin)
 
-    def test_connection(self, model: str = "gemini-3.8-flash-high") -> Tuple[bool, str]:
+    def test_connection(self, model: str = DEFAULT_AGY_MODEL) -> Tuple[bool, str]:
         if not self.is_available():
             return False, "未检测到 Antigravity 运行环境 (未找到 agy 命令行或 google-antigravity SDK)。"
         try:
-            probe_model = "gemini-3.8-flash-low" if "gemini-3.8-flash" in model else model
             text = self.chat(
                 sys_prompt="You are a helpful assistant.",
                 user_prompt="Say 'ping' in one word.",
                 image_b64=None,
-                model=probe_model,
+                model=model,
                 timeout=60
             )
+            if text and self.session.replaced(model):
+                return True, (f"连接成功！不过 Antigravity 已经没有 {model} 这个模型，会改用它的默认模型。"
+                              "点一下「刷新模型」，再从列表里换一个。")
             if text:
                 return True, f"连接成功！Google Antigravity 订阅算力通道 ({model}) 响应正常，已使用您的本地会员订阅配额！"
             return False, "Antigravity 服务未返回内容。"
@@ -182,9 +245,16 @@ class AntigravityEngineHelper:
         sys_prompt: str,
         user_prompt: str,
         image_b64: Optional[str] = None,
-        model: str = "gemini-3.8-flash-high",
-        timeout: int = 75
+        model: str = DEFAULT_AGY_MODEL,
+        timeout: int = 75,
+        quick: bool = False
     ) -> str:
+        """quick: think little, for the pet's own short lines."""
+        if getattr(_verbatim, "on", False):         # someone's code goes only to the way that has no tools and keeps line breaks
+            if not (self._agy_bin and os.path.exists(self._agy_bin)):
+                raise RuntimeError("未检测到已安装的 Antigravity (agy) 命令行。")
+            return self.session.ask(self._agy_bin, model, f"【系统人设与角色准则】\n{sys_prompt}\n\n{user_prompt}", image_b64, timeout, quick)
+
         # 1. 优先尝试使用官方 google-antigravity Python SDK
         try:
             import asyncio
@@ -195,9 +265,20 @@ class AntigravityEngineHelper:
 
         # 2. 降级使用 Antigravity 原生 CLI (agy) 进行系统级桥接
         if self._agy_bin and os.path.exists(self._agy_bin):
+            prompt = f"【系统人设与角色准则】\n{sys_prompt}\n\n【用户与桌面场景】\n{user_prompt}"
+            try:
+                return self.session.ask(self._agy_bin, model, prompt, image_b64, timeout, quick)
+            except Unsupported:
+                if self.logger:
+                    self.logger.warning("这个版本的 Antigravity CLI 较旧，改用较慢的方式调用。运行 agy update 更新后会更快、也更安全。")
             return self._call_cli(sys_prompt, user_prompt, image_b64, model, timeout=timeout)
 
         raise RuntimeError("未检测到已安装的 Antigravity (agy) 命令行或 google-antigravity SDK。")
+
+    def warm(self, model: str, quick: bool):
+        """Gets agy going while the user is still typing."""
+        if self._agy_bin and os.path.exists(self._agy_bin):
+            self.session.warm(self._agy_bin, model, quick)
 
     def _call_sdk(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], model: str) -> str:
         import asyncio
@@ -267,7 +348,9 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                lines = [l for l in out.splitlines() if not l.startswith("[") and not l.startswith("Thinking:")]
+                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|CARRY_WINDOW)\b", re.I)
+                lines = [l for l in out.splitlines()
+                         if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
                 return clean_text
             else:
@@ -476,10 +559,13 @@ class VertexAuthHelper:
 
 
 class GeminiCritiqueEngine:
+    watching: Optional[desktop_want.Watching] = None    # what the user let her open
+
     def __init__(self):
         self.config_mgr = ConfigManager()
         self.context_memory = ContextMemoryManager()
         self.user_profile = UserProfileManager()
+        self.long_memory = long_memory.LongMemory.instance()
         self.logger = get_log_manager()
         self.vertex_auth = VertexAuthHelper(logger=self.logger)
         self.antigravity_helper = AntigravityEngineHelper(config_mgr=self.config_mgr, logger=self.logger)
@@ -511,7 +597,7 @@ class GeminiCritiqueEngine:
     @property
     def model(self) -> str:
         if self.provider == "antigravity":
-            default_model = "gemini-3.8-flash-high"
+            default_model = DEFAULT_AGY_MODEL
         elif self.provider == "vertex":
             default_model = "gemini-4-argon"
         else:
@@ -679,20 +765,43 @@ class GeminiCritiqueEngine:
             except Exception as e:
                 return False, f"网络连接超时或错误: {e}"
 
-    def _append_dev_agent_prompt(self, sys_prompt: str) -> str:
-        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+    def _dev_agent_on(self) -> bool:
+        return bool(self.config_mgr.get("dev_desktop_agent_enabled", False)
+                    and self.config_mgr.get("dev_agent_disclaimer_accepted", False))
+
+    def may_click(self) -> bool:
+        """Whether the user lets her open things at all (each click is still judged on its own)."""
+        return (IS_WIN and self._dev_agent_on()
+                and self.config_mgr.get("dev_agent_permission_level", "observe_only") != "observe_only")
+
+    def _append_dev_agent_prompt(self, sys_prompt: str, scene: str = "", with_screenshot: bool = False,
+                                 wish: bool = False, title: str = "") -> str:
+        """wish: she is looking around by herself, and may say what she would like to open."""
+        if not self._dev_agent_on():
             return sys_prompt
-        if not bool(self.config_mgr.get("dev_agent_disclaimer_accepted", False)):
-            return sys_prompt
-        lines = [
-            "【Dev 桌面互动指令（可选，仅在确实需要时附在回复末尾，不要解释标签本身）】",
-            "- 若你想指出屏幕上的具体位置/按钮/报错，可在回复末尾附带 `[POINT:x,y,简短标签]`（x 和 y 为 0~1000 的屏幕归一化坐标）。",
-        ]
+        lines = ["【Dev 桌面互动指令（可选，仅在确实需要时附在回复末尾，不要解释标签本身）】"]
+        if with_screenshot:
+            lines.append("- 若你想指出画面上的具体位置/按钮/报错，可在回复末尾附带 `[POINT:x,y,简短标签]`（x 和 y 为截图上 0~1000 的坐标）。")
         if bool(self.config_mgr.get("window_carry_enabled", False)):
             lines.append("- 若你想调皮地扛起/挪动当前非最大化窗口，可在回复末尾附带 `[CARRY_WINDOW]`（仅在互动有趣时偶尔使用）。")
-        if self.config_mgr.get("dev_agent_permission_level", "observe_only") != "observe_only":
-            lines.append("- 仅当主人明确要求你帮忙点击某处时，才可在回复末尾附带 `[CLICK:x,y,点击原因]`（x 和 y 为 0~1000 归一化坐标）。")
-        return sys_prompt + "\n\n" + "\n".join(lines)
+        if len(lines) == 1:
+            lines = []
+        if wish and self.config_mgr.get("code_ideas_enabled", False) and self.config_mgr.get("code_folder", "") and (scene == "work" or code_ideas.code_in_title(title)):
+            lines.append(code_ideas.OFFER_PROMPT)
+        if scene == "game":
+            lines.append(desktop_want.GAME_PROMPT)
+        elif wish and with_screenshot and self.may_click():
+            lines.append(desktop_want.WANT_PROMPT)
+        return "\n\n".join([sys_prompt] + (["\n".join(lines)] if lines else []))
+
+    def _watching_prompt(self, window_title: str) -> str:
+        w = self.watching
+        if w is None:
+            return ""
+        here = w.going_on(window_title)
+        if not here and w.over():
+            self.watching = None
+        return w.prompt() if here else ""
 
     def _intent_flags(self):
         cfg = self.config_mgr
@@ -711,15 +820,30 @@ class GeminiCritiqueEngine:
         walk, fly, win, push = self._intent_flags()
         return sys_prompt + "\n\n" + intent_prompt(with_screenshot, walk, fly, win, push)
 
+    @staticmethod
+    def _vary(text: str, recent, custom_prompt: str, keep: str = "") -> str:
+        """No repeated opener; a persona the user wrote may want one, so that is left alone."""
+        return text if (custom_prompt or "").strip() else speech_style.drop_repeated_opener(text, recent, keep)
+
+    def _persona_prompt(self, pet_name: str) -> str:
+        """The user's own prompt as it is, or the preset with what she has learned to be like."""
+        custom = self.config_mgr.get("custom_system_prompt", "") or ""
+        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
+        style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
+        prompt = get_system_prompt(pet_name, catchphrases, custom, persona_style=style)
+        grown = "" if custom.strip() else self.long_memory.persona_prompt()
+        return f"{prompt}\n\n{grown}" if grown else prompt
+
+    def _reply_prompt(self) -> str:
+        on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
+        return quick_reply.PROMPT if on else ""
+
     def generate_idle_thought(self, ctx: dict) -> str:
         """Her own free time: a cheap text-only call deciding what she wants to do next."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return ""
-        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
-        custom_prompt = self.config_mgr.get("custom_system_prompt", "")
-        persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
-        sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        sys_prompt = self._persona_prompt(pet_name)
         walk, fly, win, push = self._intent_flags()
         sys_prompt = sys_prompt + "\n\n" + intent_prompt(False, walk, fly, win, push)
         user_prompt = idle_think_prompt(ctx, pet_name)
@@ -728,40 +852,101 @@ class GeminiCritiqueEngine:
         if self.provider == "vertex":
             return self._call_vertex_ai(sys_prompt, user_prompt, None, pet_name)
         if self.provider == "antigravity":
-            return self._call_antigravity(sys_prompt, user_prompt, None, pet_name)
+            return self._call_antigravity(sys_prompt, user_prompt, None, pet_name, quick=self._quick())
         return self._call_gemini_native(sys_prompt, user_prompt, None, pet_name)
+
+    def locate_button(self, image_b64: str, what: str):
+        """(x, y) in 0..1 of a small button on an enlarged piece of the screen, or None. Not for the GUI thread."""
+        call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
+                "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
+        text = call("你负责在截图里找按钮的准确位置，只按要求的格式回答。", desktop_want.LOCATE_PROMPT.format(what=what), image_b64,
+                    self.config_mgr.get("pet_name", "哈Gemi"))
+        spot = desktop_want.parse_tags(text)[1].get("point")
+        return spot[:2] if spot else None
+
+    def suggest_code(self, folder: str, title: str = "", words: str = "", avoid=()):
+        """What she would change in the user's code: (code_ideas.Idea or None, why not).
+        Not for the GUI thread."""
+        path = code_ideas.pick_file(folder, title, words)
+        source = code_ideas.read(path, folder) if path else None
+        if source is None:
+            return None, "那个文件夹里没找到能看的代码"
+        if code_ideas.unsaved(title, path):
+            return None, f"{source.name} 还没保存，主人先保存一下"
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return None, "还没有填 API Key"
+        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
+        sys_prompt = self._persona_prompt(pet_name)
+        first, code = code_ideas.excerpt(source, words)
+        call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
+                "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
+        why = ""
+        for _ in range(2):
+            _verbatim.on = True
+            try:
+                text = call(sys_prompt, code_ideas.prompt(source, first, code, words, avoid, why), None, pet_name)
+            finally:
+                _verbatim.on = False
+            if speech_style.is_failure(text) or text.startswith("[curious] 喵？"):
+                return None, "没连上 AI，等会儿再试"
+            idea, why = code_ideas.parse(source, text)
+            if idea:
+                said = strip_intent(desktop_want.strip_tags(quick_reply.strip_replies(idea.line)))
+                return idea._replace(line=said), ""
+            self.logger.warning(f"她对 {source.name} 的改法没法用：{why}。")
+        return None, "想出来的改法不能用"
 
     def generate_critique(
         self,
         scene: str,
         window_title: str,
         process_name: str,
-        image_b64: Optional[str] = None
+        image_b64: Optional[str] = None,
+        silence: str = "never",
+        opened: str = ""
     ) -> str:
+        """opened: what she has just clicked on, with the user's leave.
+        silence: "never", "allowed" (she may answer SILENT when there is nothing new) or "over"
+        (she was quiet long enough and should pick a new subject). Silent → speech_style.split_silent."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return f"[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"
 
-        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
+        taught = self.long_memory.persona_words()
 
         history_context = self.context_memory.get_recent_context(scene, window_title, max_items=6)
         if history_context:
             self.logger.memory(f"提取到 {len(history_context)} 条前情记忆承接上下文: \"{history_context[-1][:20]}...\"")
 
-        sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        sys_prompt = self._persona_prompt(pet_name)
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
-        sys_prompt = self._append_dev_agent_prompt(sys_prompt)
+        watching = self._watching_prompt(window_title)
+        sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64), wish=not (watching or opened), title=window_title)
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
+        recent = speech_style.pet_lines(self.context_memory.history)
+        extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), keep=taught)]
+        extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
+        extra.append(self._reply_prompt())
+        extra.append(watching)
+        if opened:
+            extra.append(desktop_want.OPENED_PROMPT.format(what=opened))
+        elif window_title == "Program Manager" and image_b64 and self.may_click():
+            extra.append(desktop_want.ON_DESKTOP_PROMPT)
+        reminder, note = self.long_memory.nudge(window_title)
+        extra.append(reminder)
+        if image_b64:
+            extra.append(self.long_memory.seen_prompt(process_name, window_title))
         user_prompt = build_scene_prompt(
             scene, window_title, process_name,
             pet_name=pet_name,
             persona_style=persona_style,
-            history_context=history_context
+            history_context=history_context,
+            extra="\n".join(x for x in extra if x)
         )
 
         if self.provider == "openai_compatible":
@@ -769,12 +954,22 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name)
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
-        if text and not text.startswith("[relieved] 喵呜！"):
-            said = strip_intent(text)
+        # What is on the screen can only add to what she has seen, never to what the user told her
+        text, seen = self.long_memory.take_seen(text, process_name, window_title)
+        for what in seen:
+            self.logger.memory(f"看到并记下：{what}")
+        if silence != "never" and speech_style.split_silent(text)[0]:
+            return text                         # nothing said: nothing to remember
+        if speech_style.is_failure(text):
+            return text                         # not something she said, so not remembered either
+        text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt, taught)
+        if text:
+            self.long_memory.mentioned(note, text)
+            said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
@@ -786,33 +981,55 @@ class GeminiCritiqueEngine:
         window_title: str,
         process_name: str,
         user_comment: str,
-        image_b64: Optional[str] = None
+        image_b64: Optional[str] = None,
+        reply_to: str = "",
+        want: Optional[desktop_want.Want] = None,
+        may_click: bool = False,
+        may_danmu: bool = False,
+        desktop=(),
+        system: tuple = ()
     ) -> str:
+        """reply_to: her line the user is answering; it may belong to another window's history.
+        want: what she said she would like to open. may_click: she may ask for a click this time.
+        may_danmu: she may propose a bullet comment. desktop: the things there that she may open.
+        system: (list, state) of what she may do to the computer itself."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return f"[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"
 
-        catchphrases = self.config_mgr.get("catchphrases", ["喵~", "喵？！", "哼~", "盯——"])
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
+        taught = self.long_memory.persona_words()
 
         self.context_memory.record_user_comment(scene, window_title, user_comment)
         history_context = self.context_memory.get_recent_context(scene, window_title, max_items=8)
-        self.logger.memory(f"主人在气泡吐槽: \"{user_comment}\" (上下文记忆 {len(history_context)} 条)")
+        self.logger.memory(f"主人在气泡吐槽: \"{without_secrets(user_comment)}\" (上下文记忆 {len(history_context)} 条)")
 
-        sys_prompt = get_system_prompt(pet_name, catchphrases, custom_prompt, persona_style=persona_style)
+        sys_prompt = self._persona_prompt(pet_name)
         profile_snippet = self.user_profile.get_prompt_snippet()
         if profile_snippet:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
-        sys_prompt = self._append_dev_agent_prompt(sys_prompt)
+        sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64))
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
+        recent = speech_style.pet_lines(self.context_memory.history)
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
             user_comment=user_comment,
             pet_name=pet_name,
             persona_style=persona_style,
-            history_context=history_context
+            history_context=history_context,
+            extra="\n".join(x for x in (
+                speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False, keep=taught),
+                self._reply_prompt(),
+                self._watching_prompt(window_title),
+                desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
+                desktop_want.desktop_prompt(desktop, want),
+                desktop_want.system_prompt(*system) if system else "",
+                desktop_want.HONEST_PROMPT,
+                self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
+                                              process=process_name, title=window_title)) if x),
+            reply_to=reply_to
         )
 
         if self.provider == "openai_compatible":
@@ -820,28 +1037,46 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name)
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
-        if text and not text.startswith("[relieved] 喵呜！"):
-            said = strip_intent(text)
+        text, kept, dropped = self.long_memory.take(text, persona=not (custom_prompt or "").strip())
+        for what in kept:
+            self.logger.memory(f"记住了：{what}")
+        for what in dropped:
+            self.logger.memory(f"忘掉了：{what}")
+        if speech_style.is_failure(text):
+            return text
+        text = self._vary(text, recent, custom_prompt, taught)
+        if text:
+            said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
         return text
 
-    def _call_antigravity(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
+    def _quick(self) -> bool:
+        return bool(self.config_mgr.get("antigravity_quick", True))
+
+    def expect_reply(self):
+        """The user is about to say something: get ready, so that the answer comes sooner."""
+        if self.provider == "antigravity":
+            self.antigravity_helper.warm(self.model or DEFAULT_AGY_MODEL, self._quick())
+
+    def _call_antigravity(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str,
+                          quick: bool = False) -> str:
         try:
             text = self.antigravity_helper.chat(
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
                 image_b64=image_b64,
-                model=self.model or "gemini-3.8-flash-high",
-                timeout=max(self.timeout, 60)
+                model=self.model or DEFAULT_AGY_MODEL,
+                timeout=max(self.timeout, 60),
+                quick=quick
             )
             if text:
-                text = text.replace('"', '').replace('“', '').replace('”', '').strip()
+                text = _tidy(text)
                 try:
                     from brain.token_tracker import TokenTracker
                     est_in = int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0)
@@ -850,7 +1085,7 @@ class GeminiCritiqueEngine:
                 except Exception:
                     pass
                 return text
-            return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+            return self._nothing_said("Antigravity 返回了空内容")
         except Exception as e:
             print(f"[AntigravityEngine] Request failed: {e}", flush=True)
             self.logger.error(f"Antigravity 订阅通道调用异常: {e}")
@@ -866,6 +1101,29 @@ class GeminiCritiqueEngine:
             self.logger.info(f"[Token] 请求超时，已保守估算记录输入约 {est_prompt} tokens")
         except Exception:
             pass
+
+    def _nothing_said(self, why: str) -> str:
+        """The model answered without a line. She says so, and the log says why."""
+        self.logger.warning(f"模型 {self.model} 这次没有给出台词：{why}")
+        return "[relieved] 喵呜！这次想了半天，话没说出来喵…原因写在日志里了~"
+
+    def _read_gemini(self, result: dict, sys_prompt: str, user_prompt: str, image_b64: Optional[str],
+                     model: str, provider: str) -> str:
+        """Her line out of a generateContent answer; what it used is counted either way."""
+        candidates = result.get("candidates") or [{}]
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
+        text = _tidy(text)
+        try:
+            from brain.token_tracker import TokenTracker
+            um = result.get("usageMetadata") or {}
+            pin = um.get("promptTokenCount") or (int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0))
+            # Thinking is billed as output
+            pout = (um.get("candidatesTokenCount") or int(len(text) * 0.8)) + (um.get("thoughtsTokenCount") or 0)
+            TokenTracker().record(pin, pout, model, provider, self.config_mgr.config)
+        except Exception:
+            pass
+        return text or self._nothing_said(_why_empty(result))
 
     def _call_gemini_native(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
         model = self.model
@@ -884,16 +1142,6 @@ class GeminiCritiqueEngine:
             })
         parts.append({"text": user_prompt})
 
-        gen_config = {
-            "temperature": float(self.config_mgr.get("temperature", 0.88)),
-            "maxOutputTokens": 2048
-        }
-        # Flash / 3.8 / 2.5: set thinkingBudget to 0 for instant desk pet responses without truncating tokens
-        if "flash" in model.lower() or "2.5" in model or "3.8" in model:
-            gen_config["thinkingConfig"] = {
-                "thinkingBudget": 0
-            }
-
         payload = {
             "contents": [
                 {
@@ -906,7 +1154,7 @@ class GeminiCritiqueEngine:
                     {"text": sys_prompt}
                 ]
             },
-            "generationConfig": gen_config
+            "generationConfig": _gemini_config(model, float(self.config_mgr.get("temperature", 0.88)))
         }
         headers = {
             "Content-Type": "application/json",
@@ -914,28 +1162,9 @@ class GeminiCritiqueEngine:
         }
 
         try:
-            resp = _post_busy_retry(url, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = _post_gemini(url, payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
-                result = resp.json()
-                candidates = result.get("candidates", [])
-                if candidates:
-                    content_parts = candidates[0].get("content", {}).get("parts", [])
-                    text_parts = [p.get("text", "") for p in content_parts if not p.get("thought") and p.get("text")]
-                    if not text_parts:
-                        text_parts = [p.get("text", "") for p in content_parts if p.get("text")]
-                    if text_parts:
-                        text = "".join(text_parts).strip()
-                        text = text.replace('"', '').replace('“', '').replace('”', '').strip()
-                        try:
-                            from brain.token_tracker import TokenTracker
-                            um = result.get("usageMetadata", {})
-                            pin = um.get("promptTokenCount") or (int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0))
-                            pout = um.get("candidatesTokenCount") or int(len(text) * 0.8)
-                            TokenTracker().record(pin, pout, model, "gemini", self.config_mgr.config)
-                        except Exception:
-                            pass
-                        return text
-                return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+                return self._read_gemini(resp.json(), sys_prompt, user_prompt, image_b64, model, "gemini")
             else:
                 print(f"[GeminiEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 if resp.status_code in BUSY_STATUS:
@@ -988,11 +1217,7 @@ class GeminiCritiqueEngine:
                     {"text": sys_prompt}
                 ]
             },
-            "generationConfig": {
-                "temperature": float(self.config_mgr.get("temperature", 0.88)),
-                "maxOutputTokens": 2048,
-                "thinkingConfig": {"thinkingBudget": 0} if "flash" in self.model.lower() else {}
-            }
+            "generationConfig": _gemini_config(self.model, float(self.config_mgr.get("temperature", 0.88)))
         }
         headers = {"Content-Type": "application/json"}
         if token:
@@ -1001,28 +1226,9 @@ class GeminiCritiqueEngine:
             headers["x-goog-api-key"] = auth_key
 
         try:
-            resp = _post_busy_retry(url, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = _post_gemini(url, payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
-                result = resp.json()
-                candidates = result.get("candidates", [])
-                if candidates:
-                    content_parts = candidates[0].get("content", {}).get("parts", [])
-                    text_parts = [p.get("text", "") for p in content_parts if not p.get("thought") and p.get("text")]
-                    if not text_parts:
-                        text_parts = [p.get("text", "") for p in content_parts if p.get("text")]
-                    if text_parts:
-                        text = "".join(text_parts).strip()
-                        text = text.replace('"', '').replace('“', '').replace('”', '').strip()
-                        try:
-                            from brain.token_tracker import TokenTracker
-                            um = result.get("usageMetadata", {})
-                            pin = um.get("promptTokenCount") or (int((len(sys_prompt) + len(user_prompt)) * 0.8) + (258 if image_b64 else 0))
-                            pout = um.get("candidatesTokenCount") or int(len(text) * 0.8)
-                            TokenTracker().record(pin, pout, self.model, "vertex", self.config_mgr.config)
-                        except Exception:
-                            pass
-                        return text
-                return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+                return self._read_gemini(resp.json(), sys_prompt, user_prompt, image_b64, self.model, "vertex")
             else:
                 print(f"[VertexEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 self.logger.error(f"Vertex AI API 错误 ({resp.status_code}): {resp.text[:180]}")
@@ -1076,7 +1282,7 @@ class GeminiCritiqueEngine:
             "model": self.model,
             "messages": messages,
             "temperature": float(self.config_mgr.get("temperature", 0.88)),
-            "max_tokens": 1500
+            "max_tokens": 4000 if getattr(_verbatim, "on", False) else 1500
         }
 
         try:
@@ -1085,8 +1291,8 @@ class GeminiCritiqueEngine:
                 result = resp.json()
                 choices = result.get("choices", [])
                 if choices:
-                    text = choices[0].get("message", {}).get("content", "").strip()
-                    text = text.replace('"', '').replace('“', '').replace('”', '').strip()
+                    text = ((choices[0].get("message") or {}).get("content") or "").strip()
+                    text = _tidy(text)
                     try:
                         from brain.token_tracker import TokenTracker
                         u = result.get("usage", {})
@@ -1095,8 +1301,8 @@ class GeminiCritiqueEngine:
                         TokenTracker().record(pin, pout, self.model, "openai_compatible", self.config_mgr.config)
                     except Exception:
                         pass
-                    return text
-                return f"[curious] 盯——主人当前的操作让本{pet_name}都陷入思考了喵..."
+                    return text or self._nothing_said(f"结束原因: {choices[0].get('finish_reason') or '没有说明原因'}")
+                return self._nothing_said("接口没有返回任何候选")
             else:
                 print(f"[OpenAIEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"

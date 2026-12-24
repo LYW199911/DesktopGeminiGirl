@@ -32,19 +32,34 @@ if getattr(sys, 'frozen', False):
         CONFIG_FILE = os.path.join(USER_DATA_DIR, "config.json")
         MEMORY_FILE = os.path.join(USER_DATA_DIR, "memory.json")
         USER_PROFILE_FILE = os.path.join(USER_DATA_DIR, "user_profile_skill.md")
+        ACTIVITY_DB = os.path.join(USER_DATA_DIR, "activity.db")
         TOKEN_USAGE_DIR = os.path.join(USER_DATA_DIR, "token_usage")
     else:
+        _win_data_dir = os.environ.get("HAGEMI_DATA_DIR", "").strip()
+        if _win_data_dir:
+            USER_DATA_DIR = os.path.abspath(_win_data_dir)
+            os.makedirs(USER_DATA_DIR, exist_ok=True)
+        else:
+            USER_DATA_DIR = APP_DIR
         CONFIG_FILE = os.path.join(APP_DIR, "config.json")
-        MEMORY_FILE = os.path.join(APP_DIR, "memory.json")
-        USER_PROFILE_FILE = os.path.join(APP_DIR, "user_profile_skill.md")
-        TOKEN_USAGE_DIR = os.path.join(APP_DIR, "token_usage")
+        MEMORY_FILE = os.path.join(USER_DATA_DIR, "memory.json")
+        USER_PROFILE_FILE = os.path.join(USER_DATA_DIR, "user_profile_skill.md")
+        ACTIVITY_DB = os.path.join(USER_DATA_DIR, "activity.db")
+        TOKEN_USAGE_DIR = os.path.join(USER_DATA_DIR, "token_usage")
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+    _win_data_dir = os.environ.get("HAGEMI_DATA_DIR", "").strip() if IS_WIN else ""
+    if _win_data_dir:
+        USER_DATA_DIR = os.path.abspath(_win_data_dir)
+        os.makedirs(USER_DATA_DIR, exist_ok=True)
+    else:
+        USER_DATA_DIR = BASE_DIR
     CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
-    MEMORY_FILE = os.path.join(BASE_DIR, "memory.json")
-    USER_PROFILE_FILE = os.path.join(BASE_DIR, "user_profile_skill.md")
-    TOKEN_USAGE_DIR = os.path.join(BASE_DIR, "token_usage")
+    MEMORY_FILE = os.path.join(USER_DATA_DIR, "memory.json")
+    USER_PROFILE_FILE = os.path.join(USER_DATA_DIR, "user_profile_skill.md")
+    ACTIVITY_DB = os.path.join(USER_DATA_DIR, "activity.db")
+    TOKEN_USAGE_DIR = os.path.join(USER_DATA_DIR, "token_usage")
 
 ICON_PATH = os.path.join(ASSETS_DIR, "app_icon.ico")
 if IS_MAC:

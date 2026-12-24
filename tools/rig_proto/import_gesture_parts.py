@@ -7,6 +7,8 @@ away from the outside up to the part's own dark ink line, so the edge follows th
 
     python tools/rig_proto/import_gesture_parts.py [--preview out.png]
 
+Run import_face_parts.py afterwards: it adds the mood faces to the pack this rebuilds.
+
 Needs numpy + Pillow + PyQt6 (the armless figure used for comparison is drawn by the rig itself).
 """
 import json

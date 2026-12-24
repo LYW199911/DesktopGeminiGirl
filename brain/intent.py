@@ -13,6 +13,8 @@ import re
 import time
 from typing import Optional
 
+from .emotions import TAGS
+
 SPOTS = {
     "stay": "原地不动",
     "near": "走到 look 指的那个位置旁边（必须同时给 look）",
@@ -106,6 +108,8 @@ def intent_prompt(with_screenshot: bool, can_walk: bool, can_fly: bool, window_f
         acts.insert(acts.index("shy") + 1, "point")
     if can_push:
         acts.insert(4, "push")
+    if not (can_walk or can_fly):               # 「禁止移动」: only what she can do where she is
+        acts = [a for a in acts if a not in ("peek", "push")]
     lines = [
         "【桌面行动意图（可选）】",
         "你在桌面上有一个可以走动的身体。说完这句话后你想看哪里、去哪里、做什么，由你自己决定，"
@@ -159,7 +163,7 @@ def idle_think_prompt(ctx: dict, pet_name: str) -> str:
 
 没有人叫你，这是你自己的时间。按你的性格决定接下来想做什么：
 1. 必须在回复里给出一个 [INTENT: go=位置; do=动作] 标签（这次没有截图，不要给 look）。
-2. 大多数时候安静地自己玩，只输出标签就好；偶尔（大约四次里一次）想跟主人说话时，在标签前面写一句不超过 20 字的话，开头带情绪标签（[curious]/[confident]/[relieved]/[shocked]）。
+2. 大多数时候安静地自己玩，只输出标签就好；偶尔（大约四次里一次）想跟主人说话时，在标签前面写一句不超过 20 字的话，开头带情绪标签（{TAGS}）。
 3. 主人很久没动时可以去坐着、躲起来、或者凑过去；深夜可以劝主人睡觉；不要重复最近说过的话。"""
 
 
