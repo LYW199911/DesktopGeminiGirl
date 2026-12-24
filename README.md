@@ -123,7 +123,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
   - **支持自定义语音模型 / 本地克隆 API**：支持接入 OpenAI 兼容的 `/v1/audio/speech` 语音合成接口（如本地 **GPT-SoVITS**、**CosyVoice**、**Fish Audio** 等声音克隆项目），随心为桌宠赋予你的专属角色音色！
   - 支持随时快捷键一键静音。
 - **现代化独立 GUI 控制台与系统托盘**：
-  - 精简的设置中心：页面上只放常用的选项，不常用的在 `config.json` 里（见下方「只在配置文件里的选项」）；
+  - 精简的设置中心：页面上只放常用的选项，不常用的在「通用」→「更多选项」里；
   - 跨平台开机自启（Windows 注册表 `Run` 项 / macOS `LaunchAgent` 用户守护项）；
   - 随 Antigravity 启动（Windows，设置中心 →「通用」→「跟着 Antigravity 启动」）；
   - 托盘小图标双击唤出、桌宠右键菜单。
@@ -200,9 +200,9 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
      - **OpenRouter / OpenAI 兼容接口**：填入 URL 与 Key。
    - 点击【测试连接】并保存即可！
 
-### 只在配置文件里的选项
+### 更多选项
 
-设置中心 →「通用」→「配置文件」可以打开 `config.json`。改完保存文件，再点设置中心右下角的「保存并立即生效」。
+这些不常用的选项在 设置中心 →「通用」→「更多选项」里直接改。也可以改 `config.json`，名字如下：
 
 | 名字 | 默认 | 作用 |
 | - | - | - |

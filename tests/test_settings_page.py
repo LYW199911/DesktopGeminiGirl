@@ -173,15 +173,65 @@ class Page(unittest.TestCase):
         with open(os.path.join(os.path.dirname(self.file), "config.broken.json"), encoding="utf-8") as f:
             self.assertIn("90,,", f.read())
 
-    def test_hidden_options_are_listed_and_real(self):
-        from ui.settings_window import FILE_ONLY
-        w = self.window()
-        for key in FILE_ONLY:
-            self.assertIn(key, cm.DEFAULT_CONFIG)
-        self.assertEqual(set(FILE_ONLY) & set(w._values()), {"window_interaction_enabled", "window_carry_enabled"})
+    def more(self, w, act):
+        """Opens 更多选项, lets `act` use it, and returns the settings announced as applied."""
+        from ui.options_dialog import OptionsDialog
+        applied = []
+        w.settings_applied.connect(lambda: applied.append(1))
+
+        def use(d):
+            act(d)
+            return d.result()
+        with mock.patch.object(OptionsDialog, "exec", use):
+            w._open_more_options()
+        return len(applied)
+
+    def test_more_options_are_real_and_listed(self):
+        from ui.options_dialog import OptionsDialog
+        d = OptionsDialog(self.window().config_mgr)
+        self.addCleanup(d.deleteLater)
+        self.assertEqual(d.values(), {k: cm.DEFAULT_CONFIG[k] for k in d.controls})
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8") as f:
             readme = f.read()
-        self.assertEqual([k for k in FILE_ONLY if f"`{k}`" not in readme], [])
+        self.assertEqual([k for k in d.controls if f"`{k}`" not in readme], [])
+
+    def test_more_options_each_saves_itself(self):
+        from ui.options_dialog import OptionsDialog
+        for key in OptionsDialog(self.window().config_mgr).controls:
+            w = self.window(api_timeout=500, bubble_duration=2.5)         # by hand, outside the sliders
+            before = self.disk()
+
+            def act(d):
+                c = d.controls[key]
+                if hasattr(c, "setChecked"):
+                    c.setChecked(not c.isChecked())
+                elif hasattr(c, "setCurrentIndex"):
+                    c.setCurrentIndex(c.count() - 1)
+                elif hasattr(c, "setValue"):
+                    c.setValue(c.minimum() + 1)
+                else:
+                    c.setText(" other ")
+                d.save()
+            self.assertEqual(self.more(w, act), 1, key)
+            after = self.disk()
+            self.assertEqual({k for k in after if after[k] != before[k]}, {key})
+            w.save_and_apply()                          # the page behind it changes nothing back
+            self.assertEqual(self.disk(), after, key)
+
+    def test_more_options_cancel_defaults_and_unsaved_pages(self):
+        w = self.window(gravity_mode="anti", api_timeout=90)
+        w.input_name.setText("小哈")
+        before = self.disk()
+        self.assertEqual(self.more(w, lambda d: (d.controls["comment_on_games"].setChecked(False), d.reject())), 0)
+        self.assertEqual(self.more(w, lambda d: d.save()), 0)
+        self.assertEqual(self.disk(), before)
+        from ui.options_dialog import DEFAULT_CONFIG
+        self.more(w, lambda d: (d.show_values(DEFAULT_CONFIG), d.save()))
+        self.assertEqual((self.disk()["gravity_mode"], self.disk()["api_timeout"]), ("normal", 35))
+        self.assertEqual(w.input_name.text(), "小哈")      # typed on the page, not saved yet
+        self.assertEqual(self.disk()["pet_name"], before["pet_name"])
+        w.save_and_apply()
+        self.assertEqual((self.disk()["pet_name"], self.disk()["gravity_mode"]), ("小哈", "normal"))
 
     def test_rows_fit_the_choice(self):
         w = self.window()
