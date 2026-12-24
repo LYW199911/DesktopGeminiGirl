@@ -1,4 +1,3 @@
-import html
 import json
 import os
 import shutil
@@ -21,25 +20,6 @@ from .memory_dialog import EVERYTHING_CONSENT
 from .settings_kit import SIDE, STYLE, Card, Combo, Switch, button, hint_label, page, TitleBar
 
 DEFAULT_CATCHPHRASES = ("喵~", "喵？！", "哼~", "盯——")
-# Rarely changed: these have no control here and are changed in config.json (also listed in the README)
-FILE_ONLY = {
-    "api_timeout": "AI 最多等多少秒",
-    "token_price_currency": "自己填单价时的货币：USD 或 CNY",
-    "comment_on_games": "玩游戏时主动点评",
-    "comment_on_videos": "看视频和直播时主动点评",
-    "comment_on_work": "工作、写代码时主动点评",
-    "bubble_duration": "气泡停留几秒",
-    "gravity_mode": "重力：normal 或 anti（右键菜单也能改）",
-    "ai_intent_enabled": "让 AI 决定她看哪里、做什么动作",
-    "ai_idle_think_minutes": "没人理她时，隔几分钟想一次",
-    "window_interaction_enabled": "站在窗口上、贴边偷看",
-    "window_carry_enabled": "扛着窗口跑、推窗口",
-    "auto_update_mode": "有新版本时：download_prompt、notify_only 或 download_and_install",
-    "dynamic_fps": "动态立绘的帧率，8 到 24",
-    "dynamic_low_memory_mode": "省内存（12 帧）；关掉更顺滑",
-    "gemini_tts_model": "Gemini 语音的模型",
-    "hachimic_url": "HachiMic 的地址",
-}
 
 PERSONA_PRESETS = {
     "元气毒舌 (默认)": {
@@ -103,7 +83,7 @@ class _NoWheelFilter(QObject):
 
 
 class SettingsWindow(QMainWindow):
-    """Only what people really change. Everything else keeps its value in config.json (listed in the README):
+    """Only what people really change. The rest is in options_dialog.py:
     saving writes just the values that were changed here, so what was set by hand there stays."""
     settings_applied = pyqtSignal()
     appearance_preview = pyqtSignal(int, int, int)
@@ -521,34 +501,28 @@ class SettingsWindow(QMainWindow):
         lay.addWidget(c)
 
         c = Card("更多选项")
-        c.row("配置文件", button("有哪些…", self._show_file_only), button("打开", self._open_config_file),
-              hint="不常用的选项都在 config.json 里。改完保存文件，再点右下角的保存。")
+        c.row("不常用的选项", button("打开…", self._open_more_options), hint="气泡停留多久、哪些场合主动说话、重力、帧率、更新方式等。")
         lay.addWidget(c)
         lay.addStretch()
         return outside
 
-    def _show_file_only(self):
-        msg = QMessageBox(self)
-        msg.setWindowTitle("只在 config.json 里的选项")
-        msg.setTextFormat(Qt.TextFormat.RichText)
-        rows = "".join(f"<tr><td style='color:#ff8fb3; padding:3px 18px 3px 0'>{k}</td><td style='padding:3px 18px 3px 0; white-space:nowrap'>"
-                       f"{html.escape(json.dumps(self.config_mgr.get(k), ensure_ascii=False))}</td><td style='padding:3px 0; white-space:nowrap'>{what}</td></tr>"
-                       for k, what in FILE_ONLY.items())
-        msg.setText(f"<table>{rows}</table><p>中间是现在的值。文件里还有你的 API Key，不要发给别人。</p>")
-        msg.exec()
-
-    def _open_config_file(self):
-        from config_manager import CONFIG_FILE
-        if not os.path.exists(CONFIG_FILE):
-            self.config_mgr.save()
-        import subprocess
-        try:
-            if sys.platform == "win32":             # many PCs have no program for .json
-                subprocess.Popen(["notepad.exe", CONFIG_FILE])
-            else:
-                subprocess.Popen(["open", "-t", CONFIG_FILE] if sys.platform == "darwin" else ["xdg-open", CONFIG_FILE])
-        except OSError as e:
-            QMessageBox.warning(self, "打开失败", f"打不开配置文件：{e}\n\n位置：{CONFIG_FILE}")
+    def _open_more_options(self):
+        from .options_dialog import OptionsDialog
+        self.config_mgr.take_edits()
+        d = OptionsDialog(self.config_mgr, self)
+        for w in d.findChildren((QSlider, QComboBox)):
+            w.installEventFilter(self._no_wheel_filter)
+        if not d.exec() or not d.changed:
+            return
+        # What is changed on the pages and not saved yet stays as it is
+        both = ("window_interaction_enabled", "window_carry_enabled")
+        if any(k in d.changed for k in both):
+            self.chk_window_play.setChecked(any(self.config_mgr.get(k, False) for k in both))
+            self._as_loaded.update({k: self._values()[k] for k in both})
+        self.settings_applied.emit()
+        self._sync_look()
+        self._show_price()
+        self.logger.info("用户在「更多选项」里改了设置，已经生效。")
 
     # ==========================
     # 日志
@@ -782,7 +756,7 @@ class SettingsWindow(QMainWindow):
             "dev_desktop_agent_enabled": self.chk_dev_agent_enabled.isChecked() and self._dev_disclaimer_accepted,
             "dev_agent_disclaimer_accepted": self._dev_disclaimer_accepted,
             "dev_agent_permission_level": self.combo_dev_permission.currentData(),
-            "window_interaction_enabled": self.chk_window_play.isChecked(),     # one switch for both; either alone: config.json
+            "window_interaction_enabled": self.chk_window_play.isChecked(),     # one switch for both; either alone: 更多选项
             "window_carry_enabled": self.chk_window_play.isChecked(),
             "code_folder": self.input_code_folder.text(),
 
