@@ -1,16 +1,54 @@
 """The look of the settings center: cards made of rows, with the control column at the same place on every page."""
 from __future__ import annotations
 
+import ctypes
+import sys
 from typing import Callable
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea,
                              QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
 PAGE_W = 780            # the page keeps this width in a wider window
 CONTROL_W = 390         # the right-hand column, where every control ends at the same line
 PINK, LINE, MUTED = "#ff4e88", "#332b4f", "#a49cb8"
+
+SIDE, BACK = "#130f22", "#18142a"
+
+
+def tint_title_bar(window: QWidget, color: str = BACK) -> bool:
+    """The system's title bar in the colour of the window (Windows 11; just dark on Windows 10)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        c = QColor(color)
+        put = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        ok = False
+        for attr, value in ((20, 1), (35, c.red() | c.green() << 8 | c.blue() << 16), (36, 0xF6E8EC)):   # dark, bar, text (BGR)
+            v = ctypes.c_int(value)
+            ok = put(ctypes.c_void_p(int(window.winId())), attr, ctypes.byref(v), ctypes.sizeof(v)) == 0 or ok
+        return ok
+    except (AttributeError, OSError):
+        return False
+
+
+class TitleBar(QObject):
+    """Keeps the title bar of `window`, and of the boxes that open over it, in their own dark colour."""
+
+    def __init__(self, window: QWidget, color: str = BACK):
+        super().__init__(window)
+        self.window, self.color = window, color
+        window.installEventFilter(self)
+
+    def eventFilter(self, o, e):
+        if e.type() == QEvent.Type.Show and isinstance(o, QWidget) and o.isWindow():
+            tint_title_bar(o, self.color if o is self.window else BACK)
+        elif e.type() == QEvent.Type.ChildPolished and isinstance(e.child(), QDialog) and not isinstance(e.child(), QFileDialog):
+            e.child().removeEventFilter(self)
+            e.child().installEventFilter(self)
+        return False
+
 
 STYLE = """
 QMainWindow, QDialog, QMessageBox { background-color: #18142a; }

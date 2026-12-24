@@ -253,6 +253,20 @@ class Controller(unittest.TestCase):
         self.assertEqual(len(c.tasks), 2)
         self.assertTrue(all(k["auto"] for k in c.tasks))
 
+    def test_no_picture_of_the_file_with_the_keys(self):
+        c = self.make()
+        info = {"scene": "general", "title": "config.json - Notepad", "process": "notepad.exe", "rect": None, "is_self": False}
+        shots = []
+        with mock.patch.object(self.main, "get_foreground_window_info", lambda: info), \
+                mock.patch.object(self.main, "last_input_idle_seconds", lambda: 0), \
+                mock.patch.object(self.main, "capture_screen_jpeg", lambda **k: shots.append(k)):
+            self.C._check_desktop_state(c)
+            self.assertIn("API Key", c.paused[-1])
+            for auto in (True, False):
+                self.C._start_critique_task(c, info["scene"], info["title"], info["process"], auto=auto)
+        self.assertEqual((c.tasks, shots, c.asked, c._is_analyzing), ([], [], [], False))
+        self.assertEqual(len(c.said), 1)            # only when the user asked does she say why
+
     def test_silent_shows_nothing_but_releases_her(self):
         c = self.make("[SILENT] [INTENT: do=read]")
         self.run_task(c, auto=True)

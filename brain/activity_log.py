@@ -95,10 +95,20 @@ def app_name(process: str) -> str:
     return _APP_NAMES.get(stem, stem or "未知")
 
 
+_KEY_FILE = re.compile(r"(?<![\w.-])config(?:\.broken)?\.json(?![\w.-])", re.I)
+_KEY_FILE_BARE = re.compile(r"\W*config(?:\.broken)?(?:\.json)?\s*[-—–]", re.I)      # Explorer hides ".json" for some
+
+
+def shows_keys(process: str, title: str) -> bool:
+    """config.json is open: the API keys stand in it, so no picture of it may leave the computer."""
+    return bool(_KEY_FILE.search(title or "")
+                or process_stem(process) in ("notepad", "textedit") and _KEY_FILE_BARE.match((title or "") + " -"))
+
+
 def is_private(process: str, title: str, blocklist: Optional[List[str]] = None) -> bool:
     """Windows that must never be written down."""
     stem = process_stem(process)
-    if stem in PRIVATE_PROCESSES:
+    if stem in PRIVATE_PROCESSES or shows_keys(process, title):
         return True
     low = (title or "").lower()
     if any(w in low for w in PRIVATE_TITLE_WORDS) or PRIVATE_TITLE_RE.search(low):

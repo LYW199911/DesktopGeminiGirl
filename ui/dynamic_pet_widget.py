@@ -18,6 +18,7 @@ from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
+from ui.settings_kit import TitleBar
 from ui.pet_gravity import GravityMixin, JET_KEYS, MODE_TITLES
 
 DYNAMIC_ACTIONS_DIR = os.path.join(ASSETS_DIR, "dynamic_actions")
@@ -509,6 +510,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             old.close()
         dlg = PaletteDialog(self.config_mgr.get("pet_palette", {}), self.preview_palette, self.set_palette)
         self._palette_dialog = dlg
+        TitleBar(dlg)
         dlg.show()
         dlg.raise_()
         dlg.activateWindow()
