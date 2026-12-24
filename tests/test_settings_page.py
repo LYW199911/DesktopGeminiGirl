@@ -54,6 +54,30 @@ class Page(unittest.TestCase):
         self.addCleanup(w.deleteLater)
         return w
 
+    def test_nothing_pops_up_while_the_window_is_built(self):
+        """A widget shown before it has its place in the window is a little window of its own on the screen."""
+        from PyQt6.QtCore import QEvent, QObject
+        from PyQt6.QtWidgets import QWidget
+        shown = []
+
+        class Watch(QObject):
+            def eventFilter(self, o, e):
+                if e.type() == QEvent.Type.Show and isinstance(o, QWidget) and o.isWindow():
+                    shown.append((type(o).__name__, o.text() if hasattr(o, "text") else ""))
+                return False
+        watch = Watch()
+        self.app.installEventFilter(watch)
+        self.addCleanup(self.app.removeEventFilter, watch)
+        for provider, mode, engine in (("gemini", "dynamic", "hachimic"), ("vertex", "static", "edge_tts"),
+                                       ("antigravity", "dynamic", "openai_tts"), ("openai_compatible", "static", "edge_tts")):
+            w = self.window(api_provider=provider, pet_mode=mode, tts_engine=engine)
+            self.assertEqual(shown, [], provider)
+            w.show()
+            self.app.processEvents()
+            self.assertEqual([n for n, _ in shown], ["SettingsWindow"], provider)
+            w.hide()
+            shown.clear()
+
     def disk(self):
         with open(self.file, encoding="utf-8") as f:
             return json.load(f)

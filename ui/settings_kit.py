@@ -182,7 +182,8 @@ class Row(QWidget):
         left.setSpacing(3)
         self.label = QLabel(title)
         self.hint = hint_label(hint)
-        self.hint.setVisible(bool(hint))
+        if not hint:
+            self.hint.hide()        # (never show it here: without a parent yet, it would pop up as a window)
         left.addStretch()
         left.addWidget(self.label)
         left.addWidget(self.hint)
