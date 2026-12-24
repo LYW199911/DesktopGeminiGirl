@@ -18,7 +18,7 @@ from app_paths import ASSETS_DIR
 from version import VERSION
 from .img_utils import remove_white_background
 from .memory_dialog import EVERYTHING_CONSENT
-from .settings_kit import STYLE, Card, Combo, Switch, button, hint_label, page
+from .settings_kit import SIDE, STYLE, Card, Combo, Switch, button, hint_label, page, TitleBar
 
 DEFAULT_CATCHPHRASES = ("喵~", "喵？！", "哼~", "盯——")
 # Rarely changed: these have no control here and are changed in config.json (also listed in the README)
@@ -130,6 +130,7 @@ class SettingsWindow(QMainWindow):
             self.setWindowIcon(QIcon(icon_path))
 
         self._init_ui()
+        TitleBar(self, SIDE)
         self._models_fetched.connect(self._on_models_fetched)
         self._balance_fetched.connect(self._on_balance_fetched)
         self._price_found.connect(self._show_price)

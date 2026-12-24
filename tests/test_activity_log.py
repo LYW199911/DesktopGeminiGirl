@@ -6,7 +6,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from brain.activity_log import ActivityLog, clean_title, is_private, format_duration, period_start  # noqa: E402
+from brain.activity_log import ActivityLog, clean_title, is_private, format_duration, period_start, shows_keys  # noqa: E402
 
 
 def info(title, process="chrome.exe", scene="video", is_self=False):
@@ -58,6 +58,30 @@ class Private(unittest.TestCase):
     def test_mac_private_apps(self):
         for proc in ("Keychain Access", "钥匙串访问", "Mail", "Microsoft Outlook", "loginwindow"):
             self.assertTrue(is_private(proc, "anything"), proc)
+
+
+class KeyFile(unittest.TestCase):
+    def test_config_file(self):
+        for process, title in (("notepad.exe", "config.json - Notepad"), ("notepad.exe", "*config.json - 记事本"),
+                               ("Notepad.exe", "config - Notepad"), ("Code.exe", "● config.json - Ha-Gemi - Visual Studio Code"),
+                               ("notepad++.exe", "D:\\Ha-Gemi\\config.json - Notepad++"), ("TextEdit", "config.json"),
+                               ("notepad.exe", "config.broken.json - Notepad")):
+            self.assertTrue(shows_keys(process, title) and is_private(process, title), title)
+        for process, title in (("Code.exe", "tsconfig.json - app - Visual Studio Code"), ("notepad.exe", "configuration notes - Notepad"),
+                               ("chrome.exe", "config - Google Search"), ("notepad.exe", "todo.txt - Notepad"), ("", "")):
+            self.assertFalse(shows_keys(process, title), title)
+
+
+class Scenes(unittest.TestCase):
+    def test_video_words(self):
+        from perception.window_tracker import classify_scene
+        for title in ("LIVE: finals", "Frieren EP12", "Frieren ep. 3", "Dark S01E02", "Lofi - YouTube", "葬送的芙莉莲 第12集", "第 3 话", "某剧 全24集",
+                      "Season 2 trailer", "【直播】打游戏"):
+            self.assertEqual(classify_scene("chrome.exe", title), "video", title)
+        for process, title, scene in (("notepad.exe", "todo.txt - Notepad", "general"), ("claude.exe", "Live2D 待机动画集成 - Claude", "general"),
+                                      ("winword.exe", "第二季度 report.docx", "general"), ("code.exe", "deploy.py - x", "work"),
+                                      ("excel.exe", "数据集.xlsx", "general"), ("chrome.exe", "Delivery - step 3", "general")):
+            self.assertEqual(classify_scene(process, title), scene, title)
 
 
 class MacNames(unittest.TestCase):

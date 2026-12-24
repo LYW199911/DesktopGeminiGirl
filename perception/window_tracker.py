@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import subprocess
 from typing import Tuple, Dict, Any, Optional
@@ -45,9 +46,11 @@ VIDEO_PROCESS_NAMES = [
 VIDEO_TITLE_KEYWORDS = [
     "哔哩哔哩", "bilibili", "youtube", "腾讯视频", "爱奇艺", "优酷",
     "douyin", "抖音", "tiktok", "twitch", "acfun", "niconico",
-    "直播", "live", "电影", "动漫", "剧场版", "ep", "第", "集", "season",
+    "直播", "电影", "动漫", "剧场版",
     "番剧", "录播", "up主", "up:"
 ]
+# Whole words only: "Notepad" is no episode, "Live2D" no live stream
+VIDEO_TITLE_RE = re.compile(r"(?<![a-z0-9])(?:live|season|ep\.?\s?\d+|s\d+e\d+)(?![a-z0-9])|第\s*[0-9一二三四五六七八九十百]+\s*(?:[集话話期]|季(?!度))|全\s*\d+\s*集")
 
 DEV_PROCESS_KEYWORDS = [
     "code.exe", "devenv.exe", "pycharm64.exe", "idea64.exe", "clion64.exe", "cursor.exe", "sublime_text.exe",
@@ -232,6 +235,8 @@ def classify_scene(process_name: str, title: str) -> str:
     for kw in VIDEO_TITLE_KEYWORDS:
         if kw in t_lower:
             return "video"
+    if VIDEO_TITLE_RE.search(t_lower):
+        return "video"
 
     # 2. Game Check
     for kw in GAME_PROCESS_KEYWORDS:

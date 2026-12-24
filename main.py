@@ -42,7 +42,7 @@ from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
 from brain import code_ideas, desktop_want
-from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem
+from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
 from brain.speech_style import split_silent
@@ -53,6 +53,7 @@ from ui.pet_widget import DesktopPetWidget
 from ui.dynamic_pet_widget import DynamicDesktopPetWidget
 from ui.screen_pointer_overlay import ScreenPointerOverlay
 from ui.tray_icon import DesktopPetTray
+from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import code_idea_dialog
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
@@ -715,6 +716,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         try:
             from ui.qq_group_dialog import QQGroupPopupDialog
             self._qq_popup = QQGroupPopupDialog(config_mgr=self.config_mgr)
+            TitleBar(self._qq_popup)
             self._qq_popup.show()
             self._qq_popup.raise_()
         except Exception as e:
@@ -736,6 +738,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                             preloaded_data=data,
                             update_mode=update_mode,
                         )
+                        TitleBar(self._startup_update_dlg)
                         self._startup_update_dlg.show()
                         self._startup_update_dlg.raise_()
                     except Exception as e:
@@ -867,6 +870,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if not title:
             self._note_auto_pause("读不到前台窗口（可能锁屏、电脑休眠或屏幕关闭）")
             return
+        if shows_keys(proc, title):
+            self._note_auto_pause("配置文件开着，里面有 API Key，她不看")
+            return
         switch, label = self.SCENE_SWITCHES.get(scene, (None, ""))
         if switch and not bool(self.config_mgr.get(switch, True)):
             self._note_auto_pause(f"设置里关掉了「{label}」")
@@ -933,10 +939,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return
         ctx = self._pending_focus_ctx
         self._pending_focus_ctx = None
-        if ctx:
+        info = get_foreground_window_info()
+        if ctx and not shows_keys(info.get("process", ""), info.get("title", "")):     # (opened while she was on her way)
             scene, title, proc = ctx
         else:
-            info = get_foreground_window_info()
             scene = info.get("scene", "general")
             title = info.get("title", "")
             proc = info.get("process", "")
@@ -966,6 +972,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """force: do not count it for the cooldown (already counted, or asked for by the user).
         auto: her own idea, so she may also decide that there is nothing to say.
         opened: what she has just clicked on."""
+        if shows_keys(proc, title):
+            self.logger.info("配置文件开着，里面有 API Key，这次不截图。")
+            if not auto:
+                self.critique_ready.emit("[guilty] 这个文件里有你的 API Key，本喵把眼睛捂上，不看喵！")
+            return
         self._is_analyzing = True
         self._auto_task = auto
         self._analyze_seq += 1
