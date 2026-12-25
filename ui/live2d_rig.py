@@ -574,6 +574,7 @@ class HagemiRig:
         self._face_look = None
         self._face_k = 0.0
         self._face_talk = 0.0          # s for which speech keeps the mouth
+        self._face_brows = None        # {"L": [shape, how much], "R": ...} while the user's face moves the brows
         self._face_mouth = None        # [wide, aside] while the user's face moves the mouth
         self.eye_open = {"L": 1.0, "R": 1.0}   # per eye (canvas side), on top of `lid`
         self._pat_t = -1.0
@@ -1371,6 +1372,15 @@ class HagemiRig:
         ex = face.look if face else EXPRESSIONS.get(pz["expr"] or self.expression or self.mood, {})
         tgt = 1.0 if ex.get("iris") == "small" else 0.0
         self._iris_small_k += (tgt - self._iris_small_k) * (1.0 - math.exp(-(18.0 if tgt > self._iris_small_k else 6.0) * dt))
+        if face is None:
+            self._face_brows = None
+        else:
+            self._face_brows = self._face_brows or {"L": ["up", 0.0], "R": ["up", 0.0]}
+            for i, s_ in enumerate("LR" if self.facing_left else "RL"):
+                b, (shape, k) = self._face_brows[s_], face.brows[i]
+                if b[0] != shape and b[1] < 0.06:
+                    b[0] = shape
+                b[1] = _smooth(b[1], k if b[0] == shape else 0.0, 22.0, dt)     # back to rest before another shape
         full = ex.get("cheeks")                                 # True, or (left, right) on the screen
         for i, s_ in enumerate("LR" if self.facing_left else "RL"):
             up = full[i] if isinstance(full, tuple) else full
@@ -2587,6 +2597,14 @@ class HagemiRig:
         open_of = {s_: openness * self.eye_open[s_] for s_ in "LR"}
         lidded = {s_: open_of[s_] < 1.0 - 0.5 / LID_LEVELS for s_ in "LR"}
 
+        brows = self._face_brows if "brow_L_up" in parts else None
+
+        def face_brow(side):
+            """(drawing, transform, opacity) of a brow the user's face moves."""
+            shape, k = brows[side]
+            dy = {"up": 8.0 - 30.0 * k, "worry": 6.0 - 14.0 * k, "angry": -6.0 + 14.0 * k}[shape]
+            return "brow_%s_%s" % (side, shape), head_layer("brow", _move(0, dy)), min(1.0, max(0.0, k - 0.06) * 5.0)
+
         def overlay(pid):
             if pid == "blush":
                 level = max(happy, self.blush_level, expr.get("blush", 0.0))
@@ -2606,6 +2624,10 @@ class HagemiRig:
                     self._draw_smile_lid(painter, pid[4], head_layer("eye"), arc)
             elif pid.startswith("eye_") and ov_k > 0.0 and pid.endswith("_" + ov_name):
                 self._draw(painter, pid, head_layer("eye"), ov_k)
+            elif pid.startswith("brow_") and brows:
+                drawn, tf, k = face_brow(pid[5])
+                if drawn == pid:
+                    self._draw(painter, pid, tf, k)
             elif pid.startswith("brow_"):
                 if expr.get("brow") and pid.endswith("_" + expr["brow"]):
                     self._draw(painter, pid, head_layer("brow"))
@@ -2766,7 +2788,7 @@ class HagemiRig:
             elif pid.startswith("brow"):
                 if not expr.get("brow"):
                     lift = -3.0 * happy
-                    self._draw(painter, pid, head_layer("brow", _move(0, lift)))
+                    self._draw(painter, pid, head_layer("brow", _move(0, lift)), 1.0 - face_brow(pid[5])[2] if brows else 1.0)
             elif pid == "mouth_closed":
                 if gest_mouth:
                     self._draw(painter, "G:" + gest_mouth, head_layer("mouth", face_mouth() if by_face else None))
@@ -2787,7 +2809,11 @@ class HagemiRig:
                 self._draw(painter, pid, body)
         # Expression brows sit under the bangs; show them faintly through the hair as well
         # (the usual anime trick), otherwise worry / angry brows are hidden.
-        if expr.get("brow") and "bangs_front" in parts:
+        if brows and "bangs_front" in parts:
+            for side in ("R", "L"):
+                pid, tf, k = face_brow(side)
+                self._draw(painter, pid, tf, 0.9 * k)
+        elif expr.get("brow") and "bangs_front" in parts:
             for side in ("R", "L"):
                 pid = "brow_%s_%s" % (side, expr["brow"])
                 if pid in parts:

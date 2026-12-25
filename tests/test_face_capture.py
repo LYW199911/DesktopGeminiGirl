@@ -88,6 +88,19 @@ class Mapping(unittest.TestCase):
         self.assertGreater(face(MouthRight=0.5).aside, 0.5)
         self.assertLess(face(MouthRight=0.5, mirror=False).aside, -0.5)
 
+    def test_each_brow_by_itself(self):
+        rest = face().brows
+        self.assertEqual([k for _shape, k in rest], [0.0, 0.0])
+        (a, high), (_b, low) = face(BrowOuterUpLeft=0.6, BrowInnerUp=0.2).brows
+        self.assertEqual(a, "up")
+        self.assertGreater(high, 0.9)
+        self.assertLess(low, 0.1)
+        self.assertGreater(face(BrowOuterUpLeft=0.6, mirror=False).brows[1][1], 0.8)
+        little, more = (face(BrowOuterUpLeft=x, BrowOuterUpRight=x).brows[0][1] for x in (0.25, 0.45))
+        self.assertTrue(0.1 < little < more < 0.9, (little, more))
+        self.assertEqual(face(BrowOuterUpRight=0.7, BrowDownLeft=0.5).brows[0][0], "angry")
+        self.assertEqual(face(BrowInnerUp=0.7).brows[0][0], "worry")
+
     def test_one_cheek(self):
         self.assertEqual(face(CheekPuff=0.8).look["cheeks"], (True, True))
         self.assertEqual(face(CheekPuff=0.7, MouthRight=0.3).look["cheeks"], (True, False))     # the left one is full
@@ -198,13 +211,20 @@ class Rig(unittest.TestCase):
         return r
 
     def test_follows(self):
-        r = self.rig(ft.Face(yaw=1.0, roll=12.0, eyes=(0.0, 1.0), mouth=0.8, viseme="o", look={"brow": "up"}))
+        r = self.rig(ft.Face(yaw=1.0, roll=12.0, eyes=(0.0, 1.0), mouth=0.8, viseme="o", brows=(("up", 1.0), ("angry", 0.5))))
         self.assertGreater(r.hx, 0.8)
         self.assertGreater(r.roll.x, 9)
         self.assertLess(r.eye_open["R"], 0.05)      # her right eye is on the left of the screen
         self.assertGreater(r.eye_open["L"], 0.95)
         self.assertEqual(r.viseme, "o")
         self.assertGreater(r.mouth, 0.7)
+        (up, high), (down, low) = r._face_brows["R"], r._face_brows["L"]
+        self.assertEqual((up, down), ("up", "angry"))
+        self.assertGreater(high, 0.95)
+        self.assertAlmostEqual(low, 0.5, 1)
+        r.face = None
+        r.step(1 / 60)
+        self.assertIsNone(r._face_brows)
         self.assertLess(self.rig(ft.Face(eyes=(0.0, 1.0)), left=True).eye_open["L"], 0.05)
 
     def test_one_cheek_on_the_right_side(self):

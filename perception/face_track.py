@@ -32,7 +32,8 @@ class Face:
     viseme: str = "a"                   # shape of the open mouth
     wide: float = 0.0                   # -1 (lips pushed forward) .. 1 (drawn wide)
     aside: float = 0.0                  # -1..1, the mouth pulled to the right of the screen
-    look: dict = field(default_factory=dict)    # like an entry of EXPRESSIONS: brow, closed mouth, iris, eye,
+    brows: tuple = (("up", 0.0), ("up", 0.0))   # left and right on the screen: "up", "worry" or "angry", and how much
+    look: dict = field(default_factory=dict)    # like an entry of EXPRESSIONS: closed mouth, iris, eye,
                                                 # cheeks: False or (left, right) on the screen
     mood: str | None = None             # for the ears: None, "happy", "angry", "worry"
 
@@ -188,9 +189,15 @@ class Mapper:
         inner, outer, low = v("browinnerup"), both("browouterup"), both("browdown")
         brow = self._brow("worry" if inner > 0.3 and (frown > 0.2 or outer < 0.15) else "up" if max(inner, outer) > 0.4
                           else "angry" if low > 0.4 else None, now)
+        # Each brow by itself; only the inner ends are raised together, as when worried
+        if brow == "worry":
+            f.brows = (("worry", _ramp(inner, 0.15, 0.6)),) * 2
+        else:
+            by = [_ramp(v("browouterup" + s) + 0.3 * inner, 0.12, 0.65) - _ramp(v("browdown" + s), 0.12, 0.6) for s in ("left", "right")]
+            f.brows = tuple(("up" if b >= 0 else "angry", abs(b)) for b in (by if self.mirror else by[::-1]))
         happy = self._happy(smile > 0.4 and max(eyes) < 0.35, now)
         f.mood = "happy" if happy else brow if brow in ("worry", "angry") else None
-        f.look = {"eye": "happy" if happy else None, "mouth": closed, "brow": brow, "cheeks": closed == "puffed" and (full if self.mirror else full[::-1])}
+        f.look = {"eye": "happy" if happy else None, "mouth": closed, "brow": None, "cheeks": closed == "puffed" and (full if self.mirror else full[::-1])}
         if both("eyewide") > 0.45 and f.mouth > 0.4:
             f.look["iris"] = "small"
         return f
