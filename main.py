@@ -42,7 +42,7 @@ from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want
+from brain import code_ideas, desktop_want, relationship
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -57,6 +57,7 @@ from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import code_idea_dialog
+from ui import companion
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
 from perception import desktop_items, system_actions
@@ -165,6 +166,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.speech_started.connect(self._on_speech_started)
         self._init_voice_input()
 
+        # Reminders, focus sessions and the weekly summary, all without an AI
+        self.companion = companion.Companion(self)
+
         # Bind pet signals
         self._bind_pet_signals(self.pet)
 
@@ -241,6 +245,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                                  "默认是关着的，数据只存在你电脑上，想试试就去设置中心「我的标签」打开~")
 
     def _bind_pet_signals(self, pet):
+        companion.attach(self, pet)
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
         pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode),
@@ -565,7 +570,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 result, why = "no", "出了点问题"
             if result != "sent":
                 self.logger.warning(f"弹幕「{text}」没有确认发出（{result}）：{why}。")
-            self.critique_ready.emit(self.DANMU_RESULTS[result].format(text=text, why=why))
+            self.critique_ready.emit(relationship.say(self.DANMU_RESULTS[result]).format(text=text, why=why))
         threading.Thread(target=worker, daemon=True).start()
 
     def _screen_changed(self, x: int, y: int, shot: dict) -> bool:
@@ -867,7 +872,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.activity.feed({})              # closes a running session when it was just turned off
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
-        if self.click_consent.pending():        # she would see, and talk about, her own countdown
+        if self.click_consent.pending() or companion.keeps_quiet(self):     # she would talk about her own countdown
             return
         info = info or get_foreground_window_info()
         scene = info["scene"]
@@ -1172,7 +1177,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         return True
 
     def handle_user_reply(self, user_comment: str, context: dict = None):
-        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment):
+        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
             return
         if self._is_analyzing and not self._auto_task:
             self.logger.info("她还在想上一句，这条回复先跳过。")
@@ -1281,7 +1286,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     QUICK_REPLY_MS = 14000
 
-    def _on_critique_ready(self, raw_text: str):
+    def _on_critique_ready(self, raw_text: str, buttons=()):
+        """buttons: answers to a question of the program's own, shown whatever the setting for quick replies."""
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
         emotion, clean_text = split_emotion(raw_text)
@@ -1314,7 +1320,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         tts_active = self.speaker.enabled
         initial_duration = max(base_ms + 10000, 18000) if tts_active else max(base_ms, 6000 + len(clean_text) * 70)
 
-        if replies and self.config_mgr.get("quick_replies_enabled", True):
+        if buttons:
+            replies, initial_duration = list(buttons), max(initial_duration, companion.Companion.BUTTONS_MS)
+        elif replies and self.config_mgr.get("quick_replies_enabled", True):
             initial_duration = max(initial_duration, self.QUICK_REPLY_MS)     # time to read and choose
         else:
             replies = []
@@ -1393,7 +1401,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         cfg = self.config_mgr
         if not bool(cfg.get("ai_idle_think_enabled", False)) or not bool(cfg.get("ai_intent_enabled", True)):
             return
-        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode:
+        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode or companion.keeps_quiet(self):
             return
         if (self._is_sleeping or self._is_analyzing or self._idle_thinking or self._pending_focus_ctx
                 or getattr(self, "_voice_recording", False) or getattr(self, "_voice_transcribing", False)):

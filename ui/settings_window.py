@@ -12,11 +12,14 @@ from PyQt6.QtGui import QIcon, QPixmap, QTextCursor, QKeySequence
 
 import antigravity_watch
 from config_manager import ConfigManager
+from brain import relationship
 from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
 from .img_utils import remove_white_background
+from .companion_page import CompanionPage
 from .memory_dialog import EVERYTHING_CONSENT
+from .relation_card import RelationCard
 from .settings_kit import SIDE, STYLE, Card, Combo, Switch, button, hint_label, page, TitleBar
 
 DEFAULT_CATCHPHRASES = ("喵~", "喵？！", "哼~", "盯——")
@@ -164,7 +167,9 @@ class SettingsWindow(QMainWindow):
 
         from .tags_tab import TagsTab
         self.tab_tags = TagsTab(self.config_mgr)
+        self.page_companion = CompanionPage()
         for title, build in (("AI 模型", self._build_model_page), ("说话与互动", self._build_company_page),
+                             ("陪伴", lambda _title: self.page_companion.widget),
                              ("外观", self._build_look_page), ("声音", self._build_voice_page),
                              ("人设", self._build_persona_page), ("我的标签", lambda _title: self.tab_tags),
                              ("通用", self._build_general_page), ("日志", self._build_logs_page)):
@@ -468,6 +473,8 @@ class SettingsWindow(QMainWindow):
         self.input_catchphrases.setPlaceholderText("喵~, 哼~, 盯——")
         c.row("口癖", self.input_catchphrases, hint="用逗号分开。")
         lay.addWidget(c)
+        self.card_relation = RelationCard()
+        lay.addWidget(self.card_relation)
 
         c = Card("完全自己写")
         self.txt_custom_prompt = QTextEdit()
@@ -694,6 +701,8 @@ class SettingsWindow(QMainWindow):
         self._pick(self.combo_persona, cfg.get("persona_style", ""))
         self._update_persona_desc(self.combo_persona.currentText())
         self.txt_custom_prompt.setPlainText(cfg.get("custom_system_prompt", ""))
+        self.card_relation.load(cfg)
+        self.page_companion.load(cfg)
 
         # General
         self.chk_autostart.setChecked(self.config_mgr.is_autostart_enabled())
@@ -794,6 +803,7 @@ class SettingsWindow(QMainWindow):
         }
         if self.is_dynamic:                     # a static pet keeps the choice for later
             v["dynamic_idle_style"] = self.combo_look.currentData().split("/")[1]
+        v.update(self.card_relation.values(), **self.page_companion.values())
         return v
 
     def save_and_apply(self):
@@ -1279,7 +1289,7 @@ class SettingsWindow(QMainWindow):
     def _update_persona_desc(self, text: str):
         if text in PERSONA_PRESETS:
             p = PERSONA_PRESETS[text]
-            self.row_persona.set_hint(p["desc"])
+            self.row_persona.set_hint(relationship.about(p["desc"], self.config_mgr.get))
 
     def _sync_agy_models(self):
         """Gets agy's own model list the first time its page is on the screen, not at every start of the pet."""
@@ -1566,12 +1576,13 @@ class SettingsWindow(QMainWindow):
             volume=self.slider_volume.value()
         )
         name = self.input_name.text().strip() or "哈Gemi"
+        hello = relationship.say("主人你好呀！", self.config_mgr.get)
         if engine_type == "gemini_tts":
-            speaker.speak_async(f"主人你好呀！我是{name}，这是Google官方Gemini 3.8 Flash TTS拟真少女音色哦，听起来怎么样喵~")
+            speaker.speak_async(f"{hello}我是{name}，这是Google官方Gemini 3.8 Flash TTS拟真少女音色哦，听起来怎么样喵~")
         elif engine_type == "hachimic":
-            speaker.speak_async(f"主人你好呀！我是{name}，正在用 HachiMic 哈基麦本地音色和你说话哦~")
+            speaker.speak_async(f"{hello}我是{name}，正在用 HachiMic 哈基麦本地音色和你说话哦~")
         else:
-            speaker.speak_async(f"主人你好呀！我是你的桌面专属猫娘{name}喵~")
+            speaker.speak_async(f"{hello}我是你的桌面专属猫娘{name}喵~")
 
     def _open_log_file(self):
         log_f = getattr(self.logger, "log_file", "")

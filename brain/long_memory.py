@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Tuple
 from app_paths import MEMORY_FILE
 from config_manager import ConfigManager
 from .activity_log import clean_title, is_private, process_stem
+from .relationship import canonical
 from .user_profile import clean_items, may_keep
 
 MAX_NOTES = 200
@@ -265,13 +266,13 @@ class LongMemory:
                         dropped.append(gone)
             for m in list(_REMEMBER.finditer(text or ""))[:3]:
                 body, _, due = m.group(1).replace("｜", "|").partition("|")
-                note = self.add(body, due)
+                note = self.add(canonical(body, self.config_mgr.get), due)
                 if note:
                     kept.append(note["text"])
             for m in list(_SELF.finditer(text or ""))[:2] if persona else ():
                 body, _, old = m.group(1).replace("｜", "|").partition("|")
                 number = re.search(r"\d+", old)
-                note = self.add_self(body, int(number.group()) if number else 0)
+                note = self.add_self(canonical(body, self.config_mgr.get), int(number.group()) if number else 0)
                 if note:
                     kept.append(note["text"])
         return strip_tags(text), kept, dropped

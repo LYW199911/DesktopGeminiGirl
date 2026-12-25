@@ -1,0 +1,75 @@
+"""设置中心 → 陪伴: the reminders and the weekly summary."""
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QLabel
+
+from brain.reminders import DEFAULT_MINUTES, clock, minutes
+from config_manager import DEFAULT_CONFIG
+from .settings_kit import Card, Combo, Switch, button, page
+
+EVERY = (15, 20, 30, 40, 50, 60, 90, 120, 180)
+BEDTIMES = [f"{h % 24:02d}:{m:02d}" for h in range(21, 27) for m in (0, 30)]
+QUIET_FROM = [f"{h % 24:02d}:00" for h in range(20, 27)]
+QUIET_TO = [f"{h:02d}:00" for h in range(5, 13)]
+NEVER = ("不设", "")
+
+
+def _choose(combo: Combo, value, title: str):
+    """A value set by hand is offered as well."""
+    if combo.findData(value) < 0:
+        combo.addItem(title, value)
+    combo.setCurrentIndex(combo.findData(value))
+
+
+class CompanionPage:
+    """`widget` for the stack; load() and values() like the pages of the settings window."""
+
+    def __init__(self, title: str = "陪伴"):
+        self.widget, lay = page(title)
+        self.controls = {}
+        c = Card("提醒")
+        for kind, name, hint in (("water", "喝水", ""), ("sit", "坐太久", "只算坐在电脑前的时间，离开 5 分钟以上就重新算。"),
+                                 ("eyes", "歇歇眼睛", "")):
+            every = Combo(*((f"每 {n} 分钟", n) for n in EVERY))
+            self._add(f"remind_{kind}_minutes", every)
+            c.row(name, every, self._add(f"remind_{kind}", Switch()), hint=hint)
+        at = self._add("remind_sleep_at", Combo(*((t, t) for t in BEDTIMES)))
+        c.row("该睡觉了", at, self._add("remind_sleep", Switch()), hint="没睡的话隔半小时再说一次，一晚最多三次。")
+        self._add("remind_quiet_from", Combo(NEVER, *((t, t) for t in QUIET_FROM)))
+        self._add("remind_quiet_to", Combo(*((t, t) for t in QUIET_TO)))
+        self.controls["remind_quiet_from"].currentIndexChanged.connect(self._fit)
+        c.row("安静时段", self.controls["remind_quiet_from"], QLabel("到"), self.controls["remind_quiet_to"],
+              hint="这段时间里只提醒睡觉。")
+        c.note("玩游戏、全屏看视频或者不在电脑前时，她会等你忙完再说。提醒不用 AI，不花额度。")
+        lay.addWidget(c)
+
+        c = Card("每周总结")
+        c.row("每周一告诉我总结好了", self._add("weekly_notice", Switch()), hint="要先打开「我的标签」里的记录，全在这台电脑上算。")
+        self.open_weekly = lambda: None         # the companion puts its own here
+        c.row("这周过得怎么样", button("打开…", lambda: self.open_weekly()), hint="也可以右键她，选「陪伴」。专注计时也在那里。")
+        lay.addWidget(c)
+        lay.addStretch()
+
+    def _add(self, key: str, control):
+        self.controls[key] = control
+        return control
+
+    def _fit(self, *_):
+        self.controls["remind_quiet_to"].setEnabled(bool(self.controls["remind_quiet_from"].currentData()))
+
+    def load(self, cfg):
+        for kind in DEFAULT_MINUTES:
+            n = minutes(cfg.get, kind)
+            _choose(self.controls[f"remind_{kind}_minutes"], n, f"每 {n} 分钟")
+        for key, usual in (("remind_sleep_at", "23:30"), ("remind_quiet_from", "23:00"), ("remind_quiet_to", "08:00")):
+            value = str(cfg.get(key, usual) or "")
+            if clock(value) is None:
+                value = "" if key == "remind_quiet_from" else usual
+            _choose(self.controls[key], value, value)
+        for key, control in self.controls.items():
+            if isinstance(control, Switch):
+                control.setChecked(bool(cfg.get(key, DEFAULT_CONFIG[key])))
+        self._fit()
+
+    def values(self) -> dict:
+        return {k: c.isChecked() if isinstance(c, Switch) else c.currentData() for k, c in self.controls.items()}
