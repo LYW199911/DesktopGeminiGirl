@@ -41,6 +41,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "jetpack_fly_enabled": False,
     "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she stands there
     "roam_screens": False,            # with several screens: now and then she visits another one by herself
+    "second_pet_enabled": False,      # ui/second_pet.py: another pet beside her, with local lines only
+    "second_pet_name": "小Gemi",
+    "second_pet_look": "rig",         # "rig": the drawn character in second_pet_palette; "picture": second_pet_picture
+    "second_pet_palette": {"hair": "#ff9ec4", "eye_R": "#ff7ab8", "eye_L": "#ff7ab8", "clothes": "#b03050"},
+    "second_pet_picture": "",         # a file in the folder second_pet
     "move_locked": False,             # 右键「禁止移动」：漫步和飞行都已取消勾选，并且原地不动
     "move_restore": None,             # 上次开着的 [漫步, 飞行]，右键「恢复移动」时还原
     "dev_desktop_agent_enabled": False,

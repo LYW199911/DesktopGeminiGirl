@@ -310,6 +310,28 @@ class OnScreens(unittest.TestCase):
         self.drop(p, 3300, 500)
         self.assertEqual((self.on(p), p._aloft()), ("B", True))
 
+    def test_the_second_pet_comes_over_from_another_screen(self):
+        from ui.second_pet import SecondPet
+        main = self.pet(walk_enabled=True)
+        clock = mock.patch("ui.second_pet.time", self.clock)
+        clock.start()
+        self.addCleanup(clock.stop)
+        p = SecondPet(main.config_mgr)
+        self.addCleanup(p.leave)
+        p.physics_timer.stop()
+        p.setUpdatesEnabled(False)
+        p.show()
+        p.company = lambda: [main._bubble_anchor()[1]]
+        self.put(main, "A", 700)
+        self.put(p, "B")
+        self.assertTrue(p.visit(asked=True))
+        self.travel(p, "A")
+        self.assertTrue(p.visit() or p._is_moving_nav())
+        self.steps(p, 3000, lambda: not p._nav_state)
+        apart = abs(p.x() + p.width() / 2 - main.x() - main.width() / 2) / p.body()
+        self.assertTrue(1.0 < apart < 1.7, apart)
+        self.assertEqual((p.y(), p.config_mgr._main.get("pet_pos_x")), (p._ground_y(), None))
+
     def test_no_hiding_between_two_screens(self):
         p = self.pet()
         right = 2560 + 1920

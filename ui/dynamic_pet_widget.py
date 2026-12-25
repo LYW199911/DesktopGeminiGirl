@@ -155,9 +155,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     focus_arrived = pyqtSignal(object)
     dev_action_requested = pyqtSignal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, config_mgr=None):
         super().__init__(parent)
-        self.config_mgr = ConfigManager()
+        self.config_mgr = config_mgr or ConfigManager()     # (the second pet has some settings of her own)
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
@@ -1697,6 +1697,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             if focus_rect is not None:
                 QTimer.singleShot(0, lambda: self.focus_arrived.emit(focus_rect))
             return
+        if self._sit_nav is None:
+            target_x = self._clear_of_others(target_x, target_y)
         dx = target_x - self.x()
         dy = target_y - self.y()
         if (flying or aloft or fly or abs(dy) >= 140) and self._sit_nav is None:

@@ -20,6 +20,16 @@
   "window_carry_enabled": false,
   "wandering_enabled": false,
   "roam_screens": false,
+  "second_pet_enabled": false,
+  "second_pet_name": "小Gemi",
+  "second_pet_look": "rig",
+  "second_pet_palette": {
+    "hair": "#ff9ec4",
+    "eye_R": "#ff7ab8",
+    "eye_L": "#ff7ab8",
+    "clothes": "#b03050"
+  },
+  "second_pet_picture": "",
   "token_price_mode": "auto",
   "token_custom_input_price": 0.15,
   "token_custom_output_price": 0.60,

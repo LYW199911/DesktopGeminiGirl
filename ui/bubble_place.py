@@ -33,9 +33,9 @@ def _share(a: QRect, b: QRect) -> float:
 
 
 def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, windows: List[Tuple[QRect, float]] = (),
-           last: str = "", mouse: Optional[QPoint] = None) -> Spot:
+           last: str = "", mouse: Optional[QPoint] = None, others: List[QRect] = ()) -> Spot:
     """head: the top of her head, where a bubble above points to. windows: [(rect, how bad covering it is)].
-    last: the side of the bubble now, kept unless another one is clearly better."""
+    last: the side of the bubble now, kept unless another one is clearly better. others: pets beside her."""
     bw, bh = size
     left, top = screen.x() + EDGE, screen.y() + EDGE
     right, bottom = screen.x() + screen.width() - EDGE - bw, screen.y() + screen.height() - EDGE - bh
@@ -77,7 +77,7 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
     def badness(entry):
         s, dislike = entry
         r = rect(s)
-        total = dislike + sum(bad * _share(r, w) for w, bad in windows) + 0.8 * _share(r, body)
+        total = dislike + sum(bad * _share(r, w) for w, bad in windows) + 0.8 * sum(_share(r, b) for b in (body, *others))
         if s.side == last:
             total -= 0.12
         if mouse is not None and r.contains(mouse):
@@ -121,6 +121,7 @@ def windows_on(screen) -> List[Tuple[QRect, float]]:
 class PlacesBubble:
     """For the pet widgets: keeps self.bubble at a good place. They say where her head and body are."""
     LOOK_MS = 700
+    company = staticmethod(lambda: ())      # the bodies of other pets (ui/second_pet.py)
 
     def _bubble_anchor(self) -> Tuple[QPoint, QRect]:
         raise NotImplementedError
@@ -133,7 +134,7 @@ class PlacesBubble:
         if new or now - getattr(self, "_windows_at", 0.0) > self.LOOK_MS / 1000:
             self._windows_seen, self._windows_at = windows_on(screen), now
         s = choose((bw, bh), head, body, screen.availableGeometry(), self._windows_seen,
-                   "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None)
+                   "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None, self.company())
         self._bubble_side = s.side
         self.bubble.set_tail(s.side, s.tail)
         if new:

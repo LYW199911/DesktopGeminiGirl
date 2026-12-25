@@ -381,13 +381,42 @@ class TravelMixin(StaysInSight):
     def _can_hide(self, side: str) -> bool:
         """No other screen goes on there: beside one she would peek out of nothing."""
         scrs = screens.now()
-        return len(scrs) < 2 or screens.open_edge(scrs, self._here(scrs), side, self.y() + self.height() / 2)
+        here = self._here(scrs)
+        edge = here.avail[0] if side == "left" else here.avail[0] + here.avail[2]
+        if any(abs(o.center().x() - edge) < 1.5 * o.width() and here.holds(o.center().x(), o.center().y()) for o in self.company()):
+            return False                            # another pet is there already
+        return len(scrs) < 2 or screens.open_edge(scrs, here, side, self.y() + self.height() / 2)
 
     def _hiding_side(self):
         """The nearer edge she can hide behind, or None."""
         g = QRect(*self._here(screens.now()).avail)
         near = ("left", "right") if self.x() + self.width() / 2 < g.x() + g.width() / 2 else ("right", "left")
         return next((s for s in near if self._can_hide(s)), None)
+
+    # ---- another pet beside her (company(): their bodies) ----
+    def beside(self, other: QRect, gap: float = 1.2):
+        """Her x next to that body: on the side she is on, or on the other one if there is no room. None: nowhere."""
+        scrs, c = screens.now(), other.center()
+        g = screens.at(scrs, c.x(), c.y()) or screens.nearest(scrs, c.x(), c.y())
+        half = self._bubble_anchor()[1].width() / 2
+        off = gap * (other.width() / 2 + half)
+        left, right = g.avail[0] + half, g.avail[0] + g.avail[2] - half
+        x = self.x() + self.width() / 2
+        if abs(x - c.x()) < 0.1 * other.width() or self._here(scrs).key != g.key:
+            x = (left + right) / 2                  # where there is more room
+        for side in ((-1, 1) if x < c.x() else (1, -1)):
+            if left <= c.x() + side * off <= right:
+                return round(c.x() + side * off - self.width() / 2)
+        return None
+
+    def _clear_of_others(self, x: int, y: int) -> int:
+        """She does not go and stand where another pet is standing, but beside her."""
+        mine = self._bubble_anchor()[1].translated(x - self.x(), y - self.y())
+        for o in self.company():
+            if mine.intersects(o) and abs(mine.center().x() - o.center().x()) < 0.45 * (mine.width() + o.width()):
+                aside = self.beside(o)
+                return x if aside is None else aside
+        return x
 
     # ---- a screen went away or changed ----
     def _place_in_sight(self, scrs, old):
