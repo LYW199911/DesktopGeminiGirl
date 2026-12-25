@@ -123,6 +123,7 @@ SIDE_NEAR_EYE_SX = 1.0
 SIDE_NEAR_EYE_PIVOT = (540.0, 412.0)   # inner corner of the near eye (toward the nose)
 SIDE_GAZE = {"near": (1.0, 0.9), "far": (0.25, 0.8)}   # x, y share of the front gaze travel
 SIDE_MOUTH_FAR = 1.0
+LAP_EYES, LAP_HEAD = 1.7, 9.0          # looking at a laptop on her lap: more travel of the irises, head bent (deg)
 # The star hair clip is on her left. Facing right (the side art) that is her far side, where the
 # art shows it peeking past the head. Facing left her left side is the near one: the side art's
 # clip is hidden and the front clip is drawn on the near temple instead (canvas x, y of its
@@ -563,6 +564,7 @@ class HagemiRig:
         self._push_step_k = 0.0        # smoothed "taking steps while pushing", 0..1
         self.gx = self.gy = 0.0        # smoothed iris gaze
         self.hx = self.hy = 0.0        # smoothed head turn
+        self._down = 0.0               # 0..1 looking down at her lap (typing there)
         self.blink = 1.0               # eye openness 0..1
         self._next_blink = 1.2
         self._blink_t = -1.0
@@ -811,7 +813,7 @@ class HagemiRig:
         return {"dx": 0.0, "hop": 0.0, "squash": 0.0, "lean": 0.0, "tilt": 0.0,
                 "arm": {"L": (0.0, 0.0, 0.0), "R": (0.0, 0.0, 0.0)},  # (raise outward, elbow, wrist) deg
                 "legs": (0.0, 0.0), "lift": (0.0, 0.0), "plant": 0.0, "side": False, "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
-                "expr": None, "gaze": None, "gaze_c": None, "closed": 0.0, "fx": [], "push": None, "sit": None,
+                "expr": None, "gaze": None, "gaze_c": None, "down": 0.0, "closed": 0.0, "fx": [], "push": None, "sit": None,
                 "gesture": None, "ears": None, "puff": False,
                 # jetpack: how airborne, pack on, goggles (0 / 1) and where (see _gog_at), fire, smoke puffs
                 "fly": 0.0, "jet": False, "goggles": 0.0, "gog_at": None, "thrust": 0.0, "smoke": []}
@@ -1086,7 +1088,10 @@ class HagemiRig:
             p["sit"] = k
             p["tail_amp"], p["tail_freq"] = 0.6, 0.6
             if a == "sit_loop" and self._sit_body.name == "S:body_laptop":
-                p["gaze_c"] = (0.75, -0.55)      # eyes on the screen
+                # Eyes on the screen on her lap: far down, the head bent and the lids a little lower
+                p["gaze_c"] = (0.45, -0.9)
+                p["down"] = down = _ease(u / 0.5)
+                p["closed"] = 0.2 * down
             elif a == "sit_loop" and self._sit_body.name == "S:body_hug":
                 p["ears"] = "droop"
         return p
@@ -1425,6 +1430,8 @@ class HagemiRig:
             self.hy = _smooth(self.hy, ty * 0.6 + 0.05 * math.sin(t * 0.9 + 1.0), 3.2, dt)
         for i, s_ in enumerate("LR" if self.facing_left else "RL"):    # her R eye is on the left of the drawing
             self.eye_open[s_] = _smooth(self.eye_open[s_], face.eyes[i] if face else 1.0, 32.0, dt)
+
+        self._down = _smooth(self._down, pz["down"], 6.0, dt)
 
         # Blink (0.16 s close-open, occasional double blink).
         if self._blink_t < 0:
@@ -1977,7 +1984,8 @@ class HagemiRig:
         painter.setTransform(tf)
         painter.drawImage(rect, lash, QRectF(lash.rect()))
 
-    def _eye_image(self, side: str, gx: float, gy: float, iris: str | None = None, scale: float = 1.0) -> QImage:
+    def _eye_image(self, side: str, gx: float, gy: float, iris: str | None = None, scale: float = 1.0,
+                   reach: float = 1.0) -> QImage:
         """Eye backdrop with the iris and highlight clipped to it (canvas-space gaze)."""
         base = self._eye_base(side)
         buf = self._eye_buf.get(side)
@@ -1996,7 +2004,7 @@ class HagemiRig:
             gx /= r
             gy /= r
         ox = gx * 9.5
-        oy = -gy * (5.2 if gy > 0.0 else 6.8)
+        oy = -gy * (5.2 if gy > 0.0 else 6.8 * reach)
         _, iris0, highlight = self._eye_ids(side)
         iris = iris or iris0
         for pid, par in ((iris, 1.0), (highlight, 1.0)):
@@ -2191,7 +2199,7 @@ class HagemiRig:
             arm_f = _about(*j["shoulder_far"], rot=14.0 * (1.0 - k) + P["arm_f"] * k) * torso
             fore_f = _about(*j["elbow_far"], rot=P["fore_f"] * k) * arm_f
             hand_f = _about(*j["wrist_far"], rot=P["hand_f"] * k) * fore_f
-            head = _about(*j["neck"], rot=0.4 * self.roll.x + P["head"] * k - lean * 0.35
+            head = _about(*j["neck"], rot=0.4 * self.roll.x + (P["head"] + LAP_HEAD * self._down) * k - lean * 0.35
                           + 0.8 * breathe + 0.06 * (swing["near"] - swing["far"])) * torso
             # The tail hangs (edge) or lies along the floor, and its tip curls and flicks slowly
             flick = math.sin(self.t * 1.3)
@@ -2358,7 +2366,7 @@ class HagemiRig:
                 # Eye white with the iris clipped inside it, following the gaze
                 side_ = "S:" + pid[4:-7]
                 fx, fy = SIDE_GAZE[pid[4:-7]]
-                img = self._eye_image(side_, self.gx * sign * fx, self.gy * fy)
+                img = self._eye_image(side_, self.gx * sign * fx, self.gy * fy, reach=1.0 + LAP_EYES * self._down)
                 if lidded:
                     self._draw_lidded_eye(painter, side_, t * base, img, openness)
                     continue
