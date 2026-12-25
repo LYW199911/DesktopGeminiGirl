@@ -40,6 +40,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
     "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she stands there
+    "roam_screens": False,            # with several screens: now and then she visits another one by herself
     "move_locked": False,             # 右键「禁止移动」：漫步和飞行都已取消勾选，并且原地不动
     "move_restore": None,             # 上次开着的 [漫步, 飞行]，右键「恢复移动」时还原
     "dev_desktop_agent_enabled": False,
