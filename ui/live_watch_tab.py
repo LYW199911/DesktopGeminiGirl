@@ -19,6 +19,7 @@ TALK = (("只在我说话时", 0), ("偶尔说一句", 90), ("正常", 45), ("�
 MIC = (("我一开口她就听", "auto"), ("按住语音键才听", "key"))
 FREE = ("免费的 Key 不收钱，但 Google 会用你发过去的内容（画面、声音、对话）改进产品，也可能有人工查看。"
         "开了付费的 Key 不会。")
+FREE_LIMIT = f"免费额度一天只有 {live_watch.FREE_PER_DAY} 次、一分钟 {live_watch.FREE_PER_MINUTE} 次，用完她会停下，不会扣钱。"
 CONSENT = ("开始陪看后，下面这些会实时发给 Google：\n\n"
            "· 最前面那个窗口的画面，每隔几秒一张\n"
            "· 电脑正在播放的声音（可以关）\n"
@@ -47,6 +48,9 @@ class LiveWatchTab(QWidget):
         self.lbl_cost = c.note(" ")
         self.lbl_today = c.note(" ")
         c.note(FREE)
+        limit = c.note(f"{FREE_LIMIT}Google 没说明实时对话怎么算一次，想省着用，把下面的「主动说话」改成「{TALK[0][0]}」。"
+                       f'以 <a style="color: #ff8fb5;" href="{live_watch.LIMIT_PAGE}">Google 的额度说明</a>为准。')
+        limit.setOpenExternalLinks(True)
         price = c.note(f'价格来自 <a style="color: #ff8fb5;" href="{live_watch.PRICE_PAGE}">Google 官方价格页</a>'
                        "（2026 年 12 月 25 日查的），以 Google 的账单为准。")
         price.setOpenExternalLinks(True)
@@ -150,4 +154,4 @@ class LiveWatchTab(QWidget):
 
     def _ask(self, parent: Optional[QWidget] = None) -> bool:
         yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
-        return QMessageBox.question(parent or self, "打开陪看模式", CONSENT.format(cost=self._cost(), free=FREE), yes | no, no) == yes
+        return QMessageBox.question(parent or self, "打开陪看模式", CONSENT.format(cost=self._cost(), free=FREE + FREE_LIMIT), yes | no, no) == yes
