@@ -176,12 +176,14 @@ class NothingMoves(Pets):
         p = self.pet("live2d_rt")
         seen = set()
         for i, r in enumerate(RATIOS):
-            geom = QRect(0, 0, W, H)
+            geom = QRect(i * W, 0, W, H)
             rect = {k: v * r for k, v in (("left", 400), ("top", 500), ("width", 800), ("height", 300))}     # physical px
+            rect["left"] += i * W           # (a screen starts at the same place in both kinds of px)
             self.put(p, i)
-            seen.add((p._sit_target(rect, "top", 300.0, r, geom), p._sit_target(rect, "bottom", 300.0, r, geom)))
-        self.assertEqual(len(seen), 1)
-        self.assertNotIn(None, seen.pop())
+            seats = [p._sit_target(rect, edge, 300.0, r, geom) for edge in ("top", "bottom")]
+            self.assertNotIn(None, seats, r)
+            seen.add(tuple((x - i * W, y) for x, y in seats))
+        self.assertEqual(len(seen), 1, seen)
 
 
 class Sharp(Pets):

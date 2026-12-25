@@ -34,6 +34,7 @@ class OptionsDialog(QDialog):
         self._add("ai_intent_enabled", c, "让 AI 决定她看哪里、做什么动作", Switch())
         self._slide("ai_idle_think_minutes", c, "没人理她时，隔多久想一次", 2, 60, "{} 分钟", "要先打开「没人理她时自己找事做」。")
         self._add("gravity_mode", c, "重力", Combo(*GRAVITY), "右键菜单里也能改。")
+        self._add("roam_screens", c, "自己去别的屏幕逛逛", Switch(), "接了几块屏幕时才有用。右键菜单里随时能叫她过去。")
         self._add("window_interaction_enabled", c, "站在窗口上、贴边偷看", Switch(), "要先打开「允许她操作电脑」。")
         self._add("window_carry_enabled", c, "扛着窗口跑、推窗口", Switch(), "要先打开「允许她操作电脑」。")
         lay.addWidget(c)

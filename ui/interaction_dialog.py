@@ -177,7 +177,7 @@ class InteractionDialog(QWidget):
         self.setFixedWidth(420)
         self.adjustSize()
 
-        screen = self.screen() or QApplication.primaryScreen()
+        screen = QApplication.screenAt(pet_pos) or self.screen() or QApplication.primaryScreen()
         target_x = pet_pos.x() - self.width() + 45
         target_y = pet_pos.y() - self.height() - 10
 

@@ -21,6 +21,7 @@ from .img_utils import remove_white_background
 from .companion_page import CompanionPage
 from .memory_dialog import EVERYTHING_CONSENT
 from .relation_card import RelationCard
+from .second_pet_settings import SecondPetCard
 from .settings_kit import SIDE, STYLE, Card, Combo, Switch, button, hint_label, page, TitleBar
 
 DEFAULT_CATCHPHRASES = ("喵~", "喵？！", "哼~", "盯——")
@@ -355,6 +356,9 @@ class SettingsWindow(QMainWindow):
         self.rows_sprite.append(row)
         lay.addWidget(c)
 
+        self.card_second = SecondPetCard(self.config_mgr)
+        lay.addWidget(self.card_second)
+
         c = self.card_bubble = Card("气泡")
         self.chk_enable_bubble, self.chk_quick_replies = Switch(), Switch()
         c.row("显示气泡", self.chk_enable_bubble)
@@ -673,6 +677,7 @@ class SettingsWindow(QMainWindow):
         for emo, card in self.outfit_cards.items():
             card["filename"] = (cfg.get("outfits") or {}).get(emo, card["default_fn"])
             self._refresh_avatar_preview(emo, card["filename"])
+        self.card_second.load(cfg)
 
         # Voice
         self.chk_tts.setChecked(bool(cfg.get("enable_tts", True)))
@@ -807,6 +812,7 @@ class SettingsWindow(QMainWindow):
         if self.is_dynamic:                     # a static pet keeps the choice for later
             v["dynamic_idle_style"] = self.combo_look.currentData().split("/")[1]
         v.update(self.card_relation.values(), **self.page_companion.values())
+        v.update(self.card_second.values())
         return v
 
     def save_and_apply(self):

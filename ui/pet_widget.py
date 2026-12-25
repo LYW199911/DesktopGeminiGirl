@@ -12,6 +12,8 @@ from .bubble_widget import SpeechBubble
 from .hidpi import for_screen
 from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
+from .pet_travel import StaysInSight
+from .screens import saved_screen
 from brain.emotions import known
 from config_manager import ConfigManager
 from app_paths import ASSETS_DIR
@@ -37,7 +39,7 @@ OUTFIT_LABELS = {
 
 WIDE = 1.44         # wider pictures (width : height) than this are made less high, to look about as large
 
-class DesktopPetWidget(PlacesBubble, QWidget):
+class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     user_replied = pyqtSignal(str)
@@ -99,6 +101,7 @@ class DesktopPetWidget(PlacesBubble, QWidget):
 
         # Place initially at bottom-right corner of screen
         self._place_at_bottom_right()
+        self._init_sight()
 
         # Subtle hovering animation, eye tracking & wandering timer
         self._anim_timer = QTimer(self)
@@ -210,7 +213,8 @@ class DesktopPetWidget(PlacesBubble, QWidget):
             self._load_avatar(full_path)
 
     def _place_at_bottom_right(self):
-        screen_obj = self.screen() or QApplication.primaryScreen()
+        # (as narrow as she mostly is: the middle of a wide picture could be on the next screen already)
+        screen_obj = saved_screen(self.config_mgr, min(self.width(), self.height()), self.height()) or self.screen() or QApplication.primaryScreen()
         geom = screen_obj.availableGeometry() if screen_obj else None
         saved_x = self.config_mgr.get("pet_pos_x", None)
         saved_y = self.config_mgr.get("pet_pos_y", None)
@@ -448,6 +452,7 @@ class DesktopPetWidget(PlacesBubble, QWidget):
             action.setChecked(self.current_filename == fn)
             action.triggered.connect(lambda checked=False, target_fn=fn: self.change_outfit(target_fn))
             outfit_menu.addAction(action)
+        self.add_screen_entries(menu)
 
         menu.addSeparator()
 

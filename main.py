@@ -59,6 +59,7 @@ from ui.settings_window import SettingsWindow
 from ui import code_idea_dialog
 from ui import companion
 from ui.live_watch import LiveWatch, live_of
+from ui.second_pet import SecondPetKeeper
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
 from perception import desktop_items, system_actions
@@ -185,6 +186,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         # Settings window signals
         self.settings_win.settings_applied.connect(self.reload_settings)
         self.settings_win.appearance_preview.connect(self._on_appearance_preview)
+        self.second_pet = SecondPetKeeper(self)      # another pet beside her, if the settings want one
 
         # Global Hotkeys
         self.hotkeys = GlobalHotkeyManager(
@@ -1607,6 +1609,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.hotkeys.stop()
         except Exception:
             pass
+        self.second_pet.close()
         if self.pet:
             if hasattr(self.pet, "face_capture"):
                 self.pet.face_capture.stop()

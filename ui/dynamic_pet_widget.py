@@ -23,6 +23,8 @@ from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
 from ui.pet_gravity import GravityMixin, JET_KEYS, MODE_TITLES
+from ui.pet_travel import TravelMixin
+from ui.screens import saved_screen, spot, window_box, windows_here
 
 DYNAMIC_ACTIONS_DIR = os.path.join(ASSETS_DIR, "dynamic_actions")
 
@@ -141,7 +143,7 @@ class FloatingParticle:
         self.alpha -= 5.5
         return self.alpha > 0
 
-class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
+class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     user_replied = pyqtSignal(str)
@@ -158,9 +160,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
     focus_arrived = pyqtSignal(object)
     dev_action_requested = pyqtSignal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, config_mgr=None):
         super().__init__(parent)
-        self.config_mgr = ConfigManager()
+        self.config_mgr = config_mgr or ConfigManager()     # (the second pet has some settings of her own)
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
@@ -184,6 +186,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         self._fly_ticks = 0
         self._nav_state = None  # None, "jetpack_start", "jetpack_fly", "jetpack_end", "walking"
         self._init_gravity()    # self._air: None, "fall" or "hover"
+        self._init_travel()     # self._trip: on her way to another screen
         self._action_queue = []
         self._intent_look = None           # (global logical QPoint, until perf_counter) the AI wants her to look at
         self._is_peeking = False
@@ -700,7 +703,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self.resize(240, 240)
 
     def _place_at_bottom_right(self):
-        screen = self.screen() or QApplication.primaryScreen()
+        screen = saved_screen(self.config_mgr, self.width(), self.height()) or self.screen() or QApplication.primaryScreen()
         geom = screen.availableGeometry() if screen else None
         saved_x = self.config_mgr.get("pet_pos_x", None)
         saved_y = self.config_mgr.get("pet_pos_y", None)
@@ -1035,6 +1038,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             return self.take_off()
         if key == "land":
             return self.land()
+        if key.startswith("screen:"):
+            return self.travel(key[7:], asked=True)
         if key in FLOOR_SITS:
             return self.trigger_floor_sit(announce=True, style=key)
         return self.trigger_gesture(key)
@@ -1067,6 +1072,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self._nav_state = None
             self._nav_target = None
             self._nav_focus_rect = None
+            self._trip = None
             self._sit_state = self._sit_nav = None      # she is standing when she comes back
             self._unwatch_sit_window()
             self._carry_state = None
@@ -1150,7 +1156,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                 return False
             dpr = max(1.0, float(screen_obj.devicePixelRatio()))
             vx, vy, vw, vh = get_virtual_screen_bounds_px()
-            wins = list_interactable_windows(geom, limit=5)
+            wins = windows_here(list_interactable_windows(geom), screen_obj)
             if not wins:
                 if announce:
                     self.show_critique("没找到可扛动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
@@ -1169,7 +1175,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             carry_dir = 1 if space_right >= space_left else -1
             self._facing_left = (carry_dir < 0)
             # Convert physical Win32 coords to Qt logical coords for pet placement
-            lw_l, lw_t, lw_w, lw_h = wl / dpr, wt / dpr, ww / dpr, wh / dpr
+            lw_l, lw_t, lw_w, lw_h = window_box(r, screen_obj)
             pet_x = int(round(max(geom.x(), min(geom.x() + geom.width() - self.width(), lw_l + lw_w / 2 - self.width() / 2))))
             pet_y = int(round(max(geom.y(), min(geom.y() + geom.height() - self.height(), lw_t + lw_h - self.height() * 0.35))))
 
@@ -1225,7 +1231,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                 return False
             dpr = max(1.0, float(screen_obj.devicePixelRatio()))
             vx, vy, vw, vh = get_virtual_screen_bounds_px()
-            wins = list_interactable_windows(geom, limit=5)
+            wins = windows_here(list_interactable_windows(geom), screen_obj)
             if not wins:
                 if announce:
                     self.show_critique("没找到可推动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
@@ -1246,7 +1252,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             # both arms straight out, so it stands closer for the palms to meet the edge.
             side_push = self._rig is not None and self._rig.side is not None and self._rig_handles("push_loop")
             body_pad = int(round((240 if side_push else 190) * self.scale_factor))
-            lw_l, lw_t, lw_w, lw_h = wl / dpr, wt / dpr, ww / dpr, wh / dpr
+            lw_l, lw_t, lw_w, lw_h = window_box(r, screen_obj)
             if push_dir > 0:
                 pet_x = int(round(max(geom.x(), lw_l - self.width() + body_pad)))
                 self._facing_left = False
@@ -1310,8 +1316,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
     def _sit_target(self, rect: dict, edge: str, rel_x: float, dpr: float, geom):
         """Pet top-left for sitting on `edge` of window `rect` (physical px) at `rel_x` logical px
         from its left side, or None if that spot is off screen or too close to the window's ends."""
-        wl, wt = rect["left"] / dpr, rect["top"] / dpr
-        ww, wh = rect["width"] / dpr, rect["height"] / dpr
+        wl, wt, ww, wh = window_box(rect, self.screen() or QApplication.primaryScreen())
         if not (40.0 <= rel_x <= ww - 40.0):
             return None
         ax, ay = self._sit_anchor()
@@ -1539,8 +1544,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         if not intent or (self._rig is not None and self._rig.face is not None):     # the user is moving her face
             return
         if look_phys is not None:
-            dpr = self.devicePixelRatioF() or 1.0
-            pt = QPoint(int(round(look_phys[0] / dpr)), int(round(look_phys[1] / dpr)))
+            pt = QPoint(*spot(*look_phys))
             self._intent_look = (pt, time.perf_counter() + self.INTENT_LOOK_SEC)
             if (not self._is_moving_nav() and self._sit_state is None and not self._is_peeking
                     and not self._carry_state and not self.is_dragging):
@@ -1571,7 +1575,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         bottom_y = self._ground_y(geom)
         body_pad = int(round(200 * self.scale_factor))
         if do == "peek" and go not in ("left", "right"):
-            go = "left" if self.x() + self.width() / 2.0 < geom.x() + geom.width() / 2.0 else "right"
+            go = self._hiding_side()
             if not (walk_on or fly_on):
                 go = None
         up = self._air == "hover" or self._aloft()       # from there she can only fly
@@ -1655,12 +1659,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         elif do == "peek":
             if self._is_peeking or self._sit_state is not None or self._is_moving_nav() or self._move_locked:
                 return False
-            screen_obj = self.screen() or QApplication.primaryScreen()
-            if not screen_obj:
+            side = self._hiding_side()
+            if side is None:
                 return False
-            g = screen_obj.availableGeometry()
-            self.enter_peek_mode("left" if self.x() + self.width() / 2.0 < g.x() + g.width() / 2.0 else "right",
-                                 duration_ms=60000)
+            self.enter_peek_mode(side, duration_ms=60000)
         elif do == "push":
             if not self.trigger_window_push():
                 return False
@@ -1686,6 +1688,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             if focus_rect is not None:
                 QTimer.singleShot(0, lambda: self.focus_arrived.emit(focus_rect))
             return
+        if self._sit_nav is None:
+            target_x = self._clear_of_others(target_x, target_y)
         dx = target_x - self.x()
         dy = target_y - self.y()
         if (flying or aloft or fly or abs(dy) >= 140) and self._sit_nav is None:
@@ -1814,7 +1818,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                                 bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
                                 self.bubble.move(bx, by)
 
-        if self._nav_state and not self.is_dragging and self._nav_target:
+        if self._trip is not None and not self.is_dragging:
+            self._step_trip()
+        elif self._nav_state and not self.is_dragging and self._nav_target:
             if (self._nav_state in JET_KEYS and not fly_on and not self._jet_free) or (
                 self._nav_state == "walking" and not walk_on
             ):
@@ -1870,7 +1876,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                     body_pad = int(round(200 * self.scale_factor))
                     near_left = bool(screen_obj and (tx + body_pad) <= screen_obj.availableGeometry().x() + 8)
                     near_right = bool(screen_obj and (tx + self.width() - body_pad) >= screen_obj.availableGeometry().x() + screen_obj.availableGeometry().width() - 8)
-                    if rect is None and (near_left or near_right) and self.actions.get("peek") and random.random() < 0.65:
+                    if (rect is None and (near_left or near_right) and self.actions.get("peek") and random.random() < 0.65
+                            and self._can_hide("left" if near_left else "right")):
                         self.enter_peek_mode("left" if near_left else "right")
                     elif not self._flush_action_queue():
                         self.set_action("idle")
@@ -1899,8 +1906,11 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                     if screen_obj:
                         geom = screen_obj.availableGeometry()
                         bottom_y = self._ground_y(geom)
+                        # Rarely, and only if the settings allow it: over to another screen
+                        if self._roam():
+                            pass
                         # Now and then go and sit on a window's top or bottom edge, like a cat
-                        if win_interact_on and random.random() < 0.2 and self.trigger_window_sit():
+                        elif win_interact_on and random.random() < 0.2 and self.trigger_window_sit():
                             pass
                         # ...or just sit down on the ground for a bit, legs out in front
                         elif (self.y() >= bottom_y - 8 or self._aloft()) and random.random() < 0.15 and self.trigger_floor_sit():
@@ -2184,9 +2194,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             if not snapped_to_window and screen_obj and self.actions.get("peek"):
                 geom = screen_obj.availableGeometry()
                 body_pad = int(round(200 * self.scale_factor))
-                if (self.x() + body_pad) <= geom.x() + 4:
+                if (self.x() + body_pad) <= geom.x() + 4 and self._can_hide("left"):
                     self.enter_peek_mode("left")
-                elif (self.x() + self.width() - body_pad) >= geom.x() + geom.width() - 4:
+                elif (self.x() + self.width() - body_pad) >= geom.x() + geom.width() - 4 and self._can_hide("right"):
                     self.enter_peek_mode("right")
                 else:
                     self._put_down()
@@ -2283,6 +2293,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         a = QAction("降落" if self.is_flying() else "起飞", self)
         a.triggered.connect(lambda _checked=False, up=not self.is_flying(): self.request_flight(up))
         air_menu.addAction(a)
+        self.add_screen_entries(menu)
 
         if self._rig is not None and "O:scarf" in self._rig.gest:
             wear_menu = menu.addMenu("装扮")
