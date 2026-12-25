@@ -30,7 +30,10 @@ class Face:
     eyes: tuple = (1.0, 1.0)            # openness, left and right
     mouth: float = 0.0
     viseme: str = "a"                   # shape of the open mouth
-    look: dict = field(default_factory=dict)    # like an entry of EXPRESSIONS: brow, closed mouth, cheeks, iris, eye
+    wide: float = 0.0                   # -1 (lips pushed forward) .. 1 (drawn wide)
+    aside: float = 0.0                  # -1..1, the mouth pulled to the right of the screen
+    look: dict = field(default_factory=dict)    # like an entry of EXPRESSIONS: brow, closed mouth, iris, eye,
+                                                # cheeks: False or (left, right) on the screen
     mood: str | None = None             # for the ears: None, "happy", "angry", "worry"
 
 
@@ -97,7 +100,9 @@ class _Steady:
 # At rest these are not 0 for everybody; how much of it is taken off at most
 _REST = {"eyeblinkleft": 0.35, "eyeblinkright": 0.35, "mouthsmileleft": 0.3, "mouthsmileright": 0.3, "mouthfrownleft": 0.3,
          "mouthfrownright": 0.3, "browinnerup": 0.3, "browouterupleft": 0.3, "browouterupright": 0.3, "browdownleft": 0.35,
-         "browdownright": 0.35, "jawopen": 0.15, "mouthpucker": 0.4, "mouthfunnel": 0.2, "cheekpuff": 0.25}
+         "browdownright": 0.35, "jawopen": 0.15, "mouthpucker": 0.4, "mouthfunnel": 0.2, "cheekpuff": 0.25,
+         "mouthstretchleft": 0.3, "mouthstretchright": 0.3, "mouthlowerdownleft": 0.3, "mouthlowerdownright": 0.3,
+         "mouthupperupleft": 0.3, "mouthupperupright": 0.3}
 
 
 class Mapper:
@@ -108,6 +113,7 @@ class Mapper:
         self.recenter()
         self._mouth, self._viseme = _Steady(None, 0.12), _Steady("a", 0.07)
         self._brow, self._happy = _Steady(None, 0.12), _Steady(False, 0.1)
+        self._push, self._cheeks = 0, _Steady((True, True), 0.1)
 
     def recenter(self):
         """The way the user looks now is straight ahead and at rest."""
@@ -151,23 +157,40 @@ class Mapper:
         f.eyes = eyes if self.mirror else eyes[::-1]
 
         smile, frown, pucker, funnel = both("mouthsmile"), both("mouthfrown"), v("mouthpucker"), v("mouthfunnel")
-        wide = max(smile, both("mouthstretch"))
-        f.mouth = _ramp(v("jawopen") - 0.8 * v("mouthclose"), 0.05, 0.55)
+        jaw = v("jawopen")
+        wide = max(smile, both("mouthstretch") - 0.75 * jaw)    # the jaw going down stretches the lips by itself: no smile
+        # A mouth far open is round unless it laughs; the lips are then hardly pushed forward any more
+        rounded = funnel + 0.3 * jaw - 0.6 * smile
+        lips = 0.2 * (both("mouthlowerdown") + both("mouthupperup"))       # the teeth show with the jaw hardly down
+        f.mouth = _ramp(jaw + lips - 0.8 * v("mouthclose"), 0.04, 0.95) ** 0.7       # talking is 0.2 to 0.45, wide open 1
+        f.wide = _ramp(wide, 0.08, 0.7) - max(_ramp(max(pucker, funnel), 0.1, 0.6), 0.4 * _ramp(rounded, 0.2, 0.32))
+        f.aside = _clamp(side * (v("mouthright") - v("mouthleft")) * 1.5, -1, 1)
         if pucker > 0.55 or funnel > 0.5:
             f.mouth = max(f.mouth, 0.3)
-        f.viseme = self._viseme("o" if funnel > 0.3 or (pucker > 0.35 and f.mouth > 0.45) else "u" if pucker > 0.35
-                                else "smile_open" if smile > 0.45 and f.mouth > 0.4 else "i" if wide > 0.3 and f.mouth <= 0.4
+        f.viseme = self._viseme("o" if rounded > 0.28 or (pucker > 0.35 and f.mouth > 0.45) else "u" if pucker > 0.35
+                                else "smile_open" if smile > 0.4 and f.mouth > 0.3 else "i" if wide > 0.3 and f.mouth <= 0.4
                                 else "e" if wide > 0.3 else "a", now)
         puffed = v("cheekpuff") > 0.4
         closed = self._mouth("puffed" if puffed else "pout" if frown > 0.3 else "smirk" if smile > 0.4 else None, now)
         if closed == "puffed":
             f.mouth = 0.0
+        # The phone has one number for both cheeks, but one full cheek pushes the mouth to the other side
+        push = v("mouthright") - v("mouthleft") if puffed else 0.0
+        if abs(push) < 0.04 or push * self._push < 0:
+            self._push = 0
+        if abs(push) > 0.09:
+            self._push = 1 if push > 0 else -1
+        full = (self._push >= 0, self._push <= 0)       # the user's left and right
+        if closed != "puffed":
+            self._cheeks.value = full
+        self._cheeks.hold = 0.35 if all(full) else 0.1  # letting go, the mouth is back before the cheek is empty
+        full = self._cheeks(full, now)
         inner, outer, low = v("browinnerup"), both("browouterup"), both("browdown")
         brow = self._brow("worry" if inner > 0.3 and (frown > 0.2 or outer < 0.15) else "up" if max(inner, outer) > 0.4
                           else "angry" if low > 0.4 else None, now)
         happy = self._happy(smile > 0.4 and max(eyes) < 0.35, now)
         f.mood = "happy" if happy else brow if brow in ("worry", "angry") else None
-        f.look = {"eye": "happy" if happy else None, "mouth": closed, "brow": brow, "cheeks": closed == "puffed"}
+        f.look = {"eye": "happy" if happy else None, "mouth": closed, "brow": brow, "cheeks": closed == "puffed" and (full if self.mirror else full[::-1])}
         if both("eyewide") > 0.45 and f.mouth > 0.4:
             f.look["iris"] = "small"
         return f

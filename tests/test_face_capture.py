@@ -76,6 +76,35 @@ class Mapping(unittest.TestCase):
         self.assertEqual((f.yaw, f.pitch, abs(f.roll), f.eyes, f.mouth, f.mood), (0, 0, 0, (1, 1), 0, None))
         self.assertFalse(any(f.look.values()))
 
+    def test_size_of_the_mouth(self):
+        opened = [face(JawOpen=j).mouth for j in (0.1, 0.2, 0.3, 0.4, 0.5)]
+        self.assertTrue(all(b - a > 0.07 for a, b in zip(opened, opened[1:])), opened)       # every bit shows
+        self.assertLess(opened[-1], 0.8)
+        self.assertGreater(face(JawOpen=0.98).mouth, 0.95)
+        self.assertGreater(face(JawOpen=0.3, MouthSmileLeft=0.7, MouthSmileRight=0.7).wide, 0.8)
+        self.assertLess(face(JawOpen=0.3, MouthPucker=0.6).wide, -0.8)
+        rest = {"mouthstretchleft": 0.24, "mouthstretchright": 0.24}
+        self.assertEqual(face(rest=((0.0, 0.0, 0.0), rest), JawOpen=0.3, **rest).wide, 0.0)
+        self.assertGreater(face(MouthRight=0.5).aside, 0.5)
+        self.assertLess(face(MouthRight=0.5, mirror=False).aside, -0.5)
+
+    def test_one_cheek(self):
+        self.assertEqual(face(CheekPuff=0.8).look["cheeks"], (True, True))
+        self.assertEqual(face(CheekPuff=0.7, MouthRight=0.3).look["cheeks"], (True, False))     # the left one is full
+        self.assertEqual(face(CheekPuff=0.8, MouthLeft=0.15).look["cheeks"], (False, True))
+        self.assertEqual(face(CheekPuff=0.7, MouthRight=0.3, mirror=False).look["cheeks"], (False, True))
+        self.assertFalse(face(MouthRight=0.5).look["cheeks"])
+
+    def test_a_big_o_is_no_smile(self):
+        lips = {"MouthStretchLeft": 0.8, "MouthStretchRight": 0.8, "MouthLowerDownLeft": 0.75, "MouthLowerDownRight": 0.75}
+        f = face(JawOpen=0.98, MouthFunnel=0.13, **lips)            # as an iPhone sends it
+        self.assertEqual(f.viseme, "o")
+        self.assertLess(f.wide, 0.0)
+        f = face(JawOpen=0.6, MouthSmileLeft=0.7, MouthSmileRight=0.7)
+        self.assertEqual(f.viseme, "smile_open")
+        self.assertGreater(f.wide, 0.8)
+        self.assertEqual(face(JawOpen=0.43, MouthFunnel=0.06).viseme, "a")
+
     def test_mouth_and_looks(self):
         both = lambda name, v: {name + "Left": v, name + "Right": v}
         self.assertEqual(face(JawOpen=0.6).viseme, "a")
@@ -177,6 +206,16 @@ class Rig(unittest.TestCase):
         self.assertEqual(r.viseme, "o")
         self.assertGreater(r.mouth, 0.7)
         self.assertLess(self.rig(ft.Face(eyes=(0.0, 1.0)), left=True).eye_open["L"], 0.05)
+
+    def test_one_cheek_on_the_right_side(self):
+        look = {"mouth": "puffed", "cheeks": (True, False)}
+        self.assertEqual(self.rig(ft.Face(look=look))._cheeks_k, {"L": 0.0, "R": 1.0})          # her right = left of the screen
+        self.assertEqual(self.rig(ft.Face(look=look), left=True)._cheeks_k, {"L": 1.0, "R": 0.0})
+        r = self.rig(None)
+        r.expression = "puffed"
+        for _ in range(20):
+            r.step(1 / 60)
+        self.assertEqual(r._cheeks_k, {"L": 1.0, "R": 1.0})
 
     def test_goes_back_and_keeps_her_voice(self):
         r = self.rig(ft.Face(yaw=1.0, eyes=(0.0, 0.0), mouth=1.0))
