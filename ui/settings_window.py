@@ -8,13 +8,14 @@ from PyQt6.QtWidgets import (
     QSlider, QComboBox, QTextEdit, QTextBrowser, QFileDialog, QMessageBox, QScrollArea, QKeySequenceEdit, QProgressBar
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QObject, QEvent
-from PyQt6.QtGui import QIcon, QPixmap, QTextCursor, QKeySequence
+from PyQt6.QtGui import QIcon, QTextCursor, QKeySequence
 
 import antigravity_watch
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
+from .hidpi import PictureLabel
 from .img_utils import remove_white_background
 from .memory_dialog import EVERYTHING_CONSENT
 from .settings_kit import SIDE, STYLE, Card, Combo, Switch, button, hint_label, page, TitleBar
@@ -368,7 +369,7 @@ class SettingsWindow(QMainWindow):
                 ("relieved", "害羞擦汗", "avatar_relieved.png", "无语、长吁短叹时")):
             col = QVBoxLayout()
             col.setSpacing(6)
-            pic = QLabel()
+            pic = PictureLabel()
             pic.setFixedHeight(150)
             pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
             pic.setStyleSheet("background-color: #161126; border-radius: 8px;")
@@ -1096,9 +1097,7 @@ class SettingsWindow(QMainWindow):
         full_path = os.path.join(ASSETS_DIR, filename)
         lbl = self.outfit_cards[emo_key]["label_prev"]
         if os.path.exists(full_path):
-            pix = QPixmap(full_path)
-            scaled = pix.scaled(130, 136, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            lbl.setPixmap(scaled)
+            lbl.set_picture(full_path, 130, 136)
         else:
             lbl.setText("暂无图片")
 

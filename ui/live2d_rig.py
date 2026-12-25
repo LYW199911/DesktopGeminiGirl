@@ -26,6 +26,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 
 from app_paths import ASSETS_DIR
+from ui.hidpi import Job
 
 _RIG_ROOT = os.path.join(ASSETS_DIR, "live2d_rig")
 PACK_DIR_V1 = os.path.join(_RIG_ROOT, "hagemi")
@@ -221,6 +222,10 @@ PEEK_X = 250.0 * _CANVAS_PER_LOGICAL
 PEEK_EXIT_X = 212.0 * _CANVAS_PER_LOGICAL
 PEEK_ENTER_X = 200.0 * _CANVAS_PER_LOGICAL
 PEEK_HIDE_X = 390.0 * _CANVAS_PER_LOGICAL
+# Texture px per screen px. Every part is drawn turned and moved by fractions of a pixel, which smears
+# textures of just the screen's size: at 1.5 the outlines stay as crisp as in the drawings.
+FINER = 1.5
+RGB_FRAMES = 4   # frames in which the rainbow colours get round to every part once
 FX_SIZE = 190.0  # canvas px
 FX_HALO = ("fx_question",)  # effect icons drawn with a white rim so they read against her hair
 VISEME_WEIGHTS = (0.34, 0.2, 0.2, 0.14, 0.12)
@@ -530,6 +535,7 @@ class HagemiRig:
         self.ground_speed = 0.0        # canvas px/s the window is moving (set by the widget)
         self._src = {}      # id -> QImage at full resolution (released after scaling)
         self._pix = {}      # id -> QPixmap pre-scaled to the current pixel scale
+        self._job = Job()   # makes them for another screen or size
         self._pix_swap = {}  # iris id -> recoloured like the other eye (drawn when mirrored)
         self._pix_scale = 0.0
         self._eye_buf = {}  # side -> QImage scratch buffer
@@ -625,7 +631,7 @@ class HagemiRig:
         self._thrust = 0.0
         self.palette = {}              # colour group -> "#rrggbb" or "rgb" (see rig_palette)
         self._tints = {}               # (texture key, mirrored) -> rig_palette.Tint
-        self._frame = 0                # frames painted (the rainbow repaints half the parts in each)
+        self._frame = 0                # frames painted (the rainbow repaints some of the parts in each)
         self._fx_src = {}
         self._fx_pix = {}
         self._load_images()
@@ -646,14 +652,22 @@ class HagemiRig:
                     if not img.isNull():
                         self._fx_src[fn[:-4]] = img
 
-    def prepare(self, pixel_scale: float):
-        """Pre-scale textures to `pixel_scale` device px per canvas px (cached)."""
-        pixel_scale = min(1.0, max(0.05, pixel_scale))
-        if abs(pixel_scale - self._pix_scale) < 0.02 and self._pix:
+    def prepare(self, pixel_scale: float, wait: bool = True):
+        """Pre-scale textures for `pixel_scale` device px per canvas px (cached). wait=False: another
+        size is made in the background, and the textures there are stay in use until it is ready."""
+        scale = min(1.0, max(0.05, pixel_scale * FINER))
+        if self._pix and abs(scale - self._pix_scale) < 0.08 * scale:
             return
-        self._pix_scale = pixel_scale
-        self._pix.clear()
-        iris_img = {}
+        if wait or not self._pix:
+            self._use_textures(scale, self._scaled_parts(scale))
+            return
+        done = self._job.run(lambda: (scale, self._scaled_parts(scale)))
+        if done:
+            self._use_textures(*done)
+
+    def _scaled_parts(self, pixel_scale: float) -> dict:
+        """id -> picture at that scale. Also runs in a thread."""
+        out = {}
         for pid, path in self._paths.items():
             src = self._src.get(pid)
             if src is None:  # textures were released; reload this one
@@ -661,11 +675,13 @@ class HagemiRig:
                     QImage.Format.Format_ARGB32_Premultiplied)
             w = max(1, round(src.width() * pixel_scale))
             h = max(1, round(src.height() * pixel_scale))
-            scaled = src.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
-                                Qt.TransformationMode.SmoothTransformation)
-            self._pix[pid] = QPixmap.fromImage(scaled)
-            if pid in IRIS_SWAP or pid in SIDE_IRIS_TINT:
-                iris_img[pid] = scaled
+            out[pid] = src.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                  Qt.TransformationMode.SmoothTransformation)
+        return out
+
+    def _use_textures(self, pixel_scale: float, imgs: dict):
+        self._pix_scale = pixel_scale
+        self._pix = {pid: QPixmap.fromImage(img) for pid, img in imgs.items()}
         if "S:mouth_closed" in self._pix and SIDE_MOUTH_FAR < 0.99:
             try:
                 self._pix["S:mouth_closed"] = QPixmap.fromImage(_foreshorten_x(self._pix["S:mouth_closed"].toImage(), SIDE_MOUTH_FAR))
@@ -673,19 +689,19 @@ class HagemiRig:
                 print(f"[Live2DRig] mouth foreshortening failed: {e}")
         self._pix_swap = {}
         for pid, ref in IRIS_SWAP.items():
-            if pid in iris_img and ref in iris_img:
+            if pid in imgs and ref in imgs:
                 try:
                     if pid.startswith("S:"):
-                        img = _recolor_like(iris_img[pid], iris_img[ref])
+                        img = _recolor_like(imgs[pid], imgs[ref])
                     else:
-                        img = iris_img[ref].mirrored(True, False)
+                        img = imgs[ref].mirrored(True, False)
                     self._pix_swap[pid] = QPixmap.fromImage(img)
                 except Exception as e:  # recolouring is cosmetic; never let it break the rig
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
         for pid, (own, ref) in SIDE_IRIS_TINT.items():
-            if pid in iris_img and own in iris_img and ref in iris_img:
+            if pid in imgs and own in imgs and ref in imgs:
                 try:
-                    self._pix_swap[pid] = QPixmap.fromImage(_recolor_iris_pixels(iris_img[pid], iris_img[own], iris_img[ref]))
+                    self._pix_swap[pid] = QPixmap.fromImage(_recolor_iris_pixels(imgs[pid], imgs[own], imgs[ref]))
                 except Exception as e:
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
         self._tints.clear()
@@ -743,8 +759,8 @@ class HagemiRig:
         tint = self._tints.get((pid, mirrored)) if self._tints else None
         if tint is not None and tint.phase is not None:
             phase = self._rgb_phase()
-            # Every other frame, half the parts each: one frame apart is far too little to see
-            if phase != tint.phase and ((self._frame + len(pid)) % 2 == 0 or abs(phase - tint.phase) > 0.006):
+            # A part of them in each frame: a few frames apart is far too little to see
+            if phase != tint.phase and ((self._frame + len(pid)) % RGB_FRAMES == 0 or abs(phase - tint.phase) > 0.012):
                 table[pid] = tint.rainbow(phase)
         return table[pid]
 

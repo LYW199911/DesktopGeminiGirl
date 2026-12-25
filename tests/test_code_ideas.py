@@ -157,7 +157,7 @@ class Ideas(Folder):
 @unittest.skipUnless(HAS_QT, "needs PyQt6")
 class Window(Folder):
     def test_answers_once(self):
-        QApplication.instance() or QApplication([])
+        app = QApplication.instance() or QApplication([])      # noqa: F841 (kept, or it is gone at once)
         for press, want in ((lambda d: d.buttons[cd.YES].click(), "yes"), (lambda d: d.buttons[cd.OTHER].click(), "other"),
                             (lambda d: d.reject(), "no"), (lambda d: d.close(), "no")):
             got = []

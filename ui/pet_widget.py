@@ -1,12 +1,14 @@
+import math
 import os
 import sys
 import time
 from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QMenu, QApplication
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QTimer
-from PyQt6.QtGui import QPixmap, QAction, QPainter
+from PyQt6.QtGui import QAction, QImage, QImageReader, QPainter, QPixmap
 from .bubble_place import PlacesBubble
 from .bubble_widget import SpeechBubble
+from .hidpi import for_screen
 from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
 from brain.emotions import known
@@ -31,6 +33,8 @@ OUTFIT_LABELS = {
     "shocked": "抱头震惊表情",
     "relieved": "害羞无语擦汗"
 }
+
+WIDE = 1.44         # wider pictures (width : height) than this are made less high, to look about as large
 
 class DesktopPetWidget(PlacesBubble, QWidget):
     open_settings = pyqtSignal()
@@ -70,6 +74,8 @@ class DesktopPetWidget(PlacesBubble, QWidget):
         self._hover_direction = 1.0
         self._facing_left = False
         self._base_pixmap = None
+        self._drawings = {}         # the last few, as she changes her expression often
+        self._nudged = None         # (her place, where she is now) while a large picture does not fit there
         self._wander_dir = -1
         self._wander_pause_ticks = 0
 
@@ -106,33 +112,64 @@ class DesktopPetWidget(PlacesBubble, QWidget):
     def _load_avatar(self, path: str):
         self.avatar_path = path
         self.current_filename = os.path.basename(path)
-        if os.path.exists(path):
-            pixmap = QPixmap(path)
-            dpr = self.devicePixelRatioF() or 1.0
-            phys_h = max(1, int(round(self.target_height * dpr)))
-            max_phys_w = max(1, int(round(360 * dpr)))
-            scaled = pixmap.scaledToHeight(
-                phys_h,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            if scaled.width() > max_phys_w:
-                scaled = pixmap.scaledToWidth(
-                    max_phys_w,
-                    Qt.TransformationMode.SmoothTransformation
-                )
-            scaled.setDevicePixelRatio(dpr)
-
-            self._base_pixmap = scaled
+        size = QImageReader(path).size()
+        if not size.isEmpty():
+            w, h = self._picture_size(size.width(), size.height())
+            self._base_pixmap = self._drawing(w, h)
             self._apply_facing_pixmap()
-            logical_sz = scaled.deviceIndependentSize().toSize()
-            self.avatar_label.resize(logical_sz)
-            self.resize(logical_sz.width() + 12, logical_sz.height() + 14)
+            self.avatar_label.resize(w, h)
+            self._resize_in_view(w + 12, h + 14)
             self.avatar_label.move(6, 7)
         else:
             pet_name = self.config_mgr.get("pet_name", "哈Gemi")
             self.avatar_label.setText(pet_name)
             self.avatar_label.resize(160, 220)
             self.resize(160, 220)
+
+    def _drawing(self, w: int, h: int) -> QPixmap:
+        """Her picture at w x h for the screen she is on."""
+        key = (self.avatar_path, w, h, self.devicePixelRatioF() or 1.0)
+        if key not in self._drawings:
+            pix = for_screen(QImage(self.avatar_path), w, h, key[-1])
+            if pix.isNull():
+                return pix
+            if len(self._drawings) >= len(EMOTION_MAP):
+                del self._drawings[next(iter(self._drawings))]
+            self._drawings[key] = pix
+        return self._drawings[key]
+
+    def _picture_size(self, img_w: int, img_h: int) -> tuple:
+        """Her size for a picture: the height that was set. Wide pictures get the same area instead (but no
+        less than 360 px if they were that wide at full height), and none more than the screen has room for."""
+        shape = img_w / img_h
+        w = self.target_height * shape
+        if shape > WIDE:
+            w = max(min(w, 360.0), self.target_height * math.sqrt(WIDE * shape))
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen:
+            area = screen.availableGeometry()
+            w = min(w, area.width() / 2 - 12, (area.height() - 14) * shape)
+        return max(1, round(w)), max(1, round(w / shape))
+
+    def _resize_in_view(self, w: int, h: int):
+        """Another picture may be larger: she makes room for it if it would leave the screen, and goes
+        back to her place with the next one that fits there."""
+        before = self.geometry()
+        self.resize(w, h)
+        screen = QApplication.screenAt(before.center())
+        nudged = self._nudged is not None and self._nudged[1] == self.pos()
+        place = self._nudged[0] if nudged else self.pos()
+        self._nudged = None
+        if screen and (nudged or screen.availableGeometry().contains(before)):      # else the user put her there
+            self._move_into(screen.availableGeometry(), place)
+
+    def _move_into(self, area: QRect, place: QPoint):
+        """To her place, or as near to it as she is wholly in the area."""
+        at = QPoint(max(area.x(), min(place.x(), area.x() + area.width() - self.width())),
+                    max(area.y(), min(place.y(), area.y() + area.height() - self.height())))
+        self.move(at)
+        if at != place:
+            self._nudged = (place, at)
 
     def update_size(self, new_height: int):
         self.target_height = new_height
@@ -181,6 +218,8 @@ class DesktopPetWidget(PlacesBubble, QWidget):
                 if geom.x() - 100 <= sx <= geom.x() + geom.width() - 50 and \
                    geom.y() - 100 <= sy <= geom.y() + geom.height() - 50:
                     self.move(sx, sy)
+                    if self.width() > self.height():        # she may have been put there with a narrower picture
+                        self._move_into(geom, QPoint(sx, sy))
                     print(f"[DesktopPet] Restored saved pet position at ({sx}, {sy})", flush=True)
                     return
             except (ValueError, TypeError):
@@ -210,6 +249,12 @@ class DesktopPetWidget(PlacesBubble, QWidget):
     def paintEvent(self, event):
         if not self._base_pixmap or self._base_pixmap.isNull():
             return
+
+        ratio = self.devicePixelRatioF() or 1.0
+        if abs(self._base_pixmap.devicePixelRatio() - ratio) > 0.01:        # she is on another screen now
+            pix = self._drawing(self.width() - 12, self.height() - 14)
+            if not pix.isNull():
+                self._base_pixmap = pix
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

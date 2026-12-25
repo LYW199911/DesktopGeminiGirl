@@ -9,9 +9,10 @@ from PyQt6.QtWidgets import (
     QFrame, QComboBox, QLineEdit, QTextEdit, QMessageBox
 )
 from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QPixmap
+from PyQt6.QtGui import QDesktopServices
 from app_paths import ASSETS_DIR
 from version import VERSION
+from .hidpi import PictureLabel
 
 
 QQ_GROUP = "1135775083"
@@ -167,9 +168,8 @@ class FeedbackDialog(QDialog):
             qr_box = QVBoxLayout()
             qr_box.setSpacing(4)
             qr_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl_qr = QLabel()
-            pm = QPixmap(qr_path).scaled(96, 96, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            lbl_qr.setPixmap(pm)
+            lbl_qr = PictureLabel()
+            lbl_qr.set_picture(qr_path, 96, 96)
             lbl_qr.setFixedSize(102, 102)
             lbl_qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl_qr.setStyleSheet("background-color: #ffffff; border-radius: 8px; padding: 3px;")
