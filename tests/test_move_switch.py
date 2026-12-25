@@ -113,6 +113,11 @@ class MenuAndSettings(unittest.TestCase):
     def ticks(self):
         return self.win.chk_walk_enabled.isChecked(), self.win.chk_jetpack_enabled.isChecked()
 
+    def test_out_of_sight_she_keeps_no_pictures(self):
+        self.pet._ensure_action_loaded("idle")
+        self.pet.set_sprite_enabled(False)
+        self.assertEqual([k for k, act in self.pet.actions.items() if act["frames"] is not None], [])
+
     def test_one_switch(self):
         self.assertEqual((self.menu(click=True), self.ticks(), self.pet._move_locked), ("禁止移动", (False, False), True))
         self.assertEqual((self.menu(click=True), self.ticks(), self.pet._move_locked), ("恢复移动", (True, True), False))

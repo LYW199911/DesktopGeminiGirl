@@ -8,8 +8,8 @@ import json
 import gc
 import ctypes
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
-from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, QPointF, pyqtSignal, QSize
-from PyQt6.QtGui import QPainter, QPixmap, QColor, QFont, QCursor, QTransform, QAction, QImageReader
+from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, QPointF, pyqtSignal
+from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QTransform, QAction
 
 from app_paths import ASSETS_DIR
 from brain.emotions import known
@@ -18,6 +18,7 @@ from ui import companion
 from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.face_capture import FaceCapture
+from ui.hidpi import FramePack
 from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
@@ -313,10 +314,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self.actions[k] = {
                 "meta": meta,
                 "webp_path": wp,
-                "pixmap": None,
-                "decode_scale": 1.0,
-                "cell_w": fw,
-                "cell_h": fh,
+                "frames": None,             # FramePack while loaded
                 "frame_w": int(meta.get("LogicalFrameWidth", fw)),
                 "frame_h": int(meta.get("LogicalFrameHeight", fh)),
                 "crop": (
@@ -345,27 +343,14 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             return False
         if self._rig_handles(key):
             return True  # drawn live by the rig; the frame sheet is never decoded
-        if act.get("pixmap") is not None and not act["pixmap"].isNull():
+        if act["frames"]:
             return True
 
         wp = act.get("webp_path")
         if not wp or not os.path.exists(wp):
             return False
 
-        use_low_memory = self.config_mgr.get("dynamic_low_memory_mode", True)
-        dpr = self.devicePixelRatioF() or 1.0
-        # Physical pixels actually needed on screen vs. pixels stored per cell
-        needed_phys_h = act["crop"][3] * getattr(self, "scale_factor", 0.7) * dpr
-        if use_low_memory and needed_phys_h <= (act["cell_h"] * 0.55):
-            reader = QImageReader(wp)
-            orig_sz = reader.size()
-            reader.setScaledSize(QSize(orig_sz.width() // 2, orig_sz.height() // 2))
-            img = reader.read()
-            act["pixmap"] = QPixmap.fromImage(img)
-            act["decode_scale"] = 0.5
-        else:
-            act["pixmap"] = QPixmap(wp)
-            act["decode_scale"] = 1.0
+        act["frames"] = FramePack(wp, act["columns"], act["rows"], act["count"])
 
         if key == "idle":
             self._ensure_gaze_loaded()
@@ -390,7 +375,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                 meta = json.load(f)
             gx, gy = list(meta["GazeX"]), list(meta["GazeY"])
             self._gaze_pack = {
-                "meta": meta, "webp_path": wp, "pixmap": None,
+                "meta": meta, "webp_path": wp, "frames": None,
                 "gx": gx, "gy": gy, "center": (gx.index(0), gy.index(0)),
             }
             self._gaze_idx = self._gaze_pack["center"]
@@ -400,17 +385,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
 
     def _ensure_gaze_loaded(self):
         gp = getattr(self, "_gaze_pack", None)
-        if not gp or gp["pixmap"] is not None:
-            return
-        idle = self.actions.get("idle")
-        # Decode at the same scale as the idle sheet so eyes match its sharpness
-        if idle and idle.get("decode_scale", 1.0) < 1.0:
-            reader = QImageReader(gp["webp_path"])
-            sz = reader.size()
-            reader.setScaledSize(QSize(sz.width() // 2, sz.height() // 2))
-            gp["pixmap"] = QPixmap.fromImage(reader.read())
-        else:
-            gp["pixmap"] = QPixmap(gp["webp_path"])
+        if gp and not gp["frames"]:
+            meta = gp["meta"]
+            gp["frames"] = FramePack(gp["webp_path"], meta["Columns"], meta["Rows"], meta["Columns"] * meta["Rows"])
 
     def _update_gaze(self) -> None:
         gp = getattr(self, "_gaze_pack", None)
@@ -453,20 +430,18 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         gp = getattr(self, "_gaze_pack", None)
         if not gp or self.current_action_key != "idle" or not self._gaze_idx or self._gaze_idx == gp["center"]:
             return
-        pm = gp["pixmap"]
-        if pm is None or pm.isNull():
+        frames = gp["frames"]
+        if not frames:
             return
         meta = gp["meta"]
-        cols, rows = int(meta["Columns"]), int(meta["Rows"])
         n = int(meta["FrameCount"])
         j = int(self.current_frame * float(meta.get("SampleFps", 12)) / float(act["base_fps"])) % n
         ix, iy = self._gaze_idx
         r = iy * len(gp["gx"]) + ix
-        cw, ch = pm.width() / cols, pm.height() / rows
-        src = QRectF(j * cw, r * ch, cw, ch)
         sf = self.scale_factor
         dst = QRectF(15 + meta["LogicalX"] * sf, 15 + meta["LogicalY"] * sf, meta["LogicalW"] * sf, meta["LogicalH"] * sf)
-        painter.drawPixmap(dst, pm, src)
+        frames.fit(dst.width() * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
+        frames.paint(painter, r * int(meta["Columns"]) + j, dst)
 
     # ---- Live2D real-time idle (layered parts drawn with QPainter, see ui/live2d_rig.py) ----
     def _load_rig(self):
@@ -676,8 +651,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             return
         freed = False
         for k, act in self.actions.items():
-            if k != "idle" and act.get("pixmap") is not None:
-                act["pixmap"] = None
+            if k != "idle" and act["frames"] is not None:
+                act["frames"] = None
                 freed = True
         if freed:
             gc.collect()
@@ -691,7 +666,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         """Reloads action index (12fps low-RAM vs 24fps high-RAM) and active textures."""
         self.config_mgr.load()
         for act in self.actions.values():
-            act["pixmap"] = None
+            act["frames"] = None
         self._load_actions()
         self.current_frame = 0
         self._ensure_action_loaded(self.current_action_key)
@@ -1096,7 +1071,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self.bubble.hide()
             self.hide()
             for act in self.actions.values():
-                act["pixmap"] = None
+                act["frames"] = None
             import gc
             gc.collect()
         else:
@@ -2389,9 +2364,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         if not act:
             return
         use_rig = self._rig_active()
-        if not use_rig and (not act.get("pixmap") or act["pixmap"].isNull()):
+        if not use_rig and not act["frames"]:
             self._ensure_action_loaded(self.current_action_key)
-            if not act.get("pixmap") or act["pixmap"].isNull():
+            if not act["frames"]:
                 return
 
         painter = QPainter(self)
@@ -2414,7 +2389,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                 # Peeking: the body slides past the frame edge (the screen / window edge)
                 painter.setClipRect(QRectF(0, 0, 15 + 640.0 * self.scale_factor, self.height()))
             rig_tf = self._rig_transform()
-            self._rig.prepare(RIG_TO_LOGICAL * self.scale_factor * (self.devicePixelRatioF() or 1.0))
+            self._rig.prepare(RIG_TO_LOGICAL * self.scale_factor * (self.devicePixelRatioF() or 1.0), wait=False)
             # The mirror below and the rig's left/right eye colours must come from the same flag:
             # _facing_left can change between the 60 fps step and this paint (mouse, navigation)
             self._rig.facing_left = self._facing_left
@@ -2423,19 +2398,11 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self._paint_overlays(painter)
             return
 
-        idx = self.current_frame
-        col = idx % act["columns"]
-        row = idx // act["columns"]
-
-        ds = act.get("decode_scale", 1.0)
-        fw = act["cell_w"] * ds
-        fh = act["cell_h"] * ds
-
-        src_rect = QRectF(col * fw, row * fh, fw, fh)
         crop_x, crop_y, crop_w, crop_h = act["crop"]
         sf = self.scale_factor
-        dst_rect = QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf)
-        painter.drawPixmap(dst_rect, act["pixmap"], src_rect)
+        frames = act["frames"]
+        frames.fit(crop_w * sf * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
+        frames.paint(painter, self.current_frame, QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf))
         self._paint_gaze(painter, act)
 
         painter.resetTransform()
