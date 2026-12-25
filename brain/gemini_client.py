@@ -84,7 +84,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import code_ideas, desktop_want, long_memory, quick_reply, speech_style
+from . import code_ideas, desktop_want, long_memory, quick_reply, relationship, speech_style
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -832,7 +832,18 @@ class GeminiCritiqueEngine:
         style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
         prompt = get_system_prompt(pet_name, catchphrases, custom, persona_style=style)
         grown = "" if custom.strip() else self.long_memory.persona_prompt()
-        return f"{prompt}\n\n{grown}" if grown else prompt
+        return "\n\n".join(x for x in (prompt, self._bond_prompt(), grown) if x)
+
+    def _bond_prompt(self) -> str:
+        custom = str(self.config_mgr.get("custom_system_prompt", "") or "")
+        return relationship.prompt(self.config_mgr.get, custom_persona=bool(custom.strip()))
+
+    def _addressed(self, sys_prompt: str, user_prompt: str, *keep: str) -> Tuple[str, str]:
+        """Both prompts with what she calls the user in place of 「主人」 (brain/relationship.py).
+        keep: words of others in them, which stay as they are."""
+        get = self.config_mgr.get
+        keep = (get("custom_system_prompt", "") or "", self._bond_prompt()) + keep
+        return relationship.reword(sys_prompt, get, keep), relationship.reword(user_prompt, get, keep)
 
     def _reply_prompt(self) -> str:
         on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
@@ -846,7 +857,7 @@ class GeminiCritiqueEngine:
         sys_prompt = self._persona_prompt(pet_name)
         walk, fly, win, push = self._intent_flags()
         sys_prompt = sys_prompt + "\n\n" + intent_prompt(False, walk, fly, win, push)
-        user_prompt = idle_think_prompt(ctx, pet_name)
+        sys_prompt, user_prompt = self._addressed(sys_prompt, idle_think_prompt(ctx, pet_name), str(ctx.get("title", "") or ""))
         if self.provider == "openai_compatible":
             return self._call_openai_compatible(sys_prompt, user_prompt, None, pet_name)
         if self.provider == "vertex":
@@ -872,7 +883,7 @@ class GeminiCritiqueEngine:
         if source is None:
             return None, "那个文件夹里没找到能看的代码"
         if code_ideas.unsaved(title, path):
-            return None, f"{source.name} 还没保存，主人先保存一下"
+            return None, relationship.say(f"{source.name} 还没保存，主人先保存一下", self.config_mgr.get)
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return None, "还没有填 API Key"
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
@@ -884,7 +895,7 @@ class GeminiCritiqueEngine:
         for _ in range(2):
             _verbatim.on = True
             try:
-                text = call(sys_prompt, code_ideas.prompt(source, first, code, words, avoid, why), None, pet_name)
+                text = call(*self._addressed(sys_prompt, code_ideas.prompt(source, first, code, words, avoid, why), code, words), None, pet_name)
             finally:
                 _verbatim.on = False
             if speech_style.is_failure(text) or text.startswith("[curious] 喵？"):
@@ -911,7 +922,7 @@ class GeminiCritiqueEngine:
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
-            return f"[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"
+            return relationship.say("[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~", self.config_mgr.get)
 
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
@@ -948,6 +959,7 @@ class GeminiCritiqueEngine:
             history_context=history_context,
             extra="\n".join(x for x in extra if x)
         )
+        sys_prompt, user_prompt = self._addressed(sys_prompt, user_prompt, window_title, process_name, opened)
 
         if self.provider == "openai_compatible":
             text = self._call_openai_compatible(sys_prompt, user_prompt, image_b64, pet_name)
@@ -996,7 +1008,7 @@ class GeminiCritiqueEngine:
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
-            return f"[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"
+            return relationship.say("[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~", self.config_mgr.get)
 
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
@@ -1031,6 +1043,8 @@ class GeminiCritiqueEngine:
                                               process=process_name, title=window_title)) if x),
             reply_to=reply_to
         )
+        sys_prompt, user_prompt = self._addressed(sys_prompt, user_prompt, window_title, process_name, user_comment,
+                                                  want.what if want else "", *(i.name for i in desktop))
 
         if self.provider == "openai_compatible":
             text = self._call_openai_compatible(sys_prompt, user_prompt, image_b64, pet_name)

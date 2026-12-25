@@ -104,6 +104,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_check_update": True,
     "auto_update_mode": "download_prompt",
     "show_qq_group_popup": True,
+    "relationship": "master",          # brain/relationship.py: master, friend, family, lover or custom
+    "relationship_custom": "",         # the user's own words for "custom"
+    "user_address": "",                # what she calls the user; "": as usual for the relationship (主人)
     "pet_name": "哈Gemi",
     "catchphrases": ["喵~", "喵？！", "哼~", "盯——"],
     "persona_style": "元气毒舌",

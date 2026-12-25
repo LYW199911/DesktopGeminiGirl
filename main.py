@@ -41,7 +41,7 @@ from perception.window_tracker import front_window_info, get_foreground_window_i
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want
+from brain import code_ideas, desktop_want, relationship
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -558,7 +558,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 result, why = "no", "出了点问题"
             if result != "sent":
                 self.logger.warning(f"弹幕「{text}」没有确认发出（{result}）：{why}。")
-            self.critique_ready.emit(self.DANMU_RESULTS[result].format(text=text, why=why))
+            self.critique_ready.emit(relationship.say(self.DANMU_RESULTS[result]).format(text=text, why=why))
         threading.Thread(target=worker, daemon=True).start()
 
     def _screen_changed(self, x: int, y: int, shot: dict) -> bool:

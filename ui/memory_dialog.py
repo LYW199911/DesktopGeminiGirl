@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderVie
                              QPushButton, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from brain.long_memory import MAX_LEN, LongMemory
+from brain.relationship import about
 
 EVERYTHING_CONSENT = (
     "打开后，哈Gemi 会尽量把看到、听到的都记下来，慢慢形成你的用户画像：\n\n"
@@ -111,11 +112,11 @@ class MemoryDialog(QDialog):
         self.list.setColumnHidden(1, self.kind() != "user")
         self.input.setVisible(bool(placeholder))
         self.btn_add.setVisible(bool(placeholder))
-        self.input.setPlaceholderText(placeholder)
+        self.input.setPlaceholderText(about(placeholder))
         self.list.clear()
         notes = self.memory.all(self.kind())
         for n in notes:
-            text = f"{n['topic']} · {n['item']}：{n['text']}" if self.kind() == "seen" else n["text"]
+            text = f"{n['topic']} · {n['item']}：{n['text']}" if self.kind() == "seen" else about(n["text"])
             day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))
             item = QTreeWidgetItem([text, n.get("due", ""), day(n["created"])])
             item.setData(0, Qt.ItemDataRole.UserRole, n["id"])

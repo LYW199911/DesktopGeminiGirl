@@ -47,6 +47,9 @@
   "enable_persistent_memory": true,
   "auto_update_mode": "download_prompt",
   "show_qq_group_popup": true,
+  "relationship": "master",
+  "relationship_custom": "",
+  "user_address": "",
   "pet_name": "哈Gemi",
   "catchphrases": [
     "喵~",
