@@ -148,6 +148,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
     toggle_step_back = pyqtSignal()
+    toggle_live_watch = pyqtSignal()
     toggle_lock_move = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
     wake_from_sleep = pyqtSignal()
@@ -1066,6 +1067,11 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self._nav_state = None
             self._nav_target = None
             self._nav_focus_rect = None
+            self._sit_state = self._sit_nav = None      # she is standing when she comes back
+            self._unwatch_sit_window()
+            self._carry_state = None
+            self._is_peeking = False
+            self._peek_timer.stop()
             self.physics_timer.stop()
             self.eviction_timer.stop()
             self.bubble.hide()
@@ -1076,8 +1082,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             gc.collect()
         else:
             self._ensure_action_loaded("idle")
-            self.current_action_key = "idle"
-            self.current_frame = 0
+            self.current_action_key = ""
+            self.set_action("idle")             # (tells the live drawing, too)
             if not self.physics_timer.isActive():
                 self.physics_timer.start(16)
             if sys.platform == "darwin":
@@ -2243,6 +2249,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         act_reopen = QAction("打开刚才的评论", self)
         act_reopen.triggered.connect(self.reopen_last_bubble)
         menu.addAction(act_reopen)
+
+        act_live = QAction("结束陪看" if self.switch_states().get("live") else "开始陪看（实时看屏幕、聊天）", self)
+        act_live.triggered.connect(self.toggle_live_watch.emit)
+        menu.addAction(act_live)
 
         if self._rig_handles("wave"):
             pose_menu = menu.addMenu("摆个动作")

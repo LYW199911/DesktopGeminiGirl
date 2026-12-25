@@ -30,6 +30,9 @@ class FaceCapture:
         if t is None:
             return None
         face = t.current()
+        seat = getattr(self.pet, "_sit_state", None)
+        if face is not None and seat and self.pet._rig._view == "side":
+            seat["until"] = 0.0         # her face moves with the user's only while she faces them: up she gets
         if face is not None and self._told != "face":
             self._told = "face"
             self.pet.show_critique("看到你啦喵！先正对手机、放松表情，歪了就右键点「回正」~", duration_ms=6000)

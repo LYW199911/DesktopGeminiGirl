@@ -210,6 +210,12 @@ class Menu(unittest.TestCase):
             tracker.stop.assert_called_once()
             self.assertIsNone(self.c.face())
 
+    def test_she_gets_up_for_it(self):
+        self.c.tracker = mock.Mock(current=lambda: ft.Face())
+        self.pet._rig, self.pet._sit_state = types.SimpleNamespace(_view="side"), {"until": 99.0}
+        self.c.face()
+        self.assertEqual(self.pet._sit_state["until"], 0.0)
+
     def test_needs_the_live_drawing(self):
         self.pet._rig_active_style = lambda: False
         self.c.toggle()

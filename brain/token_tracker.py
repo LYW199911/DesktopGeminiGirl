@@ -3,7 +3,7 @@ import json
 import datetime
 import threading
 import requests
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 from app_paths import TOKEN_USAGE_DIR
 
 USAGE_DIR = TOKEN_USAGE_DIR
@@ -210,7 +210,9 @@ class TokenTracker:
         os.makedirs(USAGE_DIR, exist_ok=True)
         return USAGE_DIR
 
-    def record(self, prompt_tokens: int, completion_tokens: int, model: str, provider: str, cfg: dict):
+    def record(self, prompt_tokens: int, completion_tokens: int, model: str, provider: str, cfg: dict,
+               cost_usd: Optional[float] = None):
+        """cost_usd: what it cost, where sound and pictures have prices of their own."""
         p_tok = max(0, int(prompt_tokens))
         c_tok = max(0, int(completion_tokens))
         if cfg.get("token_price_mode", "auto") == "custom":
@@ -222,7 +224,7 @@ class TokenTracker:
         else:
             in_price, out_price = get_reference_unit_price(model, provider)
 
-        cost = (p_tok / 1_000_000.0) * in_price + (c_tok / 1_000_000.0) * out_price
+        cost = (p_tok / 1_000_000.0) * in_price + (c_tok / 1_000_000.0) * out_price if cost_usd is None else float(cost_usd)
         today = datetime.date.today()
         path = self._day_file(today)
         with self._file_lock:

@@ -144,6 +144,14 @@ class Saying(Base):
         self.run_for(c, 1)
         self.assertEqual(len(self.owner.shown), 1)
 
+    def test_they_wait_while_she_watches_along(self):
+        c = self.companion()
+        self.owner.live = mock.Mock(running=True)
+        self.run_for(c, 8)
+        self.assertEqual(self.owner.shown, [])
+        c.start_focus(25)
+        self.owner.live.stop.assert_called_once()
+
     def test_a_film_in_a_window_does_not_hold_them(self):
         self.info["scene"], self.idle = "video", 400.0
         self.assertEqual(len(self.run_for(self.companion(), 6)), 1)

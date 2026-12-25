@@ -20,6 +20,7 @@
 
 - **看屏幕吐槽**：识别你正在玩的游戏、看的视频、写的代码，主动点评；也可以按 `Ctrl + F9` 随时叫她。
 - **聊天和语音**：打字或说话都行，她会用语音回答，音色、语速和人设都能改。
+- **陪看模式**（默认关闭）：她坐在旁边和你一起看片、看直播、打游戏，实时看画面、听声音，用语音跟你聊，随时可以插话。要用 Google 官方的 Gemini Key，费用跟看的时间走，一次和一天各有时间上限；说明和费用在设置中心「陪看模式」里。听电脑播放的声音只有 Windows 可以。
 - **自己决定做什么**：看哪里、去哪里、做什么动作，可以由 AI 自己选。
 - **点开她好奇的东西**（Windows，实验性，默认关闭）：看到想看的视频她会说出来，你回一句「那你看看」，她圈出位置、倒数 3 秒再点开，之后接着和你聊这个视频。随时可以拒绝；也可以让她「点下暂停」「点旁边的标签页」。付款、登录、删除这类按钮一律先问你，游戏里只动嘴不动手。
 - **面部捕捉**（实验功能，需要「Live2D 实时」）：右键 →「面部捕捉」→「开始」。用手机拍你的脸，她跟着你转头、眨眼、张嘴、挑眉。iPhone 用 VTube Studio（设置里打开「3rd Party PC Clients」），安卓用 MeowFace；手机和电脑要在同一个 Wi-Fi，手机只发表情数值，不传画面；
@@ -64,6 +65,9 @@
 
 ### 要花钱吗？
 软件本身免费。AI 调用按你选择的服务商规则计算，会消耗对应账号的额度或产生费用。
+
+### 陪看模式要花多少钱？
+用付费的 Gemini Key，按默认设置大约每小时 0.8～2.4 美元，价格以 [Google 的价格页](https://ai.google.dev/gemini-api/docs/pricing#gemini-live-1)为准。免费的 Key 不收钱，但 Google 会用你发过去的内容改进产品，也可能有人工查看。默认一次最多 20 分钟、一天最多 60 分钟，设置里可以改。
 
 ### 她会上传我的屏幕吗？
 需要看屏幕时，截图会发给你自己选择的 AI 服务商，用来生成点评，不会发给本项目的作者。登录、密码、银行、邮箱这类窗口她不看，截图里露出来的部分也会涂掉。不想让她主动看屏幕，可以在右键菜单的「快捷开关」里关掉自动感知，只在按 `Ctrl + F9` 时才让她看。打开了「Dev 桌面互动」时，你的话提到屏幕上的东西，也会随这句话发送一张当前窗口的截图。API Key 只保存在你的电脑上。
@@ -226,6 +230,9 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
 | `auto_update_mode` | `"download_prompt"` | 有新版本时：download_prompt、notify_only 或 download_and_install |
 | `dynamic_fps` | `15` | 动态立绘的帧率，8 到 24 |
 | `dynamic_low_memory_mode` | `true` | 省内存（12 帧）；关掉更顺滑 |
+| `live_watch_frame_seconds` | `5` | 陪看时隔几秒看一眼画面 |
+| `live_watch_away_minutes` | `15` | 陪看时多少分钟没有动静就停 |
+| `live_watch_model` | `"gemini-live-1"` | 陪看用的实时模型 |
 | `gemini_tts_model` | `"gemini-3.8-flash-tts"` | Gemini 语音的模型 |
 | `hachimic_url` | `"http://127.0.0.1:8794"` | HachiMic 的地址 |
 
@@ -267,6 +274,8 @@ DesktopGeminiGirl/
 ├── brain/                      # AI 推理大脑
 │   ├── gemini_client.py        # Gemini 原生 / Vertex AI / Antigravity 订阅 / OpenRouter 调度引擎
 │   ├── prompts.py              # 元气毒舌人设与多场景提示词构建
+│   ├── live_session.py         # 陪看：Gemini Live API 实时连接
+│   ├── live_watch.py           # 陪看：提示词、价格与时长上限
 │   ├── context_memory.py       # 上下文记忆管理
 │   ├── relationship.py         # 她和你的关系、她怎么叫你
 │   ├── reminders.py            # 喝水、久坐、眼睛、睡觉提醒的规则（本地）
@@ -277,9 +286,13 @@ DesktopGeminiGirl/
 ├── perception/                 # 屏幕与桌面环境感知
 │   ├── window_tracker.py       # 跨平台 (Win32/macOS System Events) 前台活跃窗口与场景分类
 │   ├── screen_capture.py       # 高性能局部/全屏屏幕截图与多模态图像压缩
+│   ├── live_eyes.py            # 陪看：前台窗口画面与私密窗口检查
+│   ├── live_ears.py            # 陪看：麦克风里主人说话的检测
+│   ├── system_audio.py         # 陪看：电脑正在播放的声音 (Windows WASAPI)
 │   ├── tencent_asr.py          # 腾讯云一句话语音识别
 │   └── hotkey_listener.py      # 全局键盘快捷键监听 (支持 Win/Mac 跨平台修饰键)
 ├── tts/                        # 语音播报模块
+│   ├── live_voice.py           # 陪看：边收边播她的声音
 │   └── edge_speaker.py         # 微软 Edge-TTS 异步语音生成与播放 (Win32 MCI / macOS afplay)
 ├── ui/                         # 界面与交互设计
 │   ├── bubble_widget.py        # 自适应防塌陷漫画白气泡框 (PingFang SC / 微软雅黑 字体兼容)
@@ -287,6 +300,7 @@ DesktopGeminiGirl/
 │   ├── settings_window.py      # 全功能 GUI 设置中心 (含 Vertex AI、Antigravity 会员与各渠道配置)
 │   ├── companion.py            # 提醒、专注和每周总结与桌宠之间的连接
 │   ├── weekly_dialog.py        # 每周总结窗口
+│   ├── live_watch.py           # 陪看模式的总控（另有 live_badge.py 屏幕提示、live_watch_tab.py 设置页）
 │   ├── tray_icon.py            # 系统托盘菜单
 │   ├── interaction_dialog.py   # 吐槽交互对话框
 │   └── img_utils.py            # 智能白色背景抠图转换工具
@@ -309,6 +323,7 @@ DesktopGeminiGirl/
 
 - **本地保存**：配置、记忆、立绘和音频缓存都保存在你的电脑上；
 - **截图和聊天内容**：只发送给你选择的 AI 服务商，用来生成回复；语音合成和语音识别会把对应的文字或录音发给所选的语音服务；
+- **陪看模式**：只有你点了「开始陪看」才会发送，期间屏幕上一直有提示。发送的是最前面窗口的画面、电脑播放的声音（可关）和你说的话（可关），都只发给 Google。密码、网银、邮箱、无痕窗口和你在「我的标签」里屏蔽的窗口在前面时，画面和电脑的声音都不发；
 - **代码公开**：全部源代码都在本仓库，没有遥测或统计服务器。
 
 ---

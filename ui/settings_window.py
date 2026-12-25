@@ -166,11 +166,13 @@ class SettingsWindow(QMainWindow):
         right.addWidget(bottom)
         across.addLayout(right, 1)
 
+        from .live_watch_tab import LiveWatchTab
         from .tags_tab import TagsTab
         self.tab_tags = TagsTab(self.config_mgr)
         self.page_companion = CompanionPage()
+        self.tab_live = LiveWatchTab(self.config_mgr)
         for title, build in (("AI 模型", self._build_model_page), ("说话与互动", self._build_company_page),
-                             ("陪伴", lambda _title: self.page_companion.widget),
+                             ("陪伴", lambda _title: self.page_companion.widget), ("陪看模式", lambda _title: self.tab_live),
                              ("外观", self._build_look_page), ("声音", self._build_voice_page),
                              ("人设", self._build_persona_page), ("我的标签", lambda _title: self.tab_tags),
                              ("通用", self._build_general_page), ("日志", self._build_logs_page)):

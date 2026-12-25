@@ -47,7 +47,8 @@ class Companion(QObject):
     def _occupied(self) -> bool:
         """She is busy, gone, or in the middle of something with the user."""
         o, pet = self.owner, self.owner.pet
-        return bool(o._game_hwnd or o._is_sleeping or o._is_analyzing or o._voice_recording or o._voice_transcribing or o._code_dialog
+        live = getattr(o, "live", None)         # 陪看: she is talking with the user, about something else
+        return bool(live and live.running or o._game_hwnd or o._is_sleeping or o._is_analyzing or o._voice_recording or o._voice_transcribing or o._code_dialog
                     or o.click_consent.pending() or o.speaker.is_playing()
                     or time.time() - o._last_line[1] < self.AFTER_HER_WORDS
                     or pet is None or (self.get("enable_pet_sprite", True) and not pet.isVisible())
@@ -106,6 +107,9 @@ class Companion(QObject):
 
     # ------------------------------------------------------------------ focus sessions
     def start_focus(self, minutes: int):
+        live = getattr(self.owner, "live", None)
+        if live and live.running:
+            live.stop("开始专注", say=False)
         self._say_focus(self.focus.start(minutes, time.time()))
 
     def choose_focus(self):
@@ -176,7 +180,7 @@ class Companion(QObject):
         """She sits on the ground typing (real-time Live2D) or codes standing (WebP); a drawing just stands there."""
         pet = self.owner.pet
         action, seat = getattr(pet, "current_action_key", None), getattr(pet, "_sit_state", None)
-        if action is None:
+        if action is None or pet.face_capture.on:       # (with the user's face she stands and looks at them)
             return
         if pet._rig_handles("sit_loop"):
             if seat is None and action == "idle" and pet._has_footing():
