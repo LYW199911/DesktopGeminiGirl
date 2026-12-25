@@ -681,6 +681,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 if hasattr(old_pet, "interaction_dialog") and old_pet.interaction_dialog:
                     old_pet.interaction_dialog.hide()
                     old_pet.interaction_dialog.close()
+                if hasattr(old_pet, "face_capture"):
+                    old_pet.face_capture.stop()
                 old_pet.close()
                 old_pet.deleteLater()
             except Exception as e:
@@ -1585,6 +1587,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         except Exception:
             pass
         if self.pet:
+            if hasattr(self.pet, "face_capture"):
+                self.pet.face_capture.stop()
             self.pet.close()
         self.settings_win.close()
         QApplication.quit()

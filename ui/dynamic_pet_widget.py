@@ -16,6 +16,7 @@ from brain.emotions import known
 from config_manager import ConfigManager
 from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
+from ui.face_capture import FaceCapture
 from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
@@ -252,6 +253,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         self.scale_x_ease = 1.0
         self.particles = []
         self.time_counter = 0.0
+
+        self.face_capture = FaceCapture(self)
 
         # Sub-widgets: Compact Bubble & Interaction Dialog
         self.bubble = DynamicSpeechBubble()
@@ -539,6 +542,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
     def _rig_active(self) -> bool:
         return self._rig_handles(self.current_action_key)
 
+    def _rig_active_style(self) -> bool:
+        return self._rig is not None and self.idle_style == "live2d_rt"
+
     def _rig_transform(self) -> QTransform:
         """Rig canvas px -> widget logical px (before the shared tilt / flip transform)."""
         sf = self.scale_factor
@@ -597,6 +603,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             self._rig_last_pos = None
             return
         rig.facing_left = self._facing_left
+        rig.face = self.face_capture.face()
         # Gaze: same soft saturation as the pre-rendered overlay, but continuous
         cur = self._gaze_point(bool(self.config_mgr.get("live2d_gaze_follow", True)))
         if cur is not None:
@@ -1547,7 +1554,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
 
     def apply_intent(self, intent: dict, look_phys=None):
         """intent from brain.intent.parse_intent; look_phys = (x, y) physical desktop px or None."""
-        if not intent:
+        if not intent or (self._rig is not None and self._rig.face is not None):     # the user is moving her face
             return
         if look_phys is not None:
             dpr = self.devicePixelRatioF() or 1.0
@@ -1899,6 +1906,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
         # Occasional wandering: mostly standing still (idle), occasionally strolling or flying to a focus spot
         elif not self._carry_state and not getattr(self, "_is_sleeping_anim", False) and not getattr(self, "_is_peeking", False) and self._air != "fall" and (fly_on if self._air or self._aloft() else walk_on or fly_on) and not self.is_dragging and (
                 self._air or self.current_action_key in ("idle", "walk", "walk_slow", "ninja_run")):
+            if self._rig is not None and self._rig.face is not None:
+                self._wander_pause_ticks = max(self._wander_pause_ticks, 600)      # she stays while the user moves her face
             if self._wander_pause_ticks > 0:
                 self._wander_pause_ticks -= 1
                 if self.current_action_key in ("walk", "walk_slow", "ninja_run"):
@@ -2307,6 +2316,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             a = QAction("调色盘（瞳色 / 头发 / 衣服 / RGB）…", self)
             a.triggered.connect(lambda _checked=False: self.open_palette())
             wear_menu.addAction(a)
+
+        if self._rig is not None:
+            self.face_capture.fill(menu)
 
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             dev_menu = menu.addMenu("窗口互动")

@@ -1,0 +1,221 @@
+"""Her face driven by a phone (perception/face_track.py, ui/face_capture.py, HagemiRig.face)."""
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from perception import face_track as ft  # noqa: E402
+
+
+def packet(head=(0.0, 0.0, 0.0), found=True, **shapes):
+    return json.dumps({"Timestamp": 1, "Hotkey": -1, "FaceFound": found, "Rotation": dict(zip("xyz", head)), "NewField": [1],
+                       "BlendShapes": [{"k": k, "v": v} for k, v in shapes.items()]}).encode()
+
+
+def face(head=(0.0, 0.0, 0.0), rest=None, mirror=True, **shapes):
+    m = ft.Mapper(mirror)
+    rest = rest or ((0.0, 0.0, 0.0), {})
+    for i in range(ft.CALIBRATE):
+        m(*rest, i * 0.02)
+    for i in range(20):
+        f = m(head, {ft._key(k): v for k, v in shapes.items()}, 1.0 + i * 0.02)
+    return f
+
+
+class Packets(unittest.TestCase):
+    def test_both_apps(self):
+        for name in ("EyeBlinkLeft", "eyeBlinkLeft", "eyeBlink_L"):
+            self.assertEqual(ft.parse(packet(**{name: 0.5})), (True, (0.0, 0.0, 0.0), {"eyeblinkleft": 0.5}))
+        self.assertEqual(ft.parse(packet(JawOpen=7.0))[2], {"jawopen": 1.0})
+
+    def test_rubbish(self):
+        for data in (b"", b"\xff\xfe", b"[]", b"1", b'{"BlendShapes":[{"k":"a"}]}', b'{"Rotation":{"x":NaN}}', b'{"Rotation":[1]}'):
+            got = ft.parse(data)
+            self.assertTrue(got is None or got[2] == {}, data)
+
+    def test_address(self):
+        self.assertEqual(ft.valid_address(" 192.168.1.23 "), "192.168.1.23")
+        for bad in ("", "phone", "8.8.8.8", "192.168.1", "255.255.255.255", "0.0.0.0", "224.0.0.1"):
+            self.assertEqual(ft.valid_address(bad), "", bad)
+
+
+class Mapping(unittest.TestCase):
+    def test_head_like_a_mirror(self):
+        self.assertGreater(face((20, 0, 0)).yaw, 0.5)               # to one's right = right on the screen
+        self.assertLess(face((20, 0, 0), mirror=False).yaw, -0.5)
+        self.assertGreater(face((0, -15, 0)).pitch, 0.5)
+        self.assertLess(face((0, 0, 15)).roll, -8)                  # to the left shoulder
+        self.assertAlmostEqual(face((-179, 0, 0), rest=((179, 0, 0), {})).yaw, 2 / 28, places=3)
+
+    def test_wink(self):
+        left, right = face(EyeBlinkLeft=0.9, EyeBlinkRight=0.4).eyes
+        self.assertLess(left, 0.05)
+        self.assertGreater(right, 0.85)
+        self.assertGreater(face(EyeBlinkLeft=0.9, mirror=False).eyes[0], 0.85)
+
+    def test_a_face_at_rest_is_at_rest(self):
+        rest = {"eyeblinkleft": 0.3, "eyeblinkright": 0.3, "mouthsmileleft": 0.2, "mouthsmileright": 0.2, "browdownleft": 0.3, "browdownright": 0.3}
+        f = face((5, 5, 5), rest=((5, 5, 5), rest), **rest)
+        self.assertEqual((f.yaw, f.pitch, abs(f.roll), f.eyes, f.mouth, f.mood), (0, 0, 0, (1, 1), 0, None))
+        self.assertFalse(any(f.look.values()))
+
+    def test_mouth_and_looks(self):
+        both = lambda name, v: {name + "Left": v, name + "Right": v}
+        self.assertEqual(face(JawOpen=0.6).viseme, "a")
+        self.assertEqual(face(MouthPucker=0.7).viseme, "u")
+        self.assertEqual(face(JawOpen=0.4, MouthFunnel=0.6).viseme, "o")
+        self.assertEqual(face(JawOpen=0.5, **both("MouthSmile", 0.8)).viseme, "smile_open")
+        self.assertEqual(face(JawOpen=0.5, MouthClose=0.6).mouth, 0)
+        self.assertEqual(face(CheekPuff=0.8).look["mouth"], "puffed")
+        self.assertEqual(face(**both("BrowDown", 0.8)).mood, "angry")
+        self.assertEqual(face(**both("MouthSmile", 0.8), **both("EyeBlink", 0.8)).mood, "happy")
+
+    def test_no_flicker(self):
+        s = ft._Steady("a", 0.1)
+        self.assertEqual([s(v, t) for v, t in (("e", 0.0), ("a", 0.05), ("e", 0.1), ("e", 0.15), ("e", 0.21))], ["a", "a", "a", "a", "e"])
+
+
+class Phone:
+    """Answers like the app: only when asked, to the port in the request."""
+
+    def __init__(self):
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.s.bind(("127.0.0.1", 0))
+        self.s.settimeout(0.1)
+        self.port, self.asked, self.say, self.end = self.s.getsockname()[1], [], packet(JawOpen=0.6), False
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        to = None
+        while not self.end:
+            try:
+                d, a = self.s.recvfrom(4096)
+                self.asked.append(json.loads(d))
+                to = (a[0], self.asked[-1]["ports"][0])
+            except OSError:
+                pass
+            for _ in range(5):
+                if to and self.say:
+                    self.s.sendto(self.say, to)
+                time.sleep(0.01)
+        self.s.close()
+
+
+def wait(ok, sec=4.0):
+    end = time.time() + sec
+    while time.time() < end and not ok():
+        time.sleep(0.02)
+    return ok()
+
+
+class Connection(unittest.TestCase):
+    def test_ask_receive_lose_stop(self):
+        phone = Phone()
+        t = ft.FaceTracker("127.0.0.1", port=phone.port)
+        try:
+            self.assertEqual(t.status, "waiting")
+            self.assertTrue(wait(lambda: t.current() is not None))
+            self.assertEqual((phone.asked[0]["messageType"], t.status), ("iOSTrackingDataRequest", "face"))
+            phone.say = packet(found=False)
+            self.assertTrue(wait(lambda: t.current() is None))
+            self.assertEqual(t.status, "no_face")
+        finally:
+            t.stop()
+            phone.end = True
+        self.assertFalse(t._thread.is_alive())
+
+    def test_nobody_there(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        t = ft.FaceTracker("127.0.0.1", port=port)
+        time.sleep(0.5)
+        self.assertTrue(t._thread.is_alive())
+        self.assertIsNone(t.current())
+        t.stop()
+
+
+class Rig(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+        from ui.live2d_rig import HagemiRig
+        cls.HagemiRig = HagemiRig
+
+    def rig(self, f, left=False, frames=60):
+        r = self.HagemiRig()
+        r.facing_left, r.face = left, f
+        for _ in range(frames):
+            r.step(1 / 60)
+        return r
+
+    def test_follows(self):
+        r = self.rig(ft.Face(yaw=1.0, roll=12.0, eyes=(0.0, 1.0), mouth=0.8, viseme="o", look={"brow": "up"}))
+        self.assertGreater(r.hx, 0.8)
+        self.assertGreater(r.roll.x, 9)
+        self.assertLess(r.eye_open["R"], 0.05)      # her right eye is on the left of the screen
+        self.assertGreater(r.eye_open["L"], 0.95)
+        self.assertEqual(r.viseme, "o")
+        self.assertGreater(r.mouth, 0.7)
+        self.assertLess(self.rig(ft.Face(eyes=(0.0, 1.0)), left=True).eye_open["L"], 0.05)
+
+    def test_goes_back_and_keeps_her_voice(self):
+        r = self.rig(ft.Face(yaw=1.0, eyes=(0.0, 0.0), mouth=1.0))
+        r.face = None
+        for _ in range(90):
+            r.step(1 / 60)
+        self.assertGreater(min(r.eye_open.values()), 0.98)
+        self.assertLess(abs(r.hx), 0.2)
+        r.face, r.talk_level = ft.Face(mouth=0.0), 1.0
+        for _ in range(30):
+            r.step(1 / 60)
+        self.assertGreater(r.mouth, 0.8)
+
+
+class Menu(unittest.TestCase):
+    def setUp(self):
+        from ui import face_capture
+        self.m = face_capture
+        self.cfg, self.said = {}, []
+        self.pet = types.SimpleNamespace(show_critique=lambda t, duration_ms=0: self.said.append(t), _rig_active_style=lambda: True,
+                                         config_mgr=types.SimpleNamespace(get=lambda k, d=None: self.cfg.get(k, d), save=self.cfg.update))
+        self.c = face_capture.FaceCapture(self.pet)
+
+    def test_on_and_off(self):
+        with mock.patch.object(self.m, "FaceTracker") as T, mock.patch.object(self.m.QInputDialog, "getText") as ask:
+            ask.return_value = ("", False)
+            self.c.toggle()
+            self.assertFalse(self.c.on)
+            ask.side_effect = [("8.8.8.8", True), ("192.168.1.9", True)]
+            self.c.toggle()
+            self.assertTrue(self.c.on)
+            T.assert_called_once_with("192.168.1.9", True)
+            tracker = T.return_value
+            tracker.current.return_value, tracker.silent_for.return_value = None, 9.0
+            for _ in range(3):
+                self.assertIsNone(self.c.face())
+            self.assertEqual(sum("收不到" in s for s in self.said), 1)
+            tracker.current.return_value = ft.Face()
+            self.assertIsNotNone(self.c.face())
+            self.c.toggle()
+            tracker.stop.assert_called_once()
+            self.assertIsNone(self.c.face())
+
+    def test_needs_the_live_drawing(self):
+        self.pet._rig_active_style = lambda: False
+        self.c.toggle()
+        self.assertFalse(self.c.on)
+        self.assertIn("Live2D", self.said[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

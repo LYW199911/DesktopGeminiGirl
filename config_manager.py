@@ -101,6 +101,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "activity_retention_days": 90,     # keep the details this long (0 = for ever); older ones become monthly totals
     "activity_blocklist": [],          # never log windows whose title or program contains one of these
     "activity_intro_shown": False,     # she has announced the feature once
+    "face_capture_ip": "",             # the phone that tracks the user's face (right-click menu 面部捕捉)
+    "face_capture_mirror": True,
     "fullscreen_step_back": False,     # no pet and no bubble while a full-screen game is in front (right-click menu)
     "auto_check_update": True,
     "auto_update_mode": "download_prompt",
