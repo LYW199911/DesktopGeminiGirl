@@ -15,6 +15,8 @@ DAY_FILE = os.path.join(USER_DATA_DIR, "live_watch.json")
 
 # USD per 1M tokens, paid tier, read on 2026-12-25 from PRICE_PAGE: (input, input from the cache, output)
 PRICE_PAGE = "https://ai.google.dev/gemini-api/docs/pricing#gemini-live-1"
+FREE_PER_DAY, FREE_PER_MINUTE = 20, 5       # requests of a project without billing, read on 2026-12-25 from LIMIT_PAGE
+LIMIT_PAGE = "https://ai.google.dev/gemini-api/docs/rate-limits"
 PRICES = {"TEXT": (0.75, 0.0375, 4.50), "AUDIO": (3.00, 0.15, 12.00), "IMAGE": (1.00, 0.05, 0.0), "VIDEO": (1.00, 0.05, 0.0)}
 AUDIO_TOKENS = 25               # per second, https://ai.google.dev/gemini-api/docs/tokens
 FRAME_TOKENS = {"high": 280, "low": 70}      # per picture, https://ai.google.dev/gemini-api/docs/media-resolution

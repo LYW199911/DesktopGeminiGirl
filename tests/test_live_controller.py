@@ -231,6 +231,7 @@ class Together(unittest.TestCase):
 
     def test_she_does_not_hear_herself(self):
         o = self.running()
+        self.until(lambda: o.pet.bubbles and not o.live._sound_starting)      # her greeting is over
         o.live._sound.excludes_self = False                     # an old Windows: the whole output
         heard = []
         o.live._eyes.hear = heard.append
@@ -593,7 +594,7 @@ class Settings(unittest.TestCase):
             answer = box.StandardButton.Yes
             tab.chk_enabled.setChecked(True)
         self.assertEqual(self.saved, [{"live_watch_enabled": True}])
-        for part in ("美元", "免费的 Key", "麦克风", "画面"):
+        for part in ("美元", "免费的 Key", "一天只有 20 次", "麦克风", "画面"):
             self.assertIn(part, asked[0])
         tab.chk_enabled.setChecked(False)                       # off needs no question
         self.assertEqual(self.saved[-1], {"live_watch_enabled": False})
