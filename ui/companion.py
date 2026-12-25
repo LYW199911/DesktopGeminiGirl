@@ -1,5 +1,5 @@
-"""Her company, worked out here without an AI: the reminders (brain/reminders.py) get their view of
-the desktop from this object, and it lets her say what they decide.
+"""Her company, worked out here without an AI: the reminders (brain/reminders.py) and focus sessions
+(brain/focus.py) get their view of the desktop from this object, and it lets her say what they decide.
 
 The controller owns one. Its methods are reached through the functions at the end, which do nothing
 for a controller without one (tests).
@@ -9,9 +9,11 @@ from __future__ import annotations
 import time
 
 from PyQt6.QtCore import QObject, QTimer
+from PyQt6.QtGui import QAction
 
 from brain import relationship
 from brain.activity_log import last_input_idle_seconds
+from brain.focus import PRESETS, Focus
 from brain.reminders import BUTTONS, Moment, Reminders, first_time
 from perception.fullscreen import is_fullscreen
 from perception.window_tracker import get_foreground_window_info
@@ -28,7 +30,8 @@ class Companion(QObject):
         self.owner = owner
         self.get = owner.config_mgr.get
         self.reminders = Reminders(self.get)
-        self._asked = ("", 0.0)                 # her line with buttons, and when
+        self.focus = Focus(self.reminders.lines)
+        self._asked = ("", 0.0, None)           # her line with buttons, when, and whose question it is
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(self.TICK_MS)
@@ -47,34 +50,131 @@ class Companion(QObject):
         info, idle, now = get_foreground_window_info(), last_input_idle_seconds(), time.time()
         scene = "general" if info.get("is_self") else info.get("scene", "general")
         away = idle is not None and idle >= self.NOBODY and scene != "video"
-        busy = away or scene == "game" or not (info.get("title") or info.get("process")) or is_fullscreen(info) or self._occupied()
+        taken = away or not (info.get("title") or info.get("process")) or self._occupied()
+        said = self.focus.tick(Moment(now, idle, scene, taken))
+        if said:
+            self._say_focus(said)
+        focusing = self.focus.phase == "focus"
+        if focusing:
+            self._work_along()
+        busy = bool(taken or said or focusing or scene == "game" or is_fullscreen(info))
         line = self.reminders.tick(Moment(now, idle, scene, busy))
         if line:
             self.owner.logger.info(f"到点提醒：{self.reminders.asked[0]}")
             if not self.get("remind_intro_shown", False):
                 self.owner.config_mgr.save({"remind_intro_shown": True})
                 line = first_time(line)
-            self.say(line, BUTTONS)
+            self.say(line, BUTTONS, self._answer_reminder)
 
     # ------------------------------------------------------------------ her words
-    def say(self, line: str, buttons=()):
+    def say(self, line: str, buttons=(), answer=None):
+        """answer: takes the user's reply and says something to it, or returns False."""
         self.owner._on_critique_ready(relationship.say(line, self.get), buttons)
-        self._asked = (self.owner._last_line[0], time.time()) if buttons else ("", 0.0)
+        self._asked = (self.owner._last_line[0], time.time(), answer) if buttons else ("", 0.0, None)
 
     def reply(self, text: str) -> bool:
         """The user's answer to a line with buttons; False: it is about something else."""
         if not self._asked[0] or self.owner._last_line[0] != self._asked[0]:
             return False                        # she has said something else since
+        return bool(self._asked[2](text))
+
+    def _answer_reminder(self, text: str) -> bool:
         line = self.reminders.answer(text, time.time())
-        if not line:
-            return False
-        self.owner.logger.info(f"主人回复提醒: \"{text}\"")
-        self.say(line)
-        return True
+        if line:
+            self.owner.logger.info(f"主人回复提醒: \"{text}\"")
+            self.say(line)
+        return bool(line)
 
     def quiet(self) -> bool:
-        """No remarks of her own now: her question is still on the screen."""
-        return bool(self._asked[0]) and time.time() - self._asked[1] < self.BUTTONS_MS / 1000
+        """No remarks of her own now: a focus session, or her question is still on the screen."""
+        return self.focus.phase == "focus" or bool(self._asked[0]) and time.time() - self._asked[1] < self.BUTTONS_MS / 1000
+
+    # ------------------------------------------------------------------ focus sessions
+    def start_focus(self, minutes: int):
+        self._say_focus(self.focus.start(minutes, time.time()))
+
+    def choose_focus(self):
+        from .focus_dialog import FocusDialog
+        d = FocusDialog(self.get("focus_minutes", 25))
+        if d.exec():
+            self.owner.config_mgr.save({"focus_minutes": d.minutes()})
+            self.start_focus(d.minutes())
+
+    def stop_focus(self):
+        said = self.focus.stop(time.time())
+        self._get_up()
+        if said:
+            self._say_focus(said)
+
+    def _say_focus(self, said):
+        if self.focus.phase == "break":         # the end of a session: she tells the user to get up herself
+            self.reminders.had_break()
+            self._get_up()
+        self.owner.logger.info(f"专注：{relationship.about(said.line)}")
+        self.say(said.line, said.buttons, self._answer_focus)
+
+    def _answer_focus(self, text: str) -> bool:
+        said = self.focus.answer(text, time.time())
+        if said:
+            self._say_focus(said)
+        return bool(said)
+
+    def _work_along(self):
+        """She sits on the ground typing (real-time Live2D) or codes standing (WebP); a drawing just stands there."""
+        pet = self.owner.pet
+        action, seat = getattr(pet, "current_action_key", None), getattr(pet, "_sit_state", None)
+        if action is None:
+            return
+        if pet._rig_handles("sit_loop"):
+            if seat is None and action == "idle" and pet._has_footing():
+                pet.trigger_floor_sit(style="floor_laptop")
+                seat = pet._sit_state
+            if seat and seat["edge"] == "floor" and seat["until"]:          # 0: she is about to get up for something
+                seat["until"] = time.perf_counter() + 60.0
+        elif action == "idle" and not pet._rig_handles("idle"):
+            pet.set_action("coding")
+
+    def _get_up(self):
+        pet = self.owner.pet
+        seat = getattr(pet, "_sit_state", None)
+        if seat and seat["edge"] == "floor":
+            seat["until"] = 0.0
+        elif getattr(pet, "current_action_key", None) == "coding":
+            pet.set_action("idle")
+
+    def add_menu(self, menu, pet):
+        """陪伴 in her menu."""
+        sub = menu.addMenu("陪伴")
+        sub.setStyleSheet(menu.styleSheet() + "QMenu::item:disabled { color: #8f88a3; background: transparent; }")
+
+        def add(title, slot=None):
+            a = QAction(title, pet)
+            a.setEnabled(slot is not None)
+            if slot:
+                a.triggered.connect(lambda _checked=False: slot())
+            sub.addAction(a)
+        left = self.focus.left(time.time())
+        if self.focus.phase:
+            resting = self.focus.phase == "break"
+            add(f"休息中，还剩 {left} 分钟" if resting else f"专注中，还剩 {left} 分钟")
+            if resting:
+                add("不休息了，再来一轮", lambda: self.start_focus(self.focus.minutes))
+            add("结束休息" if resting else "结束专注", self.stop_focus)
+        else:
+            for n in PRESETS:
+                add(f"专注 {n} 分钟", lambda n=n: self.start_focus(n))
+            add("专注多久我来定…", self.choose_focus)
+
+
+def attach(owner, pet):
+    """A new pet widget: her menu reaches the controller's companion."""
+    pet.companion = getattr(owner, "companion", None)
+
+
+def add_menu(menu, pet):
+    c = getattr(pet, "companion", None)
+    if c is not None:
+        c.add_menu(menu, pet)
 
 
 def keeps_quiet(owner) -> bool:

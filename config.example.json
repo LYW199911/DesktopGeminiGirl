@@ -58,6 +58,7 @@
   "remind_quiet_from": "23:00",
   "remind_quiet_to": "08:00",
   "remind_intro_shown": false,
+  "focus_minutes": 25,
   "relationship": "master",
   "relationship_custom": "",
   "user_address": "",

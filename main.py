@@ -239,6 +239,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                                  "默认是关着的，数据只存在你电脑上，想试试就去设置中心「我的标签」打开~")
 
     def _bind_pet_signals(self, pet):
+        companion.attach(self, pet)
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
         pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode),
@@ -1371,7 +1372,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         cfg = self.config_mgr
         if not bool(cfg.get("ai_idle_think_enabled", False)) or not bool(cfg.get("ai_intent_enabled", True)):
             return
-        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode:
+        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode or companion.keeps_quiet(self):
             return
         if (self._is_sleeping or self._is_analyzing or self._idle_thinking or self._pending_focus_ctx
                 or getattr(self, "_voice_recording", False) or getattr(self, "_voice_transcribing", False)):

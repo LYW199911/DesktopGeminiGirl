@@ -101,6 +101,61 @@ LINES: Dict[str, Tuple[str, ...]] = {
         "[touched] 今天也辛苦啦，好梦，本喵守着你。",
         "[sleepy] 嗯……那本喵关灯啦，晚安。",
     ),
+    # Focus sessions. {n}: minutes; {span}: how long it really was
+    "focus_start": (
+        "[confident] 专注{n}分钟，开始！本喵坐旁边陪你，保证不吵喵。",
+        "[happy] 收到，{n}分钟，本喵也打开小电脑一起干活。",
+        "[excited] 计时{n}分钟！主人冲鸭，本喵先把嘴巴拉上拉链。",
+        "[confident] 好，接下来{n}分钟谁也别想拐走你，本喵盯着门口。",
+    ),
+    "focus_drift": (
+        "[smirk] 咦，说好的专注呢？本喵可都看见了喵。",
+        "[curious] 主人，你是不是迷路了？正事在另一个窗口哦。",
+        "[helpless] 视频和游戏又不会长腿跑掉，专注完再看嘛。",
+        "[smirk] 本喵数到三，数到三就当没看见。一……二……",
+        "[curious] 就看一眼的一眼，好像有点长了喵？",
+    ),
+    "focus_back": (
+        "[happy] 好样的，本喵继续闭嘴陪你。",
+        "[confident] 这才对嘛，走，接着干。",
+        "[love] 乖，结束了本喵陪你一起看。",
+    ),
+    "focus_fine": (
+        "[guilty] 原来是正事呀，那本喵不打岔了喵。",
+        "[happy] 懂了，这个也算专注，继续继续。",
+        "[confident] 好，本喵记下了，这次不再念叨它。",
+    ),
+    "focus_done": (
+        "[excited] {n}分钟到！主人好厉害，去喝口水走两步吧。",
+        "[happy] 叮！{n}分钟完成，奖励你休息{rest}分钟，快起来动动。",
+        "[confident] 收工！不愧是本喵盯出来的人，歇{rest}分钟喵。",
+        "[touched] {n}分钟都坚持下来了，辛苦啦，看看窗外歇一会儿。",
+    ),
+    "focus_rest": (
+        "[happy] 去吧去吧，{rest}分钟以后本喵来叫你。",
+        "[love] 好好歇着，本喵也去打个滚喵~",
+        "[sleepy] 那本喵先趴{rest}分钟，你也别看屏幕啦。",
+    ),
+    "focus_break_over": (
+        "[happy] 休息结束，主人还要再来一轮吗？",
+        "[curious] {rest}分钟到啦，继续，还是今天先到这儿？",
+        "[confident] 本喵充满电了，你呢？要不要再战一轮？",
+    ),
+    "focus_enough": (
+        "[happy] 好，今天就到这儿，做得很棒了喵。",
+        "[love] 那就收工，剩下的时间是你自己的啦。",
+        "[confident] 见好就收，本喵很欣赏。",
+    ),
+    "focus_stop": (
+        "[happy] 好，先停。这次专注了{span}，也很不错喵。",
+        "[confident] {span}，本喵记下了，下次再接着来。",
+        "[love] 停就停嘛，{span}也是实打实的，辛苦啦。",
+    ),
+    "focus_stop_early": (
+        "[helpless] 这就停啦？好吧，想开始的时候再叫本喵。",
+        "[happy] 好，不计时了，本喵的嘴巴可以打开咯。",
+        "[smirk] 热身结束？没事，正式的那轮再叫本喵喵。",
+    ),
 }
 FIRST_TIME = "（不想听的话，设置中心「陪伴」里可以关掉。）"
 

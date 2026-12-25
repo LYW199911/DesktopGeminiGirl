@@ -14,6 +14,7 @@ from PyQt6.QtGui import QPainter, QPixmap, QColor, QFont, QCursor, QTransform, Q
 from app_paths import ASSETS_DIR
 from brain.emotions import known
 from config_manager import ConfigManager
+from ui import companion
 from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.interaction_dialog import InteractionDialog
@@ -2275,6 +2276,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
                     a.triggered.connect(lambda _checked=False, st=st: self.request_pose(st))
                     pose_menu.addAction(a)
 
+        companion.add_menu(menu, self)
         air_menu = menu.addMenu("重力与飞行")
         for mode, title in MODE_TITLES.items():
             a = QAction(title, self)

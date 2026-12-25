@@ -5,6 +5,7 @@ from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QMenu, QApplication
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QTimer
 from PyQt6.QtGui import QPixmap, QAction, QPainter
+from . import companion
 from .bubble_place import PlacesBubble
 from .bubble_widget import SpeechBubble
 from .interaction_dialog import InteractionDialog
@@ -380,6 +381,8 @@ class DesktopPetWidget(PlacesBubble, QWidget):
         act_reopen = QAction("打开刚才的评论", self)
         act_reopen.triggered.connect(self.reopen_last_bubble)
         menu.addAction(act_reopen)
+
+        companion.add_menu(menu, self)
 
         # Outfit submenu
         outfit_menu = menu.addMenu("切换造型 (滚轮/中键/Ctrl+F11)")
