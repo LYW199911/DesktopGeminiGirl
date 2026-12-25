@@ -26,6 +26,22 @@ def level(pcm: bytes) -> float:
     return float(np.sqrt(np.mean(x * x))) if x.size else 0.0
 
 
+class Louder:
+    """Brings a soft voice up to a normal level, block by block (never quieter, at most eight times)."""
+    WANTED, MOST = 3000.0, 8.0
+
+    def __init__(self) -> None:
+        self._peak = 0.0
+
+    def __call__(self, pcm: bytes) -> bytes:
+        import numpy as np
+        self._peak = max(self._peak * 0.995, level(pcm), 1.0)
+        gain = min(self.MOST, self.WANTED / self._peak)
+        if gain <= 1.05:
+            return pcm
+        return np.clip(np.frombuffer(pcm, dtype="<i2").astype(np.float32) * gain, -32768, 32767).astype("<i2").tobytes()
+
+
 class TalkDetector:
     """`feed` one block at a time: "start", "talk", "end" or "" (nobody speaks)."""
 
@@ -68,7 +84,7 @@ class TalkDetector:
         loud = float(np.sqrt(np.mean(x * x)))
         self._played.append(reference)
         played = max(self._played)                  # sound needs a moment from the speakers to the microphone
-        limit = max(self._noise * 3 + 80, 2.2 * self._echo() * played)
+        limit = max(self._noise * 3 + 60, 2.2 * self._echo() * played)
         voiced = loud > limit * 0.6 and self._voiced(x)
         self._last = x
         ratio = loud / played if played > 200 else None
@@ -98,9 +114,9 @@ class TalkDetector:
             self._score = max(0.0, self._score - 0.5)
             if ratio is not None:
                 self._ratios.append(ratio)
-            elif loud < self._noise:
+            if loud < self._noise:                  # (also while a film plays, or a soft voice would never count)
                 self._noise = max(20.0, self._noise + 0.2 * (loud - self._noise))
-            else:
+            elif ratio is None:
                 self._noise = min(1500.0, self._noise * 1.003 + 0.1)
         if self._score >= 6:                        # about 0.2 s of voice
             self.talking, self._quiet, self._length, self._talk_ratios = True, 0.0, 0.0, []

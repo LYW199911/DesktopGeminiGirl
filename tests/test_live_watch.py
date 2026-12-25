@@ -312,6 +312,19 @@ class Listening(unittest.TestCase):
         x[start:start + len(part)] += part
         return x
 
+    def test_a_soft_voice_with_headphones_on(self):
+        x = np.concatenate((self.noise(4, 25), self.voice(2, loud=250), self.noise(2, 25))).astype(np.float32)
+        d, film = self.ears.TalkDetector(), 2500.0              # the film never stops, the microphone does not hear it
+        said = [w for b in self.blocks(x) if (w := d.feed(b, film)) in ("start", "end")]
+        self.assertEqual(said, ["start", "end"])
+
+    def test_soft_becomes_louder(self):
+        up = self.ears.Louder()
+        soft, loud = (np.full(512, v, "<i2").tobytes() for v in (500, 6000))
+        self.assertAlmostEqual(self.ears.level(up(soft)), 3000, delta=20)
+        self.assertEqual(up(loud), loud)
+        self.assertEqual(self.ears.level(self.ears.Louder()(np.full(512, 10, "<i2").tobytes())), 80)
+
     def test_nobody_speaks(self):
         clicks = self.noise(8, 40)
         for k in range(35):

@@ -25,12 +25,15 @@ from perception import live_ears, live_eyes, system_audio
 from perception.live_ears import Ears
 from perception.live_eyes import Eyes, Guard
 from perception.system_audio import SystemAudio
+from perception.voice_controller import recogniser
 from tts.live_voice import LiveVoice
 from ui.live_badge import LiveBadge
 
 PAGE = "陪看模式"                   # its page in the settings
 STILL_THERE_SECONDS = 60            # time to answer "are you still there?"
 PRIVATE_SECONDS = 300               # nothing but private windows for this long: nobody is watching anything
+WRITE_SECONDS = 6.0                 # she answers after this long, even if what was said is not written down yet
+HEARD_SECONDS = 6.0                 # what she heard stays on the badge
 SLEPT_SECONDS = 30                  # a gap like this between two seconds: the computer was asleep
 
 
@@ -78,6 +81,12 @@ class LiveWatch(QObject):
         self._no_sound = self._no_mic = ""      # why these do not work
         self._sound_starting = False
         self._greeted = self._key_shown = False
+        self._own_voice = False                 # she speaks with the usual text-to-speech
+        self._cut = False                       # this answer was interrupted: its rest is not read aloud
+        self._write = None                      # the user's speech recognition
+        self._talk_no, self._spoken, self._writing = 0, [], False
+        self._louder = live_ears.Louder()
+        self._heard, self._heard_at, self._heard_times = "", 0.0, 0
         self._muted, self._tts_was = False, bool(getattr(self.owner.speaker, "enabled", True))
 
     # ------------------------------------------------------------ for the controller
@@ -110,16 +119,21 @@ class LiveWatch(QObject):
         if getattr(self.owner, "click_consent", None):
             self.owner.click_consent.cancel()
         self.owner.speaker.stop()
+        self._own_voice = str(cfg.get("live_watch_voice") or "") == live_watch.OWN_VOICE
         self._voice = LiveVoice(lambda: 0.0 if self._muted else number(cfg, "tts_volume", 0, 200, 100) / 100)
-        if not self._voice.start():
+        if not self._own_voice and not self._voice.start():
             self._bubble(self._voice.error)
+        if cfg.get("live_watch_microphone", True):
+            self._write = recogniser(cfg)
+            if self._write and str(cfg.get("asr_provider")) == "local_asr":     # loads its model now, not at the first word
+                threading.Thread(target=self._warm_up, args=(self._write,), daemon=True).start()
         guard = Guard(self.owner.activity.blocklist, lambda: self._own_window)
         self._eyes = Eyes(guard, self._on_frame, functools.partial(self._on_view, n), self._on_sound,
                           every=number(cfg, "live_watch_frame_seconds", 1, 60, 5))
         profile = getattr(self.owner.engine, "user_profile", None)
         words = live_watch.instruction(cfg, profile.get_prompt_snippet() if profile else "")
         setup = make_setup(str(cfg.get("live_watch_model") or live_watch.MODEL), words,
-                           str(cfg.get("live_watch_voice") or "Aoede"),
+                           "Aoede" if self._own_voice else str(cfg.get("live_watch_voice") or "Aoede"),
                            trigger_tokens=live_watch.TRIGGER_TOKENS, keep_tokens=live_watch.KEEP_TOKENS)
         self._session = LiveSession(str(cfg.get("api_key", "")).strip(), setup, functools.partial(self._from_session, n),
                                     url=live_session.LIVE_URL)
@@ -140,6 +154,7 @@ class LiveWatch(QObject):
         """End it; `reason` is what she tells the user."""
         if self.running:
             self._show_said()
+            self._quiet()
             self._number += 1                   # what still comes from the threads belongs to the past
             parts, session = (self._ears, self._sound, self._eyes, self._voice), self._session
             session.stop()                      # hangs up at once; the rest is tidied up beside the window program
@@ -156,7 +171,8 @@ class LiveWatch(QObject):
             self._closing = threading.Thread(target=self._close, args=(parts, session, self.book, self._closing), name="live-closing", daemon=True)
             self._closing.start()
             minutes = self._used / 60
-            self.owner.logger.info(f"陪看结束（{reason or '停止'}）：{minutes:.1f} 分钟，按官方付费价约 {live_watch.money(self._usd)}。")
+            self.owner.logger.info(f"陪看结束（{reason or '停止'}）：{minutes:.1f} 分钟，听到你说话 {self._heard_times} 次，"
+                                   f"按官方付费价约 {live_watch.money(self._usd)}。")
             if say and reason:
                 spent = f"。这次 {max(1, round(minutes))} 分钟，按官方价大约 {live_watch.money(self._usd)}" if self._used >= 20 else ""
                 self.owner.critique_ready.emit(relationship.say(f"[relieved] {reason}{spent}喵~", self.cfg.get))
@@ -182,7 +198,7 @@ class LiveWatch(QObject):
             return False
         self._user_at = self._turn_at = time.monotonic()
         self._greeted = True                    # (typed before the connection stood)
-        self._voice.flush()
+        self._quiet()
         self._session.ask(live_watch.typed(text))
         self.owner.logger.info(f"主人说（陪看）：\"{without_secrets(text)}\"")
         self.owner.engine.context_memory.record_user_comment("video", self._title, text)
@@ -208,7 +224,7 @@ class LiveWatch(QObject):
         """She stops in the middle of the sentence; the rest goes on."""
         if self.running:
             self._session.hush()
-            self._voice.flush()
+            self._quiet()
             self._turn_at = time.monotonic()
 
     def key_talk(self) -> bool:
@@ -273,13 +289,13 @@ class LiveWatch(QObject):
         """What the computer plays right now; `_on_sound` gets it when it may leave the computer."""
         self._system_level = live_ears.level(pcm)
         eyes, sound, voice = self._eyes, self._sound, self._voice
-        if eyes is None or sound is None or voice is None or not sound.excludes_self and voice.playing:
+        if eyes is None or sound is None or voice is None or not sound.excludes_self and self._speaking():
             return                              # (she would hear herself)
         eyes.hear(pcm)
 
     def _on_sound(self, pcm: bytes) -> None:
         session, ears = self._session, self._ears
-        if session is None or ears and ears.talking:    # the user speaks: only one voice at a time
+        if session is None or self._writing or ears and ears.talking:    # the user speaks: only one voice at a time
             return
         self._silent = 0 if live_ears.level(pcm) > 6 else self._silent + 1
         if self._silent < 12:                   # half a second of silence says all there is to say
@@ -290,25 +306,85 @@ class LiveWatch(QObject):
     def _loudness(self) -> float:
         """What the microphone may pick up from the speakers."""
         voice = self._voice
-        return self._system_level + (voice.level() if voice else 0.0)
+        own = 3000.0 if self._own_voice and self.owner.speaker.is_playing() else 0.0
+        return self._system_level + own + (voice.level() if voice else 0.0)
 
     def _talk_start(self) -> None:
         session, voice = self._session, self._voice
         if session and voice:
+            self._talk_no += 1
+            self._spoken, self._louder = [], live_ears.Louder()
+            self._heard_times += 1
             session.talk_start(live_watch.SPEAKING)
-            voice.flush()
+            self._quiet()
             self._user_at = time.monotonic()
 
     def _talk_audio(self, pcm: bytes) -> None:
         session = self._session
         if session:
+            pcm = self._louder(pcm)
+            self._spoken.append(pcm)
             session.send_audio(pcm)
 
     def _talk_end(self) -> None:
-        session = self._session
-        if session:
+        """The user has finished. The server gets the sounds of the film and of the microphone in one stream and does
+        not keep words and sound in order, so what the user said goes along in writing before she may answer."""
+        session, spoken = self._session, b"".join(self._spoken)
+        self._spoken = []
+        if not session:
+            return
+        self._user_at = self._turn_at = time.monotonic()
+        if self._write is None or not spoken:
+            session.talk_end()
+            return
+        self._writing = True
+        n, talk = self._number, self._talk_no
+        threading.Thread(target=self._write_down, args=(session, n, talk, spoken), name="live-writing", daemon=True).start()
+        late = threading.Timer(WRITE_SECONDS, self._may_answer, (session, n, talk))
+        late.daemon = True
+        late.start()
+
+    @staticmethod
+    def _warm_up(write) -> None:
+        try:
+            write(bytes(live_ears.RATE))
+        except Exception as e:
+            print(f"[LiveWatch] speech recognition: {type(e).__name__}", flush=True)
+
+    def _write_down(self, session, n: int, talk: int, pcm: bytes) -> None:
+        try:
+            text = str(self._write(pcm) or "").strip()
+        except Exception as e:                  # then she has the sound alone, as without speech recognition
+            print(f"[LiveWatch] speech recognition: {type(e).__name__}", flush=True)
+            text = None
+        if n != self._number or talk == self._talk_no and not self._writing:        # too late
+            return
+        if text is not None:
+            session.ask(live_watch.spoken(text))        # (part of the turn that is still open)
+            self._event.emit(n, "heard", text)
+        self._may_answer(session, n, talk)
+
+    def _may_answer(self, session, n: int, talk: int) -> None:
+        ears = self._ears
+        if n != self._number or talk != self._talk_no or not self._writing:
+            return                              # it is over, or the user goes on speaking
+        self._writing = False
+        if not (ears and ears.talking):
             session.talk_end()
             self._user_at = self._turn_at = time.monotonic()
+
+    # ------------------------------------------------------------ her voice: the real-time one or the usual one
+
+    def _speaking(self) -> bool:
+        return self._voice.playing or self._own_voice and self.owner.speaker.is_playing()
+
+    def _quiet(self) -> None:
+        """What she is saying ends here."""
+        self._voice.flush()
+        if self._own_voice:
+            self._cut = True
+            self.owner.speaker.clear_queue()
+            self.owner.speaker.stop()
 
     # ------------------------------------------------------------ events (in the window thread)
 
@@ -327,9 +403,18 @@ class LiveWatch(QObject):
         elif kind == "look":
             self._look()
             return
+        elif kind == "heard":
+            self._heard, self._heard_at = data or "没听清", time.monotonic()
+            if data:
+                self.owner.logger.info(f"主人说（陪看）：\"{without_secrets(data)}\"")
+                self.owner.engine.context_memory.record_user_comment("video", self._title, data)
         elif kind == "text":
+            if not self._said:
+                self._cut = False               # a new answer
             self._said += str(data)
         elif kind in ("spoken", "turn_end", "interrupted"):
+            if kind == "interrupted":
+                self._cut = True
             self._turn_at = time.monotonic()
             if self._said and not self._said_timer:     # the last words may come after the sound
                 self._said_timer = True
@@ -353,13 +438,17 @@ class LiveWatch(QObject):
         text, self._said = re.sub(r"\[[^\[\]]{1,24}\]", "", self._said).strip(), ""
         if not text or not self.running:
             return
-        self._turn_at = time.monotonic() + self._voice.remaining()
+        aloud = self._own_voice and not self._cut and not self._writing and not (self._ears and self._ears.talking)
+        if aloud:
+            self.owner.speaker.speak_async(text)
+        lasts = 1.5 + 0.22 * len(text) if aloud else self._voice.remaining()
+        self._turn_at = time.monotonic() + lasts
         self._wait = random.uniform(0.8, 1.3)
         owner = self.owner
         owner.logger.critique(f"[陪看] {text}")
         owner._last_line, owner._last_ai_at = (text, time.time()), time.time()
         owner.engine.context_memory.record_critique("video", self._title, text, pet_name=self.cfg.get("pet_name", "哈Gemi"))
-        self._bubble(text, self._voice.remaining())
+        self._bubble(text, lasts)
 
     def _bubble(self, text: str, speech: float = 0.0) -> None:
         pet = self.owner.pet
@@ -384,7 +473,7 @@ class LiveWatch(QObject):
         return self._title
 
     def _ask(self, text: str) -> None:
-        if self.running and not (self._ears and self._ears.talking):
+        if self.running and not self._writing and not (self._ears and self._ears.talking):
             self._news = False
             self._turn_at = time.monotonic()
             self._session.ask(text)
@@ -439,7 +528,7 @@ class LiveWatch(QObject):
         """Give her a turn now and then. She may use it or stay silent; both are billed, so nothing new = no turn."""
         pause = number(self.cfg, "live_watch_talk_seconds", 0, 600, 45)
         if (pause <= 0 or not self._news or self._asked_at or self._eyes.state != live_eyes.CLEAR
-                or self._voice.playing or now - self._turn_at < pause * self._wait or not self._session.is_open):
+                or self._speaking() or now - self._turn_at < pause * self._wait or not self._session.is_open):
             return
         self._wait = random.uniform(0.8, 1.3)
         self._ask(live_watch.your_turn(self._new_title()))
@@ -506,6 +595,10 @@ class LiveWatch(QObject):
             return
         if talking:
             words = "在听你说话…"
+        elif self._writing:
+            words = "听到了，正在想…"
+        elif self._heard and time.monotonic() - self._heard_at < HEARD_SECONDS:
+            words = "听到你说：" + (self._heard if len(self._heard) <= 18 else self._heard[:17] + "…")
         elif state in (live_eyes.PRIVATE, live_eyes.UNKNOWN):
             words = "私密窗口：没在看，也没在听" if state == live_eyes.PRIVATE else "看不清前面是什么窗口，先不看"
         else:

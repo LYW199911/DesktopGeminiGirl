@@ -72,7 +72,8 @@ class LiveWatchTab(QWidget):
         self.combo_talk = Combo(*TALK)
         c.row("主动说话", self.combo_talk, hint="说得越多，费用越高。")
         self.combo_voice = Combo(*live_watch.VOICES)
-        c.row("声音", self.combo_voice, hint="陪看用的是 Google 实时模型自己的声音，下次开始时生效。")
+        c.row("声音", self.combo_voice, hint="「和平时一样」用你在「说话与互动」里选的语音，要等她想完整句才读，会慢一两秒，费用不变。"
+                                              "其他几个是 Google 实时模型自带的声音。下次开始陪看时生效。")
         lay.addWidget(c)
         lay.addStretch()
 

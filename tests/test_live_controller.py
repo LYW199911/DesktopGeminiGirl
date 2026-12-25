@@ -256,6 +256,80 @@ class Together(unittest.TestCase):
         kinds = [next(iter(m)) for m in self.server.inputs() if "video" not in m]
         self.assertEqual(kinds[-4:], ["activityStart", "text", "audio", "activityEnd"])
 
+    def said_to_her(self, o, recognise, during=lambda: None):
+        """The user says something with the voice key; what the server got after it, and the texts among that."""
+        self.until(lambda: o.pet.bubbles and not o.live._session.answering)
+        o.live._write = recognise
+        n = len(self.server.inputs())
+        self.assertTrue(o.live.key_talk())
+        o.live._ears.feed(VOICE)
+        during()
+        o.live.key_talk_end()
+        self.until(lambda: any("activityEnd" in m for m in self.server.inputs()[n:]))
+        new = [m for m in self.server.inputs()[n:] if "video" not in m]
+        return [next(iter(m)) for m in new], [m["text"] for m in new if "text" in m]
+
+    def test_what_the_user_says_goes_along_in_writing(self):
+        o, heard = self.running(live_watch_mic_mode="key"), []
+        kinds, texts = self.said_to_her(o, lambda pcm: heard.append(pcm) or "这个人是谁")
+        self.assertEqual(kinds, ["activityStart", "text", "audio", "text", "activityEnd"])
+        self.assertEqual(texts[-1], "[主人说话] “这个人是谁”")
+        self.assertEqual(len(heard[0]), len(VOICE))
+        self.assertIn("听到你说：这个人是谁", o.live.badge.state.text())
+        self.assertTrue(any("这个人是谁" in str(c) for c in o.logger.info.call_args_list))
+        self.assertIn("这个人是谁", o.memory[-1] if len(o.pet.bubbles) < 2 else str(o.memory))
+        self.assertEqual(o.live._heard_times, 1)
+
+    def test_speech_recognition_that_fails_or_takes_too_long(self):
+        o = self.running(live_watch_mic_mode="key")
+        _kinds, texts = self.said_to_her(o, mock.Mock(side_effect=RuntimeError))
+        self.assertEqual(texts, [rules.SPEAKING])               # the sound alone, as before
+        self.until(lambda: len(o.pet.bubbles) == 2)
+        _kinds, texts = self.said_to_her(o, lambda pcm: "")
+        self.assertIn("没听清", texts[-1])
+        self.until(lambda: len(o.pet.bubbles) == 3)
+        with mock.patch.object(self.lw, "WRITE_SECONDS", 0.1):
+            _kinds, texts = self.said_to_her(o, lambda pcm: time.sleep(0.6) or "太晚了")
+        self.assertEqual(texts, [rules.SPEAKING])
+        time.sleep(0.7)
+        self.assertFalse(any("太晚了" in t for t in self.server.inputs("text")))
+
+    def test_she_waits_while_the_user_goes_on(self):
+        o = self.running(live_watch_mic_mode="key")
+        self.until(lambda: o.pet.bubbles and not o.live._session.answering)
+        o.live._write = lambda pcm: time.sleep(0.2) or "一半"
+        n = len(self.server.inputs())
+        o.live.key_talk()
+        o.live._ears.feed(VOICE)
+        o.live.key_talk_end()
+        o.live.key_talk()                                       # a pause for breath
+        o.live._ears.feed(VOICE)
+        time.sleep(0.4)
+        self.assertFalse(any("activityEnd" in m for m in self.server.inputs()[n:]))
+        o.live.key_talk_end()
+        self.until(lambda: any("activityEnd" in m for m in self.server.inputs()[n:]))
+        self.assertEqual(sum("activityStart" in m for m in self.server.inputs()[n:]), 1)
+
+    def test_her_usual_voice(self):
+        o = self.make(live_watch_voice=rules.OWN_VOICE)
+        o.speaker.is_playing = lambda: False
+        starts = self.Voice.starts
+        self.assertTrue(o.live.start())
+        self.until(lambda: o.pet.bubbles)
+        o.speaker.speak_async.assert_called_once_with("第1句")
+        self.assertEqual(self.Voice.starts, starts)             # the real-time voice is not played
+        self.assertFalse(o.live._voice.playing)
+        self.assertIn("Aoede", json.dumps(self.server.setups()[0]))
+        o.speaker.is_playing = lambda: True
+        self.assertTrue(o.live._speaking())
+        o.speaker.stop.reset_mock()
+        o.live._ears.key_down()                                 # the user speaks: she stops
+        o.speaker.stop.assert_called_once()
+        o.live._said, o.live._cut = "半句", True
+        o.live._show_said()
+        o.speaker.speak_async.assert_called_once()              # what was cut off is not read out
+        self.assertEqual(o.pet.bubbles[-1], "半句")
+
     def test_the_voice_key_was_forgotten(self):
         o = self.running(live_watch_mic_mode="key")
         self.assertTrue(o.live.key_talk())
