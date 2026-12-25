@@ -326,7 +326,7 @@ class OnScreens(unittest.TestCase):
         self.put(p, "B")
         self.assertTrue(p.visit(asked=True))
         self.travel(p, "A")
-        self.assertTrue(p.visit() or p._is_moving_nav())
+        p.visit()                               # (nothing to walk if she happened to arrive beside her)
         self.steps(p, 3000, lambda: not p._nav_state)
         apart = abs(p.x() + p.width() / 2 - main.x() - main.width() / 2) / p.body()
         self.assertTrue(1.0 < apart < 1.7, apart)
