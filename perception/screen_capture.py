@@ -4,6 +4,7 @@ from typing import Optional, Tuple, Dict, Any
 from PIL import Image
 import mss
 from config_manager import ConfigManager
+from perception import private_view
 
 _last_region: Optional[Dict[str, int]] = None
 
@@ -52,7 +53,8 @@ def enlarge(jpeg: bytes, region: Dict[str, int], x: int, y: int, part: Tuple[flo
 def capture_screen_jpeg(
     max_width: int = 1440,
     quality: int = 82,
-    crop_rect: Optional[Dict[str, int]] = None
+    crop_rect: Optional[Dict[str, int]] = None,
+    allow: Optional[Tuple[str, str]] = None
 ) -> Optional[Tuple[bytes, str]]:
     """
     Capture the desktop screen according to user's capture_mode setting:
@@ -61,7 +63,8 @@ def capture_screen_jpeg(
       - monitor_2: Secondary monitor if available
       - active_window: Crop to the active foreground window (across any monitor)
       - custom_region: Crop to user-selected [left, top, width, height]
-    Returns: (jpeg_bytes, base64_str) or None on failure.
+    Private windows in it are blacked out (see private_view); `allow` is one the user asked her to look at anyway.
+    Returns: (jpeg_bytes, base64_str), or None on failure or when next to nothing would be left to see.
     """
     try:
         cfg = ConfigManager()
@@ -72,15 +75,15 @@ def capture_screen_jpeg(
             virtual_all = sct.monitors[0]
 
             if mode == "all_screens":
-                sct_img = sct.grab(virtual_all)
+                box = virtual_all
             elif mode == "monitor_2" and len(sct.monitors) > 2:
-                sct_img = sct.grab(sct.monitors[2])
+                box = sct.monitors[2]
             elif mode == "custom_region" and isinstance(custom_rect, list) and len(custom_rect) == 4:
                 lx, ty, rw, rh = [int(v) for v in custom_rect]
                 if rw > 20 and rh > 20:
-                    sct_img = sct.grab({"left": lx, "top": ty, "width": rw, "height": rh})
+                    box = {"left": lx, "top": ty, "width": rw, "height": rh}
                 else:
-                    sct_img = sct.grab(sct.monitors[1])
+                    box = sct.monitors[1]
             elif mode == "active_window" and crop_rect and crop_rect.get("width", 0) > 100 and crop_rect.get("height", 0) > 100:
                 left = max(virtual_all["left"], crop_rect["left"])
                 top = max(virtual_all["top"], crop_rect["top"])
@@ -89,9 +92,9 @@ def capture_screen_jpeg(
                 w = right - left
                 h = bottom - top
                 if w > 80 and h > 80:
-                    sct_img = sct.grab({"left": left, "top": top, "width": w, "height": h})
+                    box = {"left": left, "top": top, "width": w, "height": h}
                 else:
-                    sct_img = sct.grab(sct.monitors[1])
+                    box = sct.monitors[1]
             else:
                 # Default: primary monitor, or crop_rect if explicitly passed
                 monitor = sct.monitors[1]
@@ -103,16 +106,25 @@ def capture_screen_jpeg(
                     w = right - left
                     h = bottom - top
                     if w > 100 and h > 100:
-                        sct_img = sct.grab({"left": left, "top": top, "width": w, "height": h})
+                        box = {"left": left, "top": top, "width": w, "height": h}
                     else:
-                        sct_img = sct.grab(monitor)
+                        box = monitor
                 else:
-                    sct_img = sct.grab(monitor)
+                    box = monitor
 
+            blocklist = [str(w) for w in cfg.get("activity_blocklist", []) or []]
+            before = private_view.windows_on_screen(blocklist, allow)       # (raises: then no picture at all)
+            sct_img = sct.grab(box)
+            after = private_view.windows_on_screen(blocklist, allow)        # one may just have come up, or moved
             global _last_region
             _last_region = {"left": int(sct_img.left), "top": int(sct_img.top),
                             "width": int(sct_img.width), "height": int(sct_img.height)}
             img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+            hidden = private_view.hide(img, box, before)
+            if after != before:
+                hidden = max(hidden, private_view.hide(img, box, after))
+            if hidden > private_view.MOSTLY:
+                return None
 
             # Downscale if wider than max_width to control latency
             if img.width > max_width:

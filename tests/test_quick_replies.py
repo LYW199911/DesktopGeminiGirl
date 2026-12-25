@@ -123,6 +123,7 @@ class Controller(unittest.TestCase):
         c._want, c.click_consent, c.desktop_actor = None, mock.Mock(), mock.Mock(stopped=False)
         c._reply_needs_screen = lambda *a: False
         c._danmu_said_yes = lambda t: False
+        c.activity = mock.Mock(blocklist=lambda: [])
         c._opened_turn = 0
         c._answered_about_code, c._wants_code_review = (lambda t: False), (lambda t, i: False)
         c._apply_intent = mock.Mock()
@@ -159,6 +160,13 @@ class Controller(unittest.TestCase):
         c._last_line = ("很久以前的话", time.time() - 3600)
         self.reply(c, "你好")
         self.assertEqual(c.asked[0][1]["reply_to"], "")
+
+    def test_title_of_a_private_window_is_not_sent(self):
+        c = self.make()
+        with mock.patch.object(self.main.threading, "Thread", lambda target, daemon=None: types.SimpleNamespace(start=target)):
+            self.C.handle_user_reply(c, "你好", {"title": "收件箱 (3) - someone - Gmail", "process": "chrome.exe", "scene": "general", "is_self": False})
+        self.assertNotIn("收件箱", repr(c.asked))
+        self.assertEqual(c.asked[0][0][2:4], ("", "你好"))
 
     def test_reply_beats_her_own_look_but_not_another_reply(self):
         c = self.make()

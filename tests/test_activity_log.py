@@ -55,6 +55,14 @@ class Private(unittest.TestCase):
                   "Outlook", "我的密码 - Google Chrome", "Reset your passwords"):
             self.assertTrue(is_private("chrome.exe", t), t)
 
+    def test_address_of_a_sign_in_page(self):
+        for t in ("example.com/auth?origin=file%253A%252F%252F&type=google - Google Chrome", "https://id.example.co.jp/oauth2/v2/authorize?x=1",
+                  "www.example.com/user/login?next=/ - Mozilla Firefox", "app.example.com/#access_token=abc"):
+            self.assertTrue(is_private("chrome.exe", t), t)
+        for t in ("github.com/someone/authors-list - Google Chrome", "example.com/blog/tokenizer.html", "作者 author 介绍 - 知乎",
+                  "auth.py - project - Visual Studio Code"):
+            self.assertFalse(is_private("chrome.exe", t), t)
+
     def test_mac_private_apps(self):
         for proc in ("Keychain Access", "钥匙串访问", "Mail", "Microsoft Outlook", "loginwindow"):
             self.assertTrue(is_private(proc, "anything"), proc)
