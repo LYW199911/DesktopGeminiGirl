@@ -38,6 +38,7 @@ class DesktopPetWidget(PlacesBubble, QWidget):
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
+    toggle_live_watch = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
     quit_app = pyqtSignal()
     voice_input_start = pyqtSignal()
@@ -380,6 +381,10 @@ class DesktopPetWidget(PlacesBubble, QWidget):
         act_reopen = QAction("打开刚才的评论", self)
         act_reopen.triggered.connect(self.reopen_last_bubble)
         menu.addAction(act_reopen)
+
+        act_live = QAction("结束陪看" if self.switch_states().get("live") else "开始陪看（实时看屏幕、聊天）", self)
+        act_live.triggered.connect(self.toggle_live_watch.emit)
+        menu.addAction(act_live)
 
         # Outfit submenu
         outfit_menu = menu.addMenu("切换造型 (滚轮/中键/Ctrl+F11)")

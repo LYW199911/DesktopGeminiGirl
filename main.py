@@ -56,6 +56,7 @@ from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import code_idea_dialog
+from ui.live_watch import LiveWatch, live_of
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
 from perception import desktop_items, system_actions
@@ -163,6 +164,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.idle_thought_ready.connect(self._on_idle_thought_ready)
         self.speech_started.connect(self._on_speech_started)
         self._init_voice_input()
+        self.live = LiveWatch(self)             # 陪看: seeing, hearing and talking in real time
 
         # Bind pet signals
         self._bind_pet_signals(self.pet)
@@ -237,7 +239,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def _bind_pet_signals(self, pet):
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
-        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode),
+        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode), "live": bool(live_of(self)),
                                      "stopped": self.desktop_actor.stopped}
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
@@ -246,6 +248,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.bubble.reply_bar.hovered.connect(self.engine.expect_reply)
         pet.toggle_tts.connect(self.toggle_tts)
         pet.toggle_auto.connect(self.toggle_auto)
+        pet.toggle_live_watch.connect(lambda: self.live.toggle())
         pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
         pet.quit_app.connect(self.quit)
         if hasattr(pet, "toggle_lock_move"):
@@ -856,7 +859,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.activity.feed(info)
         else:
             self.activity.feed({})              # closes a running session when it was just turned off
-        if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
+        if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing or live_of(self):
             return
         if self.click_consent.pending():        # she would see, and talk about, her own countdown
             return
@@ -950,6 +953,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._start_critique_task(scene, title, proc, rect=sub_rect, force=True, auto=True)
 
     def trigger_manual_critique(self):
+        if live_of(self) and self.live.look_now():
+            return
         if getattr(self, "_is_sleeping", False) or self._is_analyzing:
             return
         self.click_consent.cancel()
@@ -972,6 +977,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """force: do not count it for the cooldown (already counted, or asked for by the user).
         auto: her own idea, so she may also decide that there is nothing to say.
         opened: what she has just clicked on."""
+        if live_of(self):                       # she is watching along and talks there
+            return
         if shows_keys(proc, title):
             self.logger.info("配置文件开着，里面有 API Key，这次不截图。")
             if not auto:
@@ -1147,6 +1154,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def handle_user_reply(self, user_comment: str, context: dict = None):
         if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment):
             return
+        if live_of(self) and self.live.say(user_comment):
+            return
         if self._is_analyzing and not self._auto_task:
             self.logger.info("她还在想上一句，这条回复先跳过。")
             return
@@ -1290,7 +1299,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         else:
             replies = []
         self.pet.show_critique(clean_text, duration_ms=initial_duration, replies=replies)
-        self.speaker.speak_async(clean_text)
+        if not live_of(self):                   # one voice at a time
+            self.speaker.speak_async(clean_text)
 
     def _on_speech_started(self, duration_ms: int):
         base_sec = float(self.config_mgr.get("bubble_duration", 8))
@@ -1364,7 +1374,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         cfg = self.config_mgr
         if not bool(cfg.get("ai_idle_think_enabled", False)) or not bool(cfg.get("ai_intent_enabled", True)):
             return
-        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode:
+        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode or live_of(self):
             return
         if (self._is_sleeping or self._is_analyzing or self._idle_thinking or self._pending_focus_ctx
                 or getattr(self, "_voice_recording", False) or getattr(self, "_voice_transcribing", False)):
@@ -1458,6 +1468,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
                 self.monitor_timer.stop()
             self.activity.feed({})              # sleeping pauses the activity log too: close the session
+            if live_of(self):
+                self.live.stop("睡觉去了", say=False)
             if getattr(self, "_voice_recording", False):
                 self._finish_voice_recording()
             try:
@@ -1500,6 +1512,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def quit(self):
         self.logger.info("退出哈Gemi")
         self._cleanup_voice_input()
+        self.live.stop("退出程序", say=False, wait=True)
         self.engine.antigravity_helper.session.close()
         if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
             self.monitor_timer.stop()

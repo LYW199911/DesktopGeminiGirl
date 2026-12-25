@@ -44,6 +44,12 @@ class OptionsDialog(QDialog):
         self._add("dynamic_low_memory_mode", c, "省内存", Switch(), "关掉后动作更顺滑，多占一些内存。")
         lay.addWidget(c)
 
+        c = Card("陪看模式")
+        self._slide("live_watch_frame_seconds", c, "隔多久看一眼画面", 2, 30, "{} 秒", "越短看得越连贯，也越贵。下次开始陪看时生效。")
+        self._slide("live_watch_away_minutes", c, "没有动静多久就停", 5, 120, "{} 分钟", "没碰键盘鼠标也没说话。停之前她会先问一声。")
+        self._add("live_watch_model", c, "实时模型", QLineEdit())
+        lay.addWidget(c)
+
         c = Card("网络与服务")
         self._add("auto_update_mode", c, "有新版本时", Combo(*UPDATES))
         self._slide("api_timeout", c, "最多等 AI 多久", 10, 180, "{} 秒")

@@ -101,6 +101,18 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "activity_retention_days": 90,     # keep the details this long (0 = for ever); older ones become monthly totals
     "activity_blocklist": [],          # never log windows whose title or program contains one of these
     "activity_intro_shown": False,     # she has announced the feature once
+    # 陪看 (ui/live_watch.py): real time with the Gemini Live API; never starts by itself
+    "live_watch_enabled": False,
+    "live_watch_model": "gemini-live-1",
+    "live_watch_voice": "Aoede",
+    "live_watch_system_audio": True,   # she hears what the computer plays
+    "live_watch_microphone": True,
+    "live_watch_mic_mode": "auto",     # "auto": listens for the user's voice; "key": only while the voice key is on
+    "live_watch_talk_seconds": 45,     # how often she gets a turn without being spoken to (0 = never)
+    "live_watch_frame_seconds": 5,
+    "live_watch_session_minutes": 20,
+    "live_watch_daily_minutes": 60,
+    "live_watch_away_minutes": 15,     # no input and no word for this long: she asks, then stops
     "auto_check_update": True,
     "auto_update_mode": "download_prompt",
     "show_qq_group_popup": True,

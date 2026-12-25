@@ -28,6 +28,9 @@ class VoiceInputMixin:
         self.pet.show_critique(message)
 
     def _toggle_voice_input(self):
+        live = getattr(self, "live", None)      # while she watches along, the key talks to her directly
+        if live and live.key_talk_end():
+            return
         if self._voice_recording:
             self._finish_voice_recording()
         else:
@@ -37,6 +40,9 @@ class VoiceInputMixin:
         if getattr(self, "click_consent", None):
             self.click_consent.cancel()         # the user is speaking: she does not click meanwhile
         if self._voice_recording:
+            return
+        live = getattr(self, "live", None)
+        if live and live.key_talk():
             return
         hk_label = self.config_mgr.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"
         if self._voice_transcribing:
@@ -95,6 +101,9 @@ class VoiceInputMixin:
             self.logger.error(f"无法启动麦克风录音: {exc}")
 
     def _finish_voice_recording(self):
+        live = getattr(self, "live", None)
+        if live and live.key_talk_end():
+            return
         if not self._voice_recording:
             return
         self.voice_timeout_timer.stop()
