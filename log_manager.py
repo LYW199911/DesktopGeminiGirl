@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 from typing import List, Dict
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -10,19 +11,11 @@ LOG_FILE = os.path.join(BASE_DIR, "desktop_pet.log")
 class LogManager(QObject):
     log_added = pyqtSignal(str, str, str)  # timestamp, level, text
 
-    _instance = None
-
-    def __new__(cls, *args, **kwargs):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._initialized = False
-        return cls._instance
-
+    # No __new__ here: a QObject that has its own crashes Python (no error, it
+    # just ends) with some versions, seen on Linux with Python 3.12 and 3.13.
+    # get_log_manager() keeps the one instance.
     def __init__(self):
-        if getattr(self, "_initialized", False):
-            return
         super().__init__()
-        self._initialized = True
         self.logs: List[Dict[str, str]] = []
         self.max_logs = 500
         self.log_file = LOG_FILE
@@ -81,6 +74,15 @@ class LogManager(QObject):
         self.log("ERROR", msg)
 
 
+_manager = None
+_manager_lock = threading.Lock()
+
+
 def get_log_manager() -> LogManager:
-    """Return the one shared Qt logger without reinitializing a QObject."""
-    return LogManager()
+    """The one shared logger, made at the first call."""
+    global _manager
+    if _manager is None:
+        with _manager_lock:
+            if _manager is None:
+                _manager = LogManager()
+    return _manager
