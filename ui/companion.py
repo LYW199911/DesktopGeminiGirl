@@ -1,5 +1,6 @@
-"""Her company, worked out here without an AI: the reminders (brain/reminders.py) and focus sessions
-(brain/focus.py) get their view of the desktop from this object, and it lets her say what they decide.
+"""Her company, worked out here without an AI: the reminders (brain/reminders.py), focus sessions
+(brain/focus.py) and the weekly summary (brain/weekly.py) get their view of the desktop from this
+object, and it lets her say what they decide.
 
 The controller owns one. Its methods are reached through the functions at the end, which do nothing
 for a controller without one (tests).
@@ -11,10 +12,10 @@ import time
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtGui import QAction
 
-from brain import relationship
-from brain.activity_log import last_input_idle_seconds
+from brain import relationship, weekly
+from brain.activity_log import ActivityLog, last_input_idle_seconds
 from brain.focus import PRESETS, Focus
-from brain.reminders import BUTTONS, Moment, Reminders, first_time
+from brain.reminders import BUTTONS, Moment, Reminders, first_time, in_quiet_hours
 from perception.fullscreen import is_fullscreen
 from perception.window_tracker import get_foreground_window_info
 
@@ -24,6 +25,7 @@ class Companion(QObject):
     NOBODY = 120.0              # s without input: maybe not looking (except at a film)
     AFTER_HER_WORDS = 20.0      # s her last line is left alone
     BUTTONS_MS = 30000
+    LOOK, NO_LOOK = "看看", "不用了"
 
     def __init__(self, owner):
         super().__init__(owner)
@@ -32,6 +34,11 @@ class Companion(QObject):
         self.reminders = Reminders(self.get)
         self.focus = Focus(self.reminders.lines)
         self._asked = ("", 0.0, None)           # her line with buttons, when, and whose question it is
+        self._weekly = None                     # the window, once it was opened
+        self._week_checked = ""                 # the Monday whose last week is not worth announcing
+        page = getattr(getattr(owner, "settings_win", None), "page_companion", None)
+        if page is not None:
+            page.open_weekly = self.open_weekly
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(self.TICK_MS)
@@ -65,6 +72,8 @@ class Companion(QObject):
                 self.owner.config_mgr.save({"remind_intro_shown": True})
                 line = first_time(line)
             self.say(line, BUTTONS, self._answer_reminder)
+        elif not busy and self.reminders.may_speak(now):
+            self._announce_week(now)
 
     # ------------------------------------------------------------------ her words
     def say(self, line: str, buttons=(), answer=None):
@@ -119,6 +128,45 @@ class Companion(QObject):
             self._say_focus(said)
         return bool(said)
 
+    # ------------------------------------------------------------------ the weekly summary
+    def _announce_week(self, now: float):
+        log = ActivityLog.instance()
+        monday = weekly.notice_due(now, str(self.get("weekly_announced", "") or ""))
+        if not monday or monday == self._week_checked or not self.get("weekly_notice", True) or not log.enabled() \
+                or in_quiet_hours(now, self.get("remind_quiet_from", "23:00"), self.get("remind_quiet_to", "08:00")):
+            return
+        try:
+            worth = weekly.read(log, now, 1)[0].total >= weekly.ENOUGH
+        except Exception as e:
+            self.owner.logger.warning(f"读取上周的记录时出错：{e}")
+            worth = False
+        if not worth:
+            self._week_checked = monday         # last week does not change any more
+            return
+        self.owner.config_mgr.save({"weekly_announced": monday})
+        self.reminders.spoke(now)
+        self.say(self.reminders.lines.pick("week_notice"), (self.LOOK, self.NO_LOOK), self._answer_week)
+
+    def _answer_week(self, text: str) -> bool:
+        text = text.strip(" 。.!！~～喵")
+        if text in (self.LOOK, "看", "看一下", "看一眼", "好", "好的", "要"):
+            self._asked = ("", 0.0, None)
+            self.owner.pet.bubble.hide()
+            self.open_weekly(1)
+        elif text in (self.NO_LOOK, "不看", "不用", "不要"):
+            self.say(self.reminders.lines.pick("week_no"))
+        else:
+            return False
+        return True
+
+    def open_weekly(self, weeks_ago: int = 0):
+        from .weekly_dialog import WeeklyDialog
+        if self._weekly is None:
+            self._weekly = d = WeeklyDialog(self.owner.config_mgr, getattr(self.owner, "engine", None))
+            d.settings_wanted.connect(self.owner.show_settings)
+            d.recording_changed.connect(lambda: self.owner.settings_win.tab_tags.load())
+        self._weekly.open_week(weeks_ago)
+
     def _work_along(self):
         """She sits on the ground typing (real-time Live2D) or codes standing (WebP); a drawing just stands there."""
         pet = self.owner.pet
@@ -164,6 +212,8 @@ class Companion(QObject):
             for n in PRESETS:
                 add(f"专注 {n} 分钟", lambda n=n: self.start_focus(n))
             add("专注多久我来定…", self.choose_focus)
+        sub.addSeparator()
+        add("每周总结…", self.open_weekly)
 
 
 def attach(owner, pet):

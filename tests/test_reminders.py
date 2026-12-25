@@ -217,7 +217,7 @@ class Lines(unittest.TestCase):
             self.assertEqual(len(set(lines)), len(lines), key)
             for t in lines:
                 self.assertIn(t[1:t.index("]")], EMOTIONS, t)
-                self.assertLess(len(t.format(span="两个半小时", clock="23点30分")), 60, t)
+                self.assertLess(len(t.format(span="12 小时 30 分", clock="23点30分", n=180, rest=15)), 60, t)
 
     def test_no_repeats_close_together(self):
         p = Picker(rng=random.Random(3))

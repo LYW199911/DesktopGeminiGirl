@@ -115,6 +115,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "remind_quiet_from": "23:00",      # nothing but bedtime until remind_quiet_to; "": no quiet hours
     "remind_quiet_to": "08:00",
     "remind_intro_shown": False,       # her first reminder said where to switch them off
+    "weekly_notice": True,             # on Mondays she says that last week's summary is ready (only while recording)
+    "weekly_announced": "",            # the Monday she last said so
     "focus_minutes": 25,               # the length last chosen under 陪伴 → 自定义时长
     "relationship": "master",          # brain/relationship.py: master, friend, family, lover or custom
     "relationship_custom": "",         # the user's own words for "custom"

@@ -156,6 +156,68 @@ LINES: Dict[str, Tuple[str, ...]] = {
         "[happy] 好，不计时了，本喵的嘴巴可以打开咯。",
         "[smirk] 热身结束？没事，正式的那轮再叫本喵喵。",
     ),
+    # The week. {span}: the difference to the week before, or how long
+    "week_notice": (
+        "[excited] 主人，上周的小总结出炉啦，要不要看看你的时间都去哪儿了？",
+        "[curious] 新的一周！本喵把你上周的时间整理好了，看一眼嘛？",
+        "[happy] 叮，上周总结送到，本喵熬夜算的，看看？",
+    ),
+    "week_no": (
+        "[happy] 好哦，想看的时候右键本喵，在「陪伴」里。",
+        "[confident] 行，本喵先替你收着，右键「陪伴」随时能看。",
+    ),
+    "week_little": (
+        "[curious] 这周还没多少记录，本喵再多看几天就有话说了喵。",
+        "[happy] 才刚开始记，过几天再来翻，保证更热闹。",
+    ),
+    "week_more_work": (
+        "[touched] 比上一周多干了{span}的活，辛苦啦，周末记得对自己好点。",
+        "[confident] 多忙了{span}，本喵都看在眼里，给你记一功。",
+    ),
+    "week_less_work": (
+        "[happy] 少干了{span}的活，偷懒也是一种本事，本喵很懂。",
+        "[smirk] 工作少了{span}，是效率变高了，还是……本喵不说。",
+    ),
+    "week_more_game": (
+        "[smirk] 多玩了{span}游戏，战绩有没有跟着涨呀？",
+        "[excited] 游戏多了{span}，玩得开心最重要，下次带上本喵。",
+    ),
+    "week_less_game": (
+        "[curious] 少玩了{span}游戏，那个手柄是不是落灰了喵？",
+        "[confident] 游戏少了{span}，这么自律，本喵刮目相看。",
+    ),
+    "week_more_video": (
+        "[smirk] 多看了{span}视频，本喵合理怀疑你又在“就看一集”。",
+        "[happy] 视频多了{span}，有好看的记得喊本喵一起。",
+    ),
+    "week_less_video": (
+        "[curious] 视频少看了{span}，是没有好番了，还是真的忙？",
+        "[confident] 少刷了{span}视频，省下来的时间可都是你的。",
+    ),
+    "week_late": (
+        "[sleepy] 有{span}是在深夜，本喵陪得都打哈欠了，早点睡嘛。",
+        "[sad] 深夜待了{span}，本喵心疼你的黑眼圈喵。",
+    ),
+    "week_focus": (
+        "[excited] 最长一口气专注了{span}，本喵都不敢出声，厉害！",
+        "[touched] 连着{span}没分心，这种时候的你最帅了喵。",
+    ),
+    "week_most_work": (
+        "[happy] 时间大多花在正事上，本喵很满意，奖励一次摸头。",
+        "[confident] 认真的一周，本喵盖章认证喵。",
+    ),
+    "week_most_video": (
+        "[smirk] 视频是这周的大赢家，本喵的爆米花都吃完了。",
+        "[happy] 看了不少好东西吧？挑一个最好看的讲给本喵听。",
+    ),
+    "week_most_game": (
+        "[excited] 这周是游戏周！本喵在旁边喊加油喊得嗓子都哑了。",
+        "[smirk] 游戏占了大头，说吧，是不是又“最后一把”了好几次？",
+    ),
+    "week_most_general": (
+        "[curious] 东看看西看看的一周，本喵都快跟不上你的窗口了。",
+        "[happy] 这周过得挺杂的，日子就是要这样才有意思喵。",
+    ),
 }
 FIRST_TIME = "（不想听的话，设置中心「陪伴」里可以关掉。）"
 

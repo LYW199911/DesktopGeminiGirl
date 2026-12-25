@@ -1,10 +1,10 @@
-"""设置中心 → 陪伴: the reminders."""
+"""设置中心 → 陪伴: the reminders and the weekly summary."""
 from __future__ import annotations
 
 from PyQt6.QtWidgets import QLabel
 
 from brain.reminders import DEFAULT_MINUTES, clock, minutes
-from .settings_kit import Card, Combo, Switch, page
+from .settings_kit import Card, Combo, Switch, button, page
 
 EVERY = (15, 20, 30, 40, 50, 60, 90, 120, 180)
 BEDTIMES = [f"{h % 24:02d}:{m:02d}" for h in range(21, 27) for m in (0, 30)]
@@ -41,11 +41,13 @@ class CompanionPage:
               hint="这段时间里只提醒睡觉。")
         c.note("玩游戏、全屏看视频或者不在电脑前时，她会等你忙完再说。提醒不用 AI，不花额度。")
         lay.addWidget(c)
-        self._more(lay)
-        lay.addStretch()
 
-    def _more(self, lay):
-        """Room for the other cards of this page."""
+        c = Card("每周总结")
+        c.row("每周一告诉我总结好了", self._add("weekly_notice", Switch()), hint="要先打开「我的标签」里的记录，全在这台电脑上算。")
+        self.open_weekly = lambda: None         # the companion puts its own here
+        c.row("这周过得怎么样", button("打开…", lambda: self.open_weekly()), hint="也可以右键她，选「陪伴」。专注计时也在那里。")
+        lay.addWidget(c)
+        lay.addStretch()
 
     def _add(self, key: str, control):
         self.controls[key] = control

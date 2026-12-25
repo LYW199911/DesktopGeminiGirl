@@ -866,6 +866,18 @@ class GeminiCritiqueEngine:
             return self._call_antigravity(sys_prompt, user_prompt, None, pet_name, quick=self._quick())
         return self._call_gemini_native(sys_prompt, user_prompt, None, pet_name)
 
+    def remark_on(self, task: str) -> str:
+        """Her words about what `task` tells her, with their emotion tag; "" if the AI could not be reached.
+        Nothing else is sent: no picture, no window, no history. Not for the GUI thread."""
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return ""
+        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
+        call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
+                "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
+        text = call(*self._addressed(self._persona_prompt(pet_name), task), None, pet_name)
+        failed = speech_style.is_failure(text) or (text or "").startswith("[curious] 喵？")
+        return "" if failed else strip_intent(desktop_want.strip_tags(quick_reply.strip_replies(text)))
+
     def locate_button(self, image_b64: str, what: str):
         """(x, y) in 0..1 of a small button on an enlarged piece of the screen, or None. Not for the GUI thread."""
         call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,

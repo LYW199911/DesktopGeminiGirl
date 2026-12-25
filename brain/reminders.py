@@ -158,13 +158,18 @@ class Reminders:
         self._count(m)
         if m.busy:
             self._free_since = None
-            return None
-        if self._free_since is None:
+        elif self._free_since is None:
             self._free_since = m.now
-        if m.now - self._free_since < SETTLE or 0 <= m.now - self._shown_at < APART:
-            return None
-        kind = self._due(m.now)
+        kind = self._due(m.now) if self.may_speak(m.now) else None
         return self._say(kind, m.now) if kind else None
+
+    def may_speak(self, now: float) -> bool:
+        """A quiet moment, and long enough after the last thing of this sort."""
+        return self._free_since is not None and now - self._free_since >= SETTLE and not 0 <= now - self._shown_at < APART
+
+    def spoke(self, now: float):
+        """She has said something else of this sort (the weekly summary)."""
+        self._shown_at = now
 
     def _say(self, kind: str, now: float) -> str:
         self._shown_at = now
