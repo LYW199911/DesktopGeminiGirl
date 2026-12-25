@@ -26,6 +26,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 
 from app_paths import ASSETS_DIR
+from ui.hidpi import Job
 
 _RIG_ROOT = os.path.join(ASSETS_DIR, "live2d_rig")
 PACK_DIR_V1 = os.path.join(_RIG_ROOT, "hagemi")
@@ -122,6 +123,7 @@ SIDE_NEAR_EYE_SX = 1.0
 SIDE_NEAR_EYE_PIVOT = (540.0, 412.0)   # inner corner of the near eye (toward the nose)
 SIDE_GAZE = {"near": (1.0, 0.9), "far": (0.25, 0.8)}   # x, y share of the front gaze travel
 SIDE_MOUTH_FAR = 1.0
+LAP_EYES, LAP_HEAD = 1.7, 9.0          # looking at a laptop on her lap: more travel of the irises, head bent (deg)
 # The star hair clip is on her left. Facing right (the side art) that is her far side, where the
 # art shows it peeking past the head. Facing left her left side is the near one: the side art's
 # clip is hidden and the front clip is drawn on the near temple instead (canvas x, y of its
@@ -221,6 +223,10 @@ PEEK_X = 250.0 * _CANVAS_PER_LOGICAL
 PEEK_EXIT_X = 212.0 * _CANVAS_PER_LOGICAL
 PEEK_ENTER_X = 200.0 * _CANVAS_PER_LOGICAL
 PEEK_HIDE_X = 390.0 * _CANVAS_PER_LOGICAL
+# Texture px per screen px. Every part is drawn turned and moved by fractions of a pixel, which smears
+# textures of just the screen's size: at 1.5 the outlines stay as crisp as in the drawings.
+FINER = 1.5
+RGB_FRAMES = 4   # frames in which the rainbow colours get round to every part once
 FX_SIZE = 190.0  # canvas px
 FX_HALO = ("fx_question",)  # effect icons drawn with a white rim so they read against her hair
 VISEME_WEIGHTS = (0.34, 0.2, 0.2, 0.14, 0.12)
@@ -228,6 +234,7 @@ VISEME_WEIGHTS = (0.34, 0.2, 0.2, 0.14, 0.12)
 # the collar: a shear (top of the head leans toward the gaze), a slight vertical stretch for a
 # nod, and a tilt (deg). The face base itself has no parallax for the same reason.
 HEAD_TURN_SHEAR, HEAD_NOD_STRETCH, HEAD_TILT = 0.032, 0.022, 3.5
+FACE_TURN = 0.95                       # how far her head goes with the user's (0.55 is her own most)
 
 FACE_LAYERS = {
     "eye_R_lashes_upper": "eye", "eye_L_lashes_upper": "eye",
@@ -530,6 +537,7 @@ class HagemiRig:
         self.ground_speed = 0.0        # canvas px/s the window is moving (set by the widget)
         self._src = {}      # id -> QImage at full resolution (released after scaling)
         self._pix = {}      # id -> QPixmap pre-scaled to the current pixel scale
+        self._job = Job()   # makes them for another screen or size
         self._pix_swap = {}  # iris id -> recoloured like the other eye (drawn when mirrored)
         self._pix_scale = 0.0
         self._eye_buf = {}  # side -> QImage scratch buffer
@@ -544,7 +552,7 @@ class HagemiRig:
         self.lid = 1.0                 # resulting openness: blink, expression, sleep and smile
         self._eye_ov_k = 0.0           # fade of a whole-eye drawing over the eye (shock)
         self._eye_ov_last = None
-        self._cheeks_k = 0.0           # puffed cheeks fading in and out
+        self._cheeks_k = {"L": 0.0, "R": 0.0}    # puffed cheeks fading in and out
         self._eye_drawn = None         # key of DRAWN_EYES she is wearing
         self.sit_style = "edge"        # "edge" (window edge, legs dangling) or "floor" (legs out flat)
         self.sit_line = FEET_Y         # canvas row of what she sits on (see SIT_STYLES)
@@ -556,11 +564,19 @@ class HagemiRig:
         self._push_step_k = 0.0        # smoothed "taking steps while pushing", 0..1
         self.gx = self.gy = 0.0        # smoothed iris gaze
         self.hx = self.hy = 0.0        # smoothed head turn
+        self._down = 0.0               # 0..1 looking down at her lap (typing there)
         self.blink = 1.0               # eye openness 0..1
         self._next_blink = 1.2
         self._blink_t = -1.0
         self._double_blink = False
         self.mouth = 0.0
+        self.face = None               # perception.face_track.Face while the user's face drives hers
+        self._face_look = None
+        self._face_k = 0.0
+        self._face_talk = 0.0          # s for which speech keeps the mouth
+        self._face_brows = None        # {"L": [shape, how much], "R": ...} while the user's face moves the brows
+        self._face_mouth = None        # [wide, aside] while the user's face moves the mouth
+        self.eye_open = {"L": 1.0, "R": 1.0}   # per eye (canvas side), on top of `lid`
         self._pat_t = -1.0
         self._ear_twitch_t = -1.0
         self._ear_side = 1
@@ -625,7 +641,7 @@ class HagemiRig:
         self._thrust = 0.0
         self.palette = {}              # colour group -> "#rrggbb" or "rgb" (see rig_palette)
         self._tints = {}               # (texture key, mirrored) -> rig_palette.Tint
-        self._frame = 0                # frames painted (the rainbow repaints half the parts in each)
+        self._frame = 0                # frames painted (the rainbow repaints some of the parts in each)
         self._fx_src = {}
         self._fx_pix = {}
         self._load_images()
@@ -646,14 +662,22 @@ class HagemiRig:
                     if not img.isNull():
                         self._fx_src[fn[:-4]] = img
 
-    def prepare(self, pixel_scale: float):
-        """Pre-scale textures to `pixel_scale` device px per canvas px (cached)."""
-        pixel_scale = min(1.0, max(0.05, pixel_scale))
-        if abs(pixel_scale - self._pix_scale) < 0.02 and self._pix:
+    def prepare(self, pixel_scale: float, wait: bool = True):
+        """Pre-scale textures for `pixel_scale` device px per canvas px (cached). wait=False: another
+        size is made in the background, and the textures there are stay in use until it is ready."""
+        scale = min(1.0, max(0.05, pixel_scale * FINER))
+        if self._pix and abs(scale - self._pix_scale) < 0.08 * scale:
             return
-        self._pix_scale = pixel_scale
-        self._pix.clear()
-        iris_img = {}
+        if wait or not self._pix:
+            self._use_textures(scale, self._scaled_parts(scale))
+            return
+        done = self._job.run(lambda: (scale, self._scaled_parts(scale)))
+        if done:
+            self._use_textures(*done)
+
+    def _scaled_parts(self, pixel_scale: float) -> dict:
+        """id -> picture at that scale. Also runs in a thread."""
+        out = {}
         for pid, path in self._paths.items():
             src = self._src.get(pid)
             if src is None:  # textures were released; reload this one
@@ -661,11 +685,13 @@ class HagemiRig:
                     QImage.Format.Format_ARGB32_Premultiplied)
             w = max(1, round(src.width() * pixel_scale))
             h = max(1, round(src.height() * pixel_scale))
-            scaled = src.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
-                                Qt.TransformationMode.SmoothTransformation)
-            self._pix[pid] = QPixmap.fromImage(scaled)
-            if pid in IRIS_SWAP or pid in SIDE_IRIS_TINT:
-                iris_img[pid] = scaled
+            out[pid] = src.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                  Qt.TransformationMode.SmoothTransformation)
+        return out
+
+    def _use_textures(self, pixel_scale: float, imgs: dict):
+        self._pix_scale = pixel_scale
+        self._pix = {pid: QPixmap.fromImage(img) for pid, img in imgs.items()}
         if "S:mouth_closed" in self._pix and SIDE_MOUTH_FAR < 0.99:
             try:
                 self._pix["S:mouth_closed"] = QPixmap.fromImage(_foreshorten_x(self._pix["S:mouth_closed"].toImage(), SIDE_MOUTH_FAR))
@@ -673,19 +699,19 @@ class HagemiRig:
                 print(f"[Live2DRig] mouth foreshortening failed: {e}")
         self._pix_swap = {}
         for pid, ref in IRIS_SWAP.items():
-            if pid in iris_img and ref in iris_img:
+            if pid in imgs and ref in imgs:
                 try:
                     if pid.startswith("S:"):
-                        img = _recolor_like(iris_img[pid], iris_img[ref])
+                        img = _recolor_like(imgs[pid], imgs[ref])
                     else:
-                        img = iris_img[ref].mirrored(True, False)
+                        img = imgs[ref].mirrored(True, False)
                     self._pix_swap[pid] = QPixmap.fromImage(img)
                 except Exception as e:  # recolouring is cosmetic; never let it break the rig
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
         for pid, (own, ref) in SIDE_IRIS_TINT.items():
-            if pid in iris_img and own in iris_img and ref in iris_img:
+            if pid in imgs and own in imgs and ref in imgs:
                 try:
-                    self._pix_swap[pid] = QPixmap.fromImage(_recolor_iris_pixels(iris_img[pid], iris_img[own], iris_img[ref]))
+                    self._pix_swap[pid] = QPixmap.fromImage(_recolor_iris_pixels(imgs[pid], imgs[own], imgs[ref]))
                 except Exception as e:
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
         self._tints.clear()
@@ -743,8 +769,8 @@ class HagemiRig:
         tint = self._tints.get((pid, mirrored)) if self._tints else None
         if tint is not None and tint.phase is not None:
             phase = self._rgb_phase()
-            # Every other frame, half the parts each: one frame apart is far too little to see
-            if phase != tint.phase and ((self._frame + len(pid)) % 2 == 0 or abs(phase - tint.phase) > 0.006):
+            # A part of them in each frame: a few frames apart is far too little to see
+            if phase != tint.phase and ((self._frame + len(pid)) % RGB_FRAMES == 0 or abs(phase - tint.phase) > 0.012):
                 table[pid] = tint.rainbow(phase)
         return table[pid]
 
@@ -789,7 +815,7 @@ class HagemiRig:
         return {"dx": 0.0, "hop": 0.0, "squash": 0.0, "lean": 0.0, "tilt": 0.0,
                 "arm": {"L": (0.0, 0.0, 0.0), "R": (0.0, 0.0, 0.0)},  # (raise outward, elbow, wrist) deg
                 "legs": (0.0, 0.0), "lift": (0.0, 0.0), "plant": 0.0, "side": False, "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
-                "expr": None, "gaze": None, "gaze_c": None, "closed": 0.0, "fx": [], "push": None, "sit": None,
+                "expr": None, "gaze": None, "gaze_c": None, "down": 0.0, "closed": 0.0, "fx": [], "push": None, "sit": None,
                 "gesture": None, "ears": None, "puff": False,
                 # jetpack: how airborne, pack on, goggles (0 / 1) and where (see _gog_at), fire, smoke puffs
                 "fly": 0.0, "jet": False, "goggles": 0.0, "gog_at": None, "thrust": 0.0, "smoke": []}
@@ -1064,7 +1090,10 @@ class HagemiRig:
             p["sit"] = k
             p["tail_amp"], p["tail_freq"] = 0.6, 0.6
             if a == "sit_loop" and self._sit_body.name == "S:body_laptop":
-                p["gaze_c"] = (0.75, -0.55)      # eyes on the screen
+                # Eyes on the screen on her lap: far down, the head bent and the lids a little lower
+                p["gaze_c"] = (0.45, -0.9)
+                p["down"] = down = _ease(u / 0.5)
+                p["closed"] = 0.2 * down
             elif a == "sit_loop" and self._sit_body.name == "S:body_hug":
                 p["ears"] = "droop"
         return p
@@ -1310,8 +1339,12 @@ class HagemiRig:
                 self._blend_from = None
         self._add_mood(pz, dt)
         self.pose = pz
+        # The user's face takes the place of mood and expression, not of an action's own face
+        face = self.face if self._view == "front" and pz["expr"] is None and self.pat_amt <= 0.3 else None
+        self._face_k = _smooth(self._face_k, 1.0 if face else 0.0, 5.0, dt)
+        self._face_look = face.look if face else None
         # Drawn arms, ears, tail and seated body
-        shown = "happy" if self.pat_amt > 0.3 else (pz["expr"] or self.expression or self.mood)
+        shown = "happy" if self.pat_amt > 0.3 else face.mood if face else (pz["expr"] or self.expression or self.mood)
         ears = pz["ears"] or ("flat" if self.pat_amt > 0.3 or shown in ("shock", "surprised", "angry", "puffed")
                               else "droop" if shown in ("worry", "shy", "cry", "sad", "sleepy", "teary", "guilty", "dizzy") else None)
         self._ear_shape.step(ears if "ear_flat_R" in self.gest else None, dt, 0.16, 0.26)
@@ -1336,10 +1369,22 @@ class HagemiRig:
         self._thrust = _smooth(self._thrust, pz["thrust"], 11.0, dt)
         self._scarf.step("scarf" if self.scarf and "O:scarf" in self.gest else None, dt, 0.25, 0.2)
         # Pupils snap small fast and widen again more slowly; whole-eye overrides cross-fade
-        ex = EXPRESSIONS.get(pz["expr"] or self.expression or self.mood, {})
+        ex = face.look if face else EXPRESSIONS.get(pz["expr"] or self.expression or self.mood, {})
         tgt = 1.0 if ex.get("iris") == "small" else 0.0
         self._iris_small_k += (tgt - self._iris_small_k) * (1.0 - math.exp(-(18.0 if tgt > self._iris_small_k else 6.0) * dt))
-        self._cheeks_k = max(0.0, min(1.0, self._cheeks_k + (dt if ex.get("cheeks") else -dt) / 0.15))
+        if face is None:
+            self._face_brows = None
+        else:
+            self._face_brows = self._face_brows or {"L": ["up", 0.0], "R": ["up", 0.0]}
+            for i, s_ in enumerate("LR" if self.facing_left else "RL"):
+                b, (shape, k) = self._face_brows[s_], face.brows[i]
+                if b[0] != shape and b[1] < 0.06:
+                    b[0] = shape
+                b[1] = _smooth(b[1], k if b[0] == shape else 0.0, 22.0, dt)     # back to rest before another shape
+        full = ex.get("cheeks")                                 # True, or (left, right) on the screen
+        for i, s_ in enumerate("LR" if self.facing_left else "RL"):
+            up = full[i] if isinstance(full, tuple) else full
+            self._cheeks_k[s_] = max(0.0, min(1.0, self._cheeks_k[s_] + (dt if up else -dt) / 0.15))
         ov = ex.get("eye")
         want = ov if ov in DRAWN_EYES and "eye_R_" + ov in self.gest and self.pat_amt <= 0.3 else None
         ov = ov if ov not in ("happy", "squeeze") and ov not in DRAWN_EYES else None
@@ -1387,11 +1432,20 @@ class HagemiRig:
         # Gaze: irises lead, head follows more slowly with a smaller range.
         if pz["gaze_c"] is not None:  # canvas-space look direction (toward where she faces)
             pz["gaze"] = (pz["gaze_c"][0] * (-1.0 if self.facing_left else 1.0), pz["gaze_c"][1])
-        tx, ty = pz["gaze"] if pz["gaze"] is not None else self.gaze_target
+        tx, ty = face.gaze if face else pz["gaze"] if pz["gaze"] is not None else self.gaze_target
         self.gx = _smooth(self.gx, tx, 14.0, dt)
         self.gy = _smooth(self.gy, ty, 14.0, dt)
-        self.hx = _smooth(self.hx, tx * 0.75 + 0.06 * math.sin(t * 0.7), 3.2, dt)
-        self.hy = _smooth(self.hy, ty * 0.6 + 0.05 * math.sin(t * 0.9 + 1.0), 3.2, dt)
+        if face:
+            self.hx = _smooth(self.hx, face.yaw * FACE_TURN, 12.0, dt)
+            self.hy = _smooth(self.hy, face.pitch, 12.0, dt)
+            self._next_blink = max(self._next_blink, 1.0)      # she blinks when the user does
+        else:
+            self.hx = _smooth(self.hx, tx * 0.75 + 0.06 * math.sin(t * 0.7), 3.2, dt)
+            self.hy = _smooth(self.hy, ty * 0.6 + 0.05 * math.sin(t * 0.9 + 1.0), 3.2, dt)
+        for i, s_ in enumerate("LR" if self.facing_left else "RL"):    # her R eye is on the left of the drawing
+            self.eye_open[s_] = _smooth(self.eye_open[s_], face.eyes[i] if face else 1.0, 32.0, dt)
+
+        self._down = _smooth(self._down, pz["down"], 6.0, dt)
 
         # Blink (0.16 s close-open, occasional double blink).
         if self._blink_t < 0:
@@ -1426,8 +1480,8 @@ class HagemiRig:
                 pat_amt = min(1.0, u / 0.12) * min(1.0, (1.3 - u) / 0.3)
 
         # Eyelids
-        shown = pz["expr"] or self.expression or self.mood
-        self._lid_expr = _smooth(self._lid_expr, LID_OPEN.get(shown, 1.0), 13.0, dt)
+        shown = face.mood if face else pz["expr"] or self.expression or self.mood
+        self._lid_expr = _smooth(self._lid_expr, 1.0 if face else LID_OPEN.get(shown, 1.0), 13.0, dt)
         smile = pat_amt > 0.3 or shown == "happy"
         self._arc_k = max(0.0, min(1.0, self._arc_k + (dt if smile else -dt) / 0.2))
         self.lid = self.blink * self._lid_expr * (1.0 - min(1.0, pz["closed"])) * (1.0 - _ease(self._arc_k / 0.6))
@@ -1455,8 +1509,18 @@ class HagemiRig:
                 self._next_twitch = random.uniform(4.0, 9.0)
 
         # Mouth. Each new syllable (talk level rising through a threshold) picks a mouth shape.
-        self.mouth = _smooth(self.mouth, self.talk_level, 22.0, dt)
-        if self.talk_level > 0.12 >= self._talk_prev:
+        self._face_talk = 0.5 if self.talk_level > 0.0 else max(0.0, self._face_talk - dt)
+        by_face = face is not None and self._face_talk <= 0.0          # her own voice keeps her mouth
+        self.mouth = _smooth(self.mouth, face.mouth if by_face else self.talk_level, 30.0 if by_face else 22.0, dt)
+        if by_face:
+            old = self._face_mouth or [0.0, 0.0]
+            self._face_mouth = [_smooth(o, n, 24.0, dt) for o, n in zip(old, (face.wide, face.aside))]
+        else:
+            self._face_mouth = None
+        if by_face:
+            if face.mouth > 0.04 and "mouth_" + face.viseme in self.parts:
+                self.viseme = face.viseme
+        elif self.talk_level > 0.12 >= self._talk_prev:
             self.viseme = random.choices(VISEMES, VISEME_WEIGHTS)[0]
         self._talk_prev = self.talk_level
         if self._expr_left >= 0:
@@ -1471,6 +1535,10 @@ class HagemiRig:
         roll_target = 2.2 * self.sway + HEAD_TILT * self.hx + pz["tilt"] * (-1.0 if self.facing_left else 1.0)
         if self._pat_t >= 0:
             roll_target += pat_amt * 4.0 * math.sin(self._pat_t * 9.0)
+        if face:
+            roll_target = 0.6 * self.sway + face.roll
+            pz["lean"] += 0.18 * self.roll.x * (-1.0 if self.facing_left else 1.0)
+        self.roll.k, self.roll.c = 40.0 + 110.0 * self._face_k, 9.0 + 12.0 * self._face_k      # (keeps up with a real head)
         self.roll.step(roll_target, dt)
 
         # Springs: hair lags the head roll; tail sways on its own.
@@ -1512,14 +1580,18 @@ class HagemiRig:
              self.side_parts[pid[2:]] if pid.startswith("S:") else self.parts[pid])["bounds"]
         return QRectF(b["x"], b["y"], b["w"], b["h"])
 
-    def _draw(self, painter: QPainter, pid: str, tf: QTransform, opacity: float = 1.0):
+    def _draw(self, painter: QPainter, pid: str, tf: QTransform, opacity: float = 1.0, half: int | None = None):
+        """half: 0 / 1 = only the left / right half of the drawing."""
         if opacity <= 0.003:
             return
         pix = self._texture(pid)
         painter.setTransform(tf)
         if opacity < 1.0:
             painter.setOpacity(opacity)
-        painter.drawPixmap(self._part_rect(pid), pix, QRectF(pix.rect()))
+        to, src = self._part_rect(pid), QRectF(pix.rect())
+        if half is not None:
+            to, src = (QRectF(r.x() + half * r.width() / 2, r.y(), r.width() / 2, r.height()) for r in (to, src))
+        painter.drawPixmap(to, pix, src)
         if opacity < 1.0:
             painter.setOpacity(1.0)
 
@@ -1935,7 +2007,8 @@ class HagemiRig:
         painter.setTransform(tf)
         painter.drawImage(rect, lash, QRectF(lash.rect()))
 
-    def _eye_image(self, side: str, gx: float, gy: float, iris: str | None = None, scale: float = 1.0) -> QImage:
+    def _eye_image(self, side: str, gx: float, gy: float, iris: str | None = None, scale: float = 1.0,
+                   reach: float = 1.0) -> QImage:
         """Eye backdrop with the iris and highlight clipped to it (canvas-space gaze)."""
         base = self._eye_base(side)
         buf = self._eye_buf.get(side)
@@ -1954,7 +2027,7 @@ class HagemiRig:
             gx /= r
             gy /= r
         ox = gx * 9.5
-        oy = -gy * (5.2 if gy > 0.0 else 6.8)
+        oy = -gy * (5.2 if gy > 0.0 else 6.8 * reach)
         _, iris0, highlight = self._eye_ids(side)
         iris = iris or iris0
         for pid, par in ((iris, 1.0), (highlight, 1.0)):
@@ -2149,7 +2222,7 @@ class HagemiRig:
             arm_f = _about(*j["shoulder_far"], rot=14.0 * (1.0 - k) + P["arm_f"] * k) * torso
             fore_f = _about(*j["elbow_far"], rot=P["fore_f"] * k) * arm_f
             hand_f = _about(*j["wrist_far"], rot=P["hand_f"] * k) * fore_f
-            head = _about(*j["neck"], rot=0.4 * self.roll.x + P["head"] * k - lean * 0.35
+            head = _about(*j["neck"], rot=0.4 * self.roll.x + (P["head"] + LAP_HEAD * self._down) * k - lean * 0.35
                           + 0.8 * breathe + 0.06 * (swing["near"] - swing["far"])) * torso
             # The tail hangs (edge) or lies along the floor, and its tip curls and flicks slowly
             flick = math.sin(self.t * 1.3)
@@ -2316,7 +2389,7 @@ class HagemiRig:
                 # Eye white with the iris clipped inside it, following the gaze
                 side_ = "S:" + pid[4:-7]
                 fx, fy = SIDE_GAZE[pid[4:-7]]
-                img = self._eye_image(side_, self.gx * sign * fx, self.gy * fy)
+                img = self._eye_image(side_, self.gx * sign * fx, self.gy * fy, reach=1.0 + LAP_EYES * self._down)
                 if lidded:
                     self._draw_lidded_eye(painter, side_, t * base, img, openness)
                     continue
@@ -2426,7 +2499,8 @@ class HagemiRig:
 
         sign = -1.0 if self.facing_left else 1.0  # the image is mirrored by `base` when facing left
         gx_c = self.gx * sign                     # gaze in canvas space
-        hx_c = max(-0.55, min(0.55, self.hx * sign))
+        reach = 0.55 + (FACE_TURN - 0.55) * self._face_k
+        hx_c = max(-reach, min(reach, self.hx * sign))
         breath = self.breath
 
         pose = self.pose
@@ -2489,7 +2563,7 @@ class HagemiRig:
                 arm_chain(side)
 
         # v2 expression state
-        expr = EXPRESSIONS.get("happy" if happy > 0.5 else (pose["expr"] or self.expression or self.mood), {})
+        expr = self._face_look if self._face_look is not None else EXPRESSIONS.get("happy" if happy > 0.5 else (pose["expr"] or self.expression or self.mood), {})
         eye_ov = expr.get("eye")
         if eye_ov and "eye_R_" + eye_ov not in parts:
             eye_ov = None
@@ -2504,18 +2578,41 @@ class HagemiRig:
         if mouth_ov and "mouth_" + mouth_ov not in parts and not gest_mouth:
             mouth_ov = None
         v2_mouth = "mouth_a" in parts
+        # Face capture: the user's mouth gives the size, the drawing only the outline, so that small movements show
+        # and changing from one drawing to the next makes no jump. It opens out of the closed line.
+        by_face = self._face_mouth if v2_mouth else None
+        mouth_k = min(1.0, max(0.0, mouth_open - 0.02) * 16.0) if by_face else min(1.0, mouth_open * 3.0)
+
+        def face_mouth(b=None):
+            wide, aside = by_face[0], by_face[1] * (-1.0 if self.facing_left else 1.0)     # (she is drawn mirrored then)
+            mc = self.rig["mouthCenter"]
+            if b is None:
+                return _about(mc[0], mc[1], sx=1.0 + 0.25 * wide) * _move(6.0 * aside, 0.0)
+            w = (52.0 + (24.0 if wide > 0 else 27.0) * wide) * (0.8 + 0.25 * mouth_open)
+            return _about(mc[0], mc[1], sx=max(0.6, min(1.35, w / b["w"])),
+                          sy=max(0.16, min(1.35, 56.0 * mouth_open / b["h"]))) * _move(6.0 * aside, 0.0)
         # Smile: the lids shut first, then the closed line turns into the upward arc
         has_arc = "eye_R_happy" in parts
         arc = _ease((self._arc_k - 0.6) / 0.4) if has_arc else 0.0
-        lidded = openness < 1.0 - 0.5 / LID_LEVELS
+        open_of = {s_: openness * self.eye_open[s_] for s_ in "LR"}
+        lidded = {s_: open_of[s_] < 1.0 - 0.5 / LID_LEVELS for s_ in "LR"}
+
+        brows = self._face_brows if "brow_L_up" in parts else None
+
+        def face_brow(side):
+            """(drawing, transform, opacity) of a brow the user's face moves."""
+            shape, k = brows[side]
+            dy = {"up": 8.0 - 30.0 * k, "worry": 6.0 - 14.0 * k, "angry": -6.0 + 14.0 * k}[shape]
+            return "brow_%s_%s" % (side, shape), head_layer("brow", _move(0, dy)), min(1.0, max(0.0, k - 0.06) * 5.0)
 
         def overlay(pid):
             if pid == "blush":
                 level = max(happy, self.blush_level, expr.get("blush", 0.0))
                 if level > 0.01:
                     self._draw(painter, pid, head_layer("face_base"), 0.9 * level)
-                if self._cheeks_k > 0.0 and "cheeks_puffed" in self.gest:
-                    self._draw(painter, "G:cheeks_puffed", head_layer("face_base"), self._cheeks_k)
+                if "cheeks_puffed" in self.gest:
+                    for i, s_ in enumerate("RL"):               # one drawing with nothing in the middle: half each
+                        self._draw(painter, "G:cheeks_puffed", head_layer("face_base"), self._cheeks_k[s_], half=i)
             elif pid == "sweat":
                 if expr.get("sweat"):
                     drip = 4.0 * ((self.t * 0.8) % 1.0)
@@ -2527,6 +2624,10 @@ class HagemiRig:
                     self._draw_smile_lid(painter, pid[4], head_layer("eye"), arc)
             elif pid.startswith("eye_") and ov_k > 0.0 and pid.endswith("_" + ov_name):
                 self._draw(painter, pid, head_layer("eye"), ov_k)
+            elif pid.startswith("brow_") and brows:
+                drawn, tf, k = face_brow(pid[5])
+                if drawn == pid:
+                    self._draw(painter, pid, tf, k)
             elif pid.startswith("brow_"):
                 if expr.get("brow") and pid.endswith("_" + expr["brow"]):
                     self._draw(painter, pid, head_layer("brow"))
@@ -2535,8 +2636,9 @@ class HagemiRig:
                 if talking and shape == self.viseme:
                     top = parts[pid]["bounds"]["y"]
                     mc = self.rig["mouthCenter"]
-                    sq = _about(mc[0], top, sx=0.85 + 0.15 * mouth_open, sy=0.45 + 0.55 * mouth_open)
-                    self._draw(painter, pid, head_layer("mouth", sq), min(1.0, mouth_open * 3.0))
+                    sq = (face_mouth(parts[pid]["bounds"]) if by_face
+                          else _about(mc[0], top, sx=0.85 + 0.15 * mouth_open, sy=0.45 + 0.55 * mouth_open))
+                    self._draw(painter, pid, head_layer("mouth", sq), mouth_k)
                 elif not talking and shape == mouth_ov:
                     self._draw(painter, pid, head_layer("mouth"))
             # iris_*_small is drawn inside the eye buffer
@@ -2668,7 +2770,7 @@ class HagemiRig:
                     if self._iris_small_k > 0.003 and small in parts:
                         shrink = 1.0 - (1.0 - parts[small]["bounds"]["w"] / parts["eye_%s_iris" % side]["bounds"]["w"]) * self._iris_small_k
                     lid_img[side] = img = self._eye_image(side, gx_c, self.gy, None, shrink)
-                    if not lidded:
+                    if not lidded[side]:
                         painter.setTransform(head_layer("eye"))
                         painter.drawImage(self._eye_rect(side), img, QRectF(img.rect()))
             elif "_iris" in pid or "_highlight" in pid:
@@ -2677,8 +2779,8 @@ class HagemiRig:
                 if drawn:
                     self._draw(painter, "G:eye_%s_%s" % (pid[4], drawn), head_layer("eye"))
                 elif arc <= 0.0:
-                    if lidded:                    # eye and lashes together, the lid over the iris
-                        self._draw_lidded_eye(painter, pid[4], head_layer("eye"), lid_img[pid[4]], openness)
+                    if lidded[pid[4]]:            # eye and lashes together, the lid over the iris
+                        self._draw_lidded_eye(painter, pid[4], head_layer("eye"), lid_img[pid[4]], open_of[pid[4]])
                     else:
                         self._draw(painter, pid, head_layer("eye"))
             elif pid.endswith("_closed") and pid.startswith("eye"):
@@ -2686,14 +2788,14 @@ class HagemiRig:
             elif pid.startswith("brow"):
                 if not expr.get("brow"):
                     lift = -3.0 * happy
-                    self._draw(painter, pid, head_layer("brow", _move(0, lift)))
+                    self._draw(painter, pid, head_layer("brow", _move(0, lift)), 1.0 - face_brow(pid[5])[2] if brows else 1.0)
             elif pid == "mouth_closed":
                 if gest_mouth:
-                    self._draw(painter, "G:" + gest_mouth, head_layer("mouth"))
+                    self._draw(painter, "G:" + gest_mouth, head_layer("mouth", face_mouth() if by_face else None))
                 if (pose["expr"] or self.expression or self.mood) == "cry" and happy <= 0.5:
                     self._draw_tears(painter, head_layer("eye"))
                 if not mouth_ov:
-                    self._draw(painter, pid, head_layer("mouth"), 1.0 - min(1.0, mouth_open * 3.0))
+                    self._draw(painter, pid, head_layer("mouth", face_mouth() if by_face else None), 1.0 - mouth_k)
             elif pid in ("mouth_cavity", "mouth_tongue"):
                 if mouth_open > 0.04:
                     top = self.parts["mouth_cavity"]["bounds"]["y"]
@@ -2707,7 +2809,11 @@ class HagemiRig:
                 self._draw(painter, pid, body)
         # Expression brows sit under the bangs; show them faintly through the hair as well
         # (the usual anime trick), otherwise worry / angry brows are hidden.
-        if expr.get("brow") and "bangs_front" in parts:
+        if brows and "bangs_front" in parts:
+            for side in ("R", "L"):
+                pid, tf, k = face_brow(side)
+                self._draw(painter, pid, tf, 0.9 * k)
+        elif expr.get("brow") and "bangs_front" in parts:
             for side in ("R", "L"):
                 pid = "brow_%s_%s" % (side, expr["brow"])
                 if pid in parts:

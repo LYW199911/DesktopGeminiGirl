@@ -38,10 +38,11 @@ from brain.gemini_client import GeminiCritiqueEngine
 from brain.rate_limiter import CritiqueRateLimiter
 from tts.edge_speaker import EdgeSpeaker
 from perception.window_tracker import front_window_info, get_foreground_window_info, window_at
+from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want
+from brain import code_ideas, desktop_want, relationship
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -56,6 +57,9 @@ from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import code_idea_dialog
+from ui import companion
+from ui.live_watch import LiveWatch, live_of
+from ui.second_pet import SecondPetKeeper
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
 from perception import desktop_items, system_actions
@@ -163,6 +167,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.idle_thought_ready.connect(self._on_idle_thought_ready)
         self.speech_started.connect(self._on_speech_started)
         self._init_voice_input()
+        self.live = LiveWatch(self)             # 陪看: seeing, hearing and talking in real time
+
+        # Reminders, focus sessions and the weekly summary, all without an AI
+        self.companion = companion.Companion(self)
 
         # Bind pet signals
         self._bind_pet_signals(self.pet)
@@ -178,6 +186,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         # Settings window signals
         self.settings_win.settings_applied.connect(self.reload_settings)
         self.settings_win.appearance_preview.connect(self._on_appearance_preview)
+        self.second_pet = SecondPetKeeper(self)      # another pet beside her, if the settings want one
 
         # Global Hotkeys
         self.hotkeys = GlobalHotkeyManager(
@@ -196,6 +205,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._check_desktop_state)
         self.monitor_timer.start(2500)
+
+        # Steps back while a full-screen game is in front (config: fullscreen_step_back)
+        self.game_timer = QTimer(self)
+        self.game_timer.timeout.connect(self._watch_fullscreen_game)
+        self.game_timer.start(1000)
 
         # Her own free time: now and then she decides by herself what to do (config: ai_idle_think_enabled)
         self.idle_think_timer = QTimer(self)
@@ -235,9 +249,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
                                  "默认是关着的，数据只存在你电脑上，想试试就去设置中心「我的标签」打开~")
 
     def _bind_pet_signals(self, pet):
+        companion.attach(self, pet)
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
-        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode),
+        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode), "live": bool(live_of(self)),
                                      "stopped": self.desktop_actor.stopped}
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
@@ -246,6 +261,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.bubble.reply_bar.hovered.connect(self.engine.expect_reply)
         pet.toggle_tts.connect(self.toggle_tts)
         pet.toggle_auto.connect(self.toggle_auto)
+        pet.toggle_step_back.connect(self.toggle_step_back)
+        pet.toggle_live_watch.connect(lambda: self.live.toggle())
         pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
         pet.quit_app.connect(self.quit)
         if hasattr(pet, "toggle_lock_move"):
@@ -346,7 +363,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         what = spot[2] or "这个"
         x, y = self._on_screenshot(spot, shot["region"])
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         window = self.desktop_actor.look_under(x, y)
         element, secret = element_at(x, y) if window.get("hwnd") else ("", False)
         verdict, why = judge(window, element, secret, what, self.config_mgr.get("dev_agent_permission_level", "observe_only"),
@@ -389,7 +406,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """She answered the user that she will open something on the desktop: circle its icon if it can be
         seen, then ask or count down. Returns why not, or ""."""
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         item = desktop_items.find(desk["items"], name)
         if item is None:
             return "桌面上没有找到它"
@@ -427,7 +444,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """The user wants something done to the computer: at once if it is easily undone, else after a
         countdown or a yes. Returns why not, or ""."""
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         orders = system_actions.pick(tags)
         if not orders:
             return "这个本喵不会"
@@ -517,7 +534,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         text = tag[2]
         x, y = self._on_screenshot(tag, shot["region"])
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         window = self.desktop_actor.look_under(x, y)
         why = judge_danmu(window, self.desktop_actor.control_under(x, y),
                           self.config_mgr.get("dev_agent_permission_level", "observe_only"), self.activity.blocklist())
@@ -558,7 +575,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 result, why = "no", "出了点问题"
             if result != "sent":
                 self.logger.warning(f"弹幕「{text}」没有确认发出（{result}）：{why}。")
-            self.critique_ready.emit(self.DANMU_RESULTS[result].format(text=text, why=why))
+            self.critique_ready.emit(relationship.say(self.DANMU_RESULTS[result]).format(text=text, why=why))
         threading.Thread(target=worker, daemon=True).start()
 
     def _screen_changed(self, x: int, y: int, shot: dict) -> bool:
@@ -674,6 +691,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 if hasattr(old_pet, "interaction_dialog") and old_pet.interaction_dialog:
                     old_pet.interaction_dialog.hide()
                     old_pet.interaction_dialog.close()
+                if hasattr(old_pet, "face_capture"):
+                    old_pet.face_capture.stop()
                 old_pet.close()
                 old_pet.deleteLater()
             except Exception as e:
@@ -703,7 +722,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             else:
                 new_pet.move(old_pos)
 
-        sprite_on = bool(self.config_mgr.get("enable_pet_sprite", True)) and not self._is_sleeping
+        sprite_on = self._sprite_on() and not self._is_sleeping
         new_pet.set_sprite_enabled(sprite_on)
         if sprite_on and (was_visible or True):
             new_pet.show()
@@ -772,7 +791,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.settings_win.activateWindow()
 
     def _on_appearance_preview(self, height: int, bubble_scale: int, bubble_font_size: int):
-        if self.config_mgr.get("enable_pet_sprite", True):
+        if self._sprite_on():
             self.pet.update_size(height)
             self.pet.show()
             self.pet.raise_()
@@ -822,7 +841,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self.pet.bubble.apply_style_settings()
             if hasattr(self.pet, "set_dynamic_fps"):
                 self.pet.set_dynamic_fps(int(cfg.get("dynamic_fps", 15)))
-            sprite_on = bool(cfg.get("enable_pet_sprite", True))
+            sprite_on = self._sprite_on()
             if sprite_on:
                 if hasattr(self.pet, "reload_textures"):
                     self.pet.reload_textures()
@@ -856,9 +875,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.activity.feed(info)
         else:
             self.activity.feed({})              # closes a running session when it was just turned off
-        if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
+        if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing or live_of(self):
             return
-        if self.click_consent.pending():        # she would see, and talk about, her own countdown
+        if self.click_consent.pending() or companion.keeps_quiet(self):     # she would talk about her own countdown
             return
         info = info or get_foreground_window_info()
         scene = info["scene"]
@@ -875,6 +894,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return
         if is_private(proc, title, self.activity.blocklist()):
             self._note_auto_pause("前台像是隐私窗口（登录、密码、银行、邮箱等），她不看")
+            return
+        if self._game_hwnd and not self.speaker.enabled:
+            self._note_auto_pause("退到后台了，语音也关着，说了主人也不知道")
             return
         switch, label = self.SCENE_SWITCHES.get(scene, (None, ""))
         if switch and not bool(self.config_mgr.get(switch, True)):
@@ -954,6 +976,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._start_critique_task(scene, title, proc, rect=sub_rect, force=True, auto=True)
 
     def trigger_manual_critique(self):
+        if live_of(self) and self.live.look_now():
+            return
         if getattr(self, "_is_sleeping", False) or self._is_analyzing:
             return
         self.click_consent.cancel()
@@ -977,6 +1001,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """force: do not count it for the cooldown (already counted, or asked for by the user).
         auto: her own idea, so she may also decide that there is nothing to say.
         opened: what she has just clicked on."""
+        if live_of(self):                       # she is watching along and talks there
+            return
         if shows_keys(proc, title):
             self.logger.info("配置文件开着，里面有 API Key，这次不截图。")
             if not auto:
@@ -1160,7 +1186,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         return True
 
     def handle_user_reply(self, user_comment: str, context: dict = None):
-        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment):
+        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
+            return
+        if live_of(self) and self.live.say(user_comment):
             return
         if self._is_analyzing and not self._auto_task:
             self.logger.info("她还在想上一句，这条回复先跳过。")
@@ -1269,7 +1297,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     QUICK_REPLY_MS = 14000
 
-    def _on_critique_ready(self, raw_text: str):
+    def _on_critique_ready(self, raw_text: str, buttons=()):
+        """buttons: answers to a question of the program's own, shown whatever the setting for quick replies."""
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
         emotion, clean_text = split_emotion(raw_text)
@@ -1291,7 +1320,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._apply_intent(intent)
         if not clean_text:
             return
-        if self.config_mgr.get("enable_pet_sprite", True):
+        if self._sprite_on():
             if not self.pet.isVisible():
                 self.pet.show()
             if sys.platform != "darwin":
@@ -1302,12 +1331,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
         tts_active = self.speaker.enabled
         initial_duration = max(base_ms + 10000, 18000) if tts_active else max(base_ms, 6000 + len(clean_text) * 70)
 
-        if replies and self.config_mgr.get("quick_replies_enabled", True):
+        if buttons:
+            replies, initial_duration = list(buttons), max(initial_duration, companion.Companion.BUTTONS_MS)
+        elif replies and self.config_mgr.get("quick_replies_enabled", True):
             initial_duration = max(initial_duration, self.QUICK_REPLY_MS)     # time to read and choose
         else:
             replies = []
         self.pet.show_critique(clean_text, duration_ms=initial_duration, replies=replies)
-        self.speaker.speak_async(clean_text)
+        if not live_of(self):                   # one voice at a time
+            self.speaker.speak_async(clean_text)
 
     def _on_speech_started(self, duration_ms: int):
         base_sec = float(self.config_mgr.get("bubble_duration", 8))
@@ -1381,7 +1413,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         cfg = self.config_mgr
         if not bool(cfg.get("ai_idle_think_enabled", False)) or not bool(cfg.get("ai_intent_enabled", True)):
             return
-        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode:
+        if self.pet_mode != "dynamic" or not hasattr(self.pet, "apply_intent") or not self.auto_mode or companion.keeps_quiet(self) or live_of(self):
             return
         if (self._is_sleeping or self._is_analyzing or self._idle_thinking or self._pending_focus_ctx
                 or getattr(self, "_voice_recording", False) or getattr(self, "_voice_transcribing", False)):
@@ -1475,6 +1507,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
                 self.monitor_timer.stop()
             self.activity.feed({})              # sleeping pauses the activity log too: close the session
+            if live_of(self):
+                self.live.stop("睡觉去了", say=False)
             if getattr(self, "_voice_recording", False):
                 self._finish_voice_recording()
             try:
@@ -1482,7 +1516,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     self.speaker.stop()
             except Exception:
                 pass
-            if self.pet_mode == "dynamic" and hasattr(self.pet, "enter_sleep_animation") and bool(self.config_mgr.get("enable_pet_sprite", True)):
+            if self.pet_mode == "dynamic" and hasattr(self.pet, "enter_sleep_animation") and self._sprite_on():
                 self.pet.enter_sleep_animation()
             else:
                 self.pet.set_sprite_enabled(False)
@@ -1495,10 +1529,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.tray.set_sleep_state(True)
             self.logger.info("已进入睡眠模式（已切换至睡眠动画并暂停感知）。")
         else:
-            if self.pet_mode == "dynamic" and hasattr(self.pet, "wake_from_sleep_animation") and bool(self.config_mgr.get("enable_pet_sprite", True)):
+            if self.pet_mode == "dynamic" and hasattr(self.pet, "wake_from_sleep_animation") and self._sprite_on():
                 self.pet.wake_from_sleep_animation()
             else:
-                self.pet.set_sprite_enabled(bool(self.config_mgr.get("enable_pet_sprite", True)))
+                self.pet.set_sprite_enabled(self._sprite_on())
             if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive():
                 self.monitor_timer.start(2500)
             self.tray.set_sleep_state(False)
@@ -1506,7 +1540,57 @@ class DesktopPetController(QObject, VoiceInputMixin):
             if self.config_mgr.get("enable_pet_sprite", True):
                 self.critique_ready.emit("[HAPPY] 呼~ 睡醒啦，我回来陪你喵！")
 
+    # ---- Stepping back while a full-screen game is in front ----
+    _game_hwnd = 0                # the game she has stepped back for
+    _game_seen = (0, 0)           # (what was seen last, how many times running)
+    _game_shown = 0               # the user called her back over this one
+
+    def _sprite_on(self) -> bool:
+        return bool(self.config_mgr.get("enable_pet_sprite", True)) and not self._game_hwnd
+
+    def toggle_step_back(self):
+        on = not self.config_mgr.get("fullscreen_step_back", False)
+        self.config_mgr.save({"fullscreen_step_back": on})
+        self._game_shown = 0
+        self.logger.info("全屏游戏时退到后台：" + ("开（不显示立绘和气泡，其他照常）" if on else "关"))
+        self.pet.show_critique("好喵，你全屏打游戏时本喵就退到后台，退出全屏再回来~" if on else "那本喵就一直待在你前面喵~", duration_ms=5000)
+
+    def _watch_fullscreen_game(self):
+        if not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
+            return
+        game = 0
+        if self.config_mgr.get("fullscreen_step_back", False):
+            try:
+                game = game_in_front(int(self.pet.winId()), self._game_hwnd)
+            except Exception as e:
+                self.logger.warning(f"看不出有没有全屏游戏: {e}")
+        if game and game == self._game_shown:
+            game = 0
+        elif game:
+            self._game_shown = 0
+        self._game_seen = (game, self._game_seen[1] + 1 if game == self._game_seen[0] else 1)
+        if bool(game) == bool(self._game_hwnd):
+            self._game_hwnd = game
+        elif self._game_seen[1] >= 2:           # not for something that fills the screen for a moment
+            self._step_back(game)
+
+    def _step_back(self, game: int):
+        """Out of sight for the window `game`, or back again (0). Looking, listening and speaking go on."""
+        self._game_hwnd = game
+        self.logger.info("全屏游戏开着，退到后台：不显示立绘和气泡。" if game else "退出全屏了，回到桌面。")
+        if game:
+            self.pet.interaction_dialog.hide()
+            self.pet.set_sprite_enabled(False)
+        elif self._sprite_on() and not (self._is_sleeping and self.pet_mode != "dynamic"):
+            self.pet.set_sprite_enabled(True)
+            if self._is_sleeping:
+                self.pet.enter_sleep_animation()
+
     def toggle_visibility(self):
+        if self._game_hwnd:                     # called back from the tray: she stays for this game
+            self._game_shown = self._game_hwnd
+            self._step_back(0)
+            return
         if self.pet.isVisible():
             self.pet.hide()
             self.pet.bubble.hide()
@@ -1517,6 +1601,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def quit(self):
         self.logger.info("退出哈Gemi")
         self._cleanup_voice_input()
+        self.live.stop("退出程序", say=False, wait=True)
         self.engine.antigravity_helper.session.close()
         if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
             self.monitor_timer.stop()
@@ -1524,7 +1609,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.hotkeys.stop()
         except Exception:
             pass
+        self.second_pet.close()
         if self.pet:
+            if hasattr(self.pet, "face_capture"):
+                self.pet.face_capture.stop()
             self.pet.close()
         self.settings_win.close()
         QApplication.quit()

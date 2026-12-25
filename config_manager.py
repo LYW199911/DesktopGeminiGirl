@@ -40,6 +40,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "walk_enabled": False,
     "jetpack_fly_enabled": False,
     "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she stands there
+    "roam_screens": False,            # with several screens: now and then she visits another one by herself
+    "second_pet_enabled": False,      # ui/second_pet.py: another pet beside her, with local lines only
+    "second_pet_name": "小Gemi",
+    "second_pet_look": "rig",         # "rig": the drawn character in second_pet_palette; "picture": second_pet_picture
+    "second_pet_palette": {"hair": "#ff9ec4", "eye_R": "#ff7ab8", "eye_L": "#ff7ab8", "clothes": "#b03050"},
+    "second_pet_picture": "",         # a file in the folder second_pet
     "move_locked": False,             # 右键「禁止移动」：漫步和飞行都已取消勾选，并且原地不动
     "move_restore": None,             # 上次开着的 [漫步, 飞行]，右键「恢复移动」时还原
     "dev_desktop_agent_enabled": False,
@@ -101,9 +107,41 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "activity_retention_days": 90,     # keep the details this long (0 = for ever); older ones become monthly totals
     "activity_blocklist": [],          # never log windows whose title or program contains one of these
     "activity_intro_shown": False,     # she has announced the feature once
+    "face_capture_ip": "",             # the phone that tracks the user's face (right-click menu 面部捕捉)
+    "face_capture_mirror": True,
+    "fullscreen_step_back": False,     # no pet and no bubble while a full-screen game is in front (right-click menu)
+    # 陪看 (ui/live_watch.py): real time with the Gemini Live API; never starts by itself
+    "live_watch_enabled": False,
+    "live_watch_model": "gemini-live-1",
+    "live_watch_voice": "Aoede",
+    "live_watch_system_audio": True,   # she hears what the computer plays
+    "live_watch_microphone": True,
+    "live_watch_mic_mode": "auto",     # "auto": listens for the user's voice; "key": only while the voice key is on
+    "live_watch_talk_seconds": 45,     # how often she gets a turn without being spoken to (0 = never)
+    "live_watch_frame_seconds": 5,
+    "live_watch_session_minutes": 20,
+    "live_watch_daily_minutes": 60,
+    "live_watch_away_minutes": 15,     # no input and no word for this long: she asks, then stops
     "auto_check_update": True,
     "auto_update_mode": "download_prompt",
     "show_qq_group_popup": True,
+    "remind_water": False,             # brain/reminders.py; the minutes count only at the computer
+    "remind_water_minutes": 60,
+    "remind_sit": True,                # the one gentle reminder that is on from the start
+    "remind_sit_minutes": 90,
+    "remind_eyes": False,
+    "remind_eyes_minutes": 40,
+    "remind_sleep": False,
+    "remind_sleep_at": "23:30",
+    "remind_quiet_from": "23:00",      # nothing but bedtime until remind_quiet_to; "": no quiet hours
+    "remind_quiet_to": "08:00",
+    "remind_intro_shown": False,       # her first reminder said where to switch them off
+    "weekly_notice": True,             # on Mondays she says that last week's summary is ready (only while recording)
+    "weekly_announced": "",            # the Monday she last said so
+    "focus_minutes": 25,               # the length last chosen under 专注模式 → 自定义时长
+    "relationship": "master",          # brain/relationship.py: master, friend, family, lover or custom
+    "relationship_custom": "",         # the user's own words for "custom"
+    "user_address": "",                # what she calls the user; "": as usual for the relationship (主人)
     "pet_name": "哈Gemi",
     "catchphrases": ["喵~", "喵？！", "哼~", "盯——"],
     "persona_style": "元气毒舌",

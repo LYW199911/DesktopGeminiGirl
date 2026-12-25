@@ -34,6 +34,7 @@ class OptionsDialog(QDialog):
         self._add("ai_intent_enabled", c, "让 AI 决定她看哪里、做什么动作", Switch())
         self._slide("ai_idle_think_minutes", c, "没人理她时，隔多久想一次", 2, 60, "{} 分钟", "要先打开「没人理她时自己找事做」。")
         self._add("gravity_mode", c, "重力", Combo(*GRAVITY), "右键菜单里也能改。")
+        self._add("roam_screens", c, "自己去别的屏幕逛逛", Switch(), "接了几块屏幕时才有用。右键菜单里随时能叫她过去。")
         self._add("window_interaction_enabled", c, "站在窗口上、贴边偷看", Switch(), "要先打开「允许她操作电脑」。")
         self._add("window_carry_enabled", c, "扛着窗口跑、推窗口", Switch(), "要先打开「允许她操作电脑」。")
         lay.addWidget(c)
@@ -42,6 +43,12 @@ class OptionsDialog(QDialog):
         self._slide("bubble_duration", c, "气泡停留", 3, 60, "{} 秒")
         self._slide("dynamic_fps", c, "动态立绘的帧率", 8, 24, "{} 帧")
         self._add("dynamic_low_memory_mode", c, "省内存", Switch(), "关掉后动作更顺滑，多占一些内存。")
+        lay.addWidget(c)
+
+        c = Card("陪看模式")
+        self._slide("live_watch_frame_seconds", c, "隔多久看一眼画面", 2, 30, "{} 秒", "越短看得越连贯，也越贵。下次开始陪看时生效。")
+        self._slide("live_watch_away_minutes", c, "没有动静多久就停", 5, 120, "{} 分钟", "没碰键盘鼠标也没说话。停之前她会先问一声。")
+        self._add("live_watch_model", c, "实时模型", QLineEdit())
         lay.addWidget(c)
 
         c = Card("网络与服务")

@@ -3,6 +3,7 @@ import time
 from typing import List, Dict
 from PyQt6.QtCore import QObject, pyqtSignal
 from app_paths import BASE_DIR
+from brain.relationship import about
 
 LOG_FILE = os.path.join(BASE_DIR, "desktop_pet.log")
 
@@ -27,6 +28,7 @@ class LogManager(QObject):
         self.log_file = LOG_FILE
 
     def log(self, level: str, message: str):
+        message = about(message)            # the user by the name they chose
         t_str = time.strftime("%H:%M:%S")
         entry = {
             "time": t_str,

@@ -3,6 +3,25 @@ from PyQt6.QtCore import QTimer
 from perception.window_tracker import get_foreground_window_info
 
 
+def recogniser(cfg):
+    """The speech recognition chosen in the settings as a function of 16 kHz sound, or None when it is not set up."""
+    way = str(cfg.get("asr_provider", "tencent") or "").strip()
+    if way == "local_asr":
+        from perception.local_asr import transcribe_pcm_local
+        return transcribe_pcm_local
+    if way == "gemini_audio":
+        key, model = str(cfg.get("api_key", "") or "").strip(), str(cfg.get("model", "") or "").strip()
+        if not key:
+            return None
+        from perception.local_asr import transcribe_pcm_gemini_audio
+        return lambda pcm: transcribe_pcm_gemini_audio(pcm, api_key=key, model=model)
+    sid, secret = str(cfg.get("tencent_secret_id", "") or "").strip(), str(cfg.get("tencent_secret_key", "") or "").strip()
+    if not sid or not secret:
+        return None
+    from perception.tencent_asr import transcribe_pcm
+    return lambda pcm: transcribe_pcm(pcm, sid, secret)
+
+
 class VoiceInputMixin:
     """Shared Push-to-Talk & Hotkey Voice Input lifecycle for both Classic and Dynamic controllers."""
 
@@ -28,6 +47,9 @@ class VoiceInputMixin:
         self.pet.show_critique(message)
 
     def _toggle_voice_input(self):
+        live = getattr(self, "live", None)      # while she watches along, the key talks to her directly
+        if live and live.key_talk_end():
+            return
         if self._voice_recording:
             self._finish_voice_recording()
         else:
@@ -37,6 +59,9 @@ class VoiceInputMixin:
         if getattr(self, "click_consent", None):
             self.click_consent.cancel()         # the user is speaking: she does not click meanwhile
         if self._voice_recording:
+            return
+        live = getattr(self, "live", None)
+        if live and live.key_talk():
             return
         hk_label = self.config_mgr.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"
         if self._voice_transcribing:
@@ -95,6 +120,9 @@ class VoiceInputMixin:
             self.logger.error(f"无法启动麦克风录音: {exc}")
 
     def _finish_voice_recording(self):
+        live = getattr(self, "live", None)
+        if live and live.key_talk_end():
+            return
         if not self._voice_recording:
             return
         self.voice_timeout_timer.stop()

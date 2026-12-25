@@ -4,9 +4,9 @@ from PyQt6.QtWidgets import (
     QFrame, QCheckBox
 )
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPixmap
 from app_paths import ASSETS_DIR
 from config_manager import ConfigManager
+from .hidpi import PictureLabel
 
 QQ_GROUP = "1135775083"
 DEV_EMAIL = "linyuwei199911@gmail.com"
@@ -110,14 +110,9 @@ class QQGroupPopupDialog(QDialog):
 
         qr_path = os.path.join(ASSETS_DIR, "qq_group_qr.png")
         if os.path.exists(qr_path):
-            qr_lbl = QLabel()
+            qr_lbl = PictureLabel()
             qr_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            pm = QPixmap(qr_path).scaled(
-                190, 190,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            qr_lbl.setPixmap(pm)
+            qr_lbl.set_picture(qr_path, 190, 190)
             card_l.addWidget(qr_lbl)
 
         row_qq = QHBoxLayout()
