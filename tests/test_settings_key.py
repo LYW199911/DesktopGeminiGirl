@@ -56,6 +56,7 @@ class KeyField(unittest.TestCase):
         real = ["new-1", "new-1-high", "new-2"]
         names = lambda w: [w.combo_model.itemText(i) for i in range(w.combo_model.count())]
         with mock.patch.dict(ConfigManager().config, {"api_provider": "antigravity", "api_key": KEY, "model": "new-1-high"}), \
+                mock.patch.object(ConfigManager, "take_edits", return_value=False), \
                 mock.patch.object(AntigravityEngineHelper, "_find_agy_binary", lambda *a, **k: "C:/agy.exe"), \
                 mock.patch.object(AntigravityEngineHelper, "list_models", return_value=real) as ask, \
                 mock.patch("requests.get", side_effect=OSError("no network in tests")), \

@@ -85,6 +85,11 @@ PRIVATE_TITLE_RE = re.compile(
     r"|密码(?!学)"
     r"|(?:^|[-—–|·]\s*)outlook(?:\s*(?:[-—–|·]|$))", re.I)   # Outlook as a part of the title, not "weather outlook"
 
+# A title that is the address of a sign-in page (while it loads): it may even carry the token
+SIGN_IN_ADDRESS = re.compile(r"^(?:https?://)?[\w-]+(?:\.[\w-]+)+(?::\d+)?/\S*?(?<![a-z])(?:auth|oauth2?|authorize|log-?in|sign-?in|sso|"
+                             r"passport|callback|(?:access_|id_|refresh_)?token|reset-?password)(?![a-z])", re.I)
+
+
 def process_stem(process: str) -> str:
     p = (process or "").strip().lower()
     return p[:-4] if p.endswith(".exe") else p
@@ -106,12 +111,12 @@ def shows_keys(process: str, title: str) -> bool:
 
 
 def is_private(process: str, title: str, blocklist: Optional[List[str]] = None) -> bool:
-    """Windows that must never be written down."""
+    """Windows that must never be written down, nor looked at by herself."""
     stem = process_stem(process)
     if stem in PRIVATE_PROCESSES or shows_keys(process, title):
         return True
     low = (title or "").lower()
-    if any(w in low for w in PRIVATE_TITLE_WORDS) or PRIVATE_TITLE_RE.search(low):
+    if any(w in low for w in PRIVATE_TITLE_WORDS) or PRIVATE_TITLE_RE.search(low) or SIGN_IN_ADDRESS.search(low):
         return True
     for w in blocklist or ():
         w = str(w).strip().lower()

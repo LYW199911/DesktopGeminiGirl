@@ -212,7 +212,8 @@ class Controller(unittest.TestCase):
     def make(self, reply="[curious] 新鲜事喵", **cfg):
         c = types.SimpleNamespace()
         c.config_mgr = types.SimpleNamespace(get=lambda k, d=None: cfg.get(k, d), move_modes=lambda: (False, False))
-        c.activity = mock.Mock(enabled=lambda: False)
+        c.activity = mock.Mock(enabled=lambda: False, blocklist=lambda: ["日记"])
+        c.PRIVATE_AGAIN_SECONDS = self.C.PRIVATE_AGAIN_SECONDS
         c.click_consent = mock.Mock(pending=lambda: False)
         c._is_sleeping = c._is_analyzing = c._voice_recording = c._voice_transcribing = False
         c.auto_mode, c.pet_mode, c.pet = True, "static", object()
@@ -266,6 +267,30 @@ class Controller(unittest.TestCase):
                 self.C._start_critique_task(c, info["scene"], info["title"], info["process"], auto=auto)
         self.assertEqual((c.tasks, shots, c.asked, c._is_analyzing), ([], [], [], False))
         self.assertEqual(len(c.said), 1)            # only when the user asked does she say why
+
+    def test_private_window_in_front(self):
+        for title in ("登录 - 某网站 - Google Chrome", "我的日记 - Word"):
+            c = self.make()
+            info = {"scene": "general", "title": title, "process": "x.exe", "rect": None, "is_self": False}
+            shots = []
+
+            class Now:
+                def __init__(self, target, daemon=None): self.start = target
+            with mock.patch.object(self.main, "get_foreground_window_info", lambda: info), \
+                    mock.patch.object(self.main, "last_input_idle_seconds", lambda: 0), \
+                    mock.patch.object(self.main.threading, "Thread", Now), \
+                    mock.patch.object(self.main, "capture_screen_jpeg", lambda **k: shots.append(k["allow"])):
+                self.C._check_desktop_state(c)
+                self.assertIn("隐私窗口", c.paused[-1])
+                look = lambda auto=False: self.C._start_critique_task(c, "general", title, "x.exe", auto=auto)
+                look(auto=True)
+                self.assertEqual((c.tasks, shots, c.asked, c.said), ([], [], [], []))
+                look()                                  # the user's hotkey: she asks back first
+                self.assertEqual((shots, c.asked, len(c.said)), ([], [], 1))
+                look()
+                self.assertEqual((shots, len(c.asked)), ([("x.exe", title)], 1))
+                look()                                  # and asks again the next time
+                self.assertEqual(len(shots), 1)
 
     def test_silent_shows_nothing_but_releases_her(self):
         c = self.make("[SILENT] [INTENT: do=read]")

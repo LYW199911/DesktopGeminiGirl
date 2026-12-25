@@ -873,6 +873,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if shows_keys(proc, title):
             self._note_auto_pause("配置文件开着，里面有 API Key，她不看")
             return
+        if is_private(proc, title, self.activity.blocklist()):
+            self._note_auto_pause("前台像是隐私窗口（登录、密码、银行、邮箱等），她不看")
+            return
         switch, label = self.SCENE_SWITCHES.get(scene, (None, ""))
         if switch and not bool(self.config_mgr.get(switch, True)):
             self._note_auto_pause(f"设置里关掉了「{label}」")
@@ -908,6 +911,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.logger.scene(f"自动捕获场景: [{scene}] 窗口: {title} ({proc})")
             self._start_critique_task(scene, title, proc, rect=info.get("rect"), auto=True)
 
+    PRIVATE_AGAIN_SECONDS = 30.0  # asked again within this time, she does look at a private window
     AWAY_SECONDS = 180.0          # no keyboard or mouse for this long: nobody is there to talk to
     AUTO_PAUSE_LOG_AFTER = 10.0   # seconds; a quick click on the pet is not worth a log line
 
@@ -940,7 +944,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         ctx = self._pending_focus_ctx
         self._pending_focus_ctx = None
         info = get_foreground_window_info()
-        if ctx and not shows_keys(info.get("process", ""), info.get("title", "")):     # (opened while she was on her way)
+        if ctx and not is_private(info.get("process", ""), info.get("title", ""), self.activity.blocklist()):     # (opened while she was on her way)
             scene, title, proc = ctx
         else:
             scene = info.get("scene", "general")
@@ -957,7 +961,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if info.get("is_self", False):
             info["scene"] = "general"
             info["rect"] = None
-        self.logger.info(f"手动快捷键召唤锐评: {info['title']}")
+        private = is_private(info["process"], info["title"], self.activity.blocklist())
+        self.logger.info(f"手动快捷键召唤锐评: {'（隐私窗口）' if private else info['title']}")
         self._start_critique_task(info["scene"], info["title"], info["process"], rect=info.get("rect"), force=True)
 
     def _on_analyze_watchdog_timeout(self):
@@ -977,6 +982,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
             if not auto:
                 self.critique_ready.emit("[guilty] 这个文件里有你的 API Key，本喵把眼睛捂上，不看喵！")
             return
+        allow = None
+        if is_private(proc, title, self.activity.blocklist()):
+            asked, self._private_asked = getattr(self, "_private_asked", None), None
+            if auto or not asked or asked[:2] != (proc, title) or time.time() - asked[2] > self.PRIVATE_AGAIN_SECONDS:
+                if not auto:
+                    self._private_asked = (proc, title, time.time())
+                    self.logger.info("前台像是隐私窗口，没有截图；再按一次才看。")
+                    self.critique_ready.emit("[shy] 这好像是隐私窗口，本喵先捂住眼睛喵。真要我看，就再叫我一次~")
+                return
+            allow = (proc, title)               # asked for twice: the user means it
         self._is_analyzing = True
         self._auto_task = auto
         self._analyze_seq += 1
@@ -992,7 +1007,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         def worker():
             try:
                 max_w = 1440 if scene == "video" else 1280
-                cap = capture_screen_jpeg(max_width=max_w, quality=80, crop_rect=rect)
+                cap = capture_screen_jpeg(max_width=max_w, quality=80, crop_rect=rect, allow=allow)
                 image_b64 = cap[1] if cap else None
                 self._intent_region = last_capture_region() if cap else None
 
@@ -1166,6 +1181,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if self._wants_code_review(user_comment, info):
             self._review_code(user_comment, info, seq)
             return
+        if is_private(info.get("process", ""), info.get("title", ""), self.activity.blocklist()):
+            info = {**info, "title": "隐私窗口（没有给你看）", "process": "", "scene": "general"}      # not even its title is sent
         self.rate_limiter.user_engaged()
         self._opened_turn += 1
         self._intent_region = self._click_shot = self._desktop_shot = self._system_for = None

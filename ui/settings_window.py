@@ -283,7 +283,7 @@ class SettingsWindow(QMainWindow):
         self.combo_capture_mode = Combo(("主屏幕", "primary"), ("所有屏幕", "all_screens"), ("第二块屏幕", "monitor_2"),
                                         ("只看当前窗口", "active_window"), ("自己框一块区域", "custom_region"))
         self.combo_capture_mode.currentIndexChanged.connect(lambda _: self._show_region())
-        c.row("她能看到", self.combo_capture_mode)
+        c.row("她能看到", self.combo_capture_mode, hint="登录、密码、银行、邮箱这类窗口她不看，截图里也会涂掉。")
         self.row_region = c.row("框选的区域", button("重新框选…", self._open_region_selector))
         lay.addWidget(c)
 

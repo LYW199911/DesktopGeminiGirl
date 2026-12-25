@@ -53,7 +53,8 @@ class ProfilePrivacy(unittest.TestCase):
         d = tempfile.mkdtemp()
         path = os.path.join(d, "user_profile_skill.md")
         if text:
-            open(path, "w", encoding="utf-8").write(text)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
         up.UserProfileManager._instance = None
         self.addCleanup(setattr, up.UserProfileManager, "_instance", None)
         with mock.patch.object(up, "USER_PROFILE_FILE", path), mock.patch.object(up, "ConfigManager", lambda: FakeCfg(**cfg)):
@@ -70,7 +71,8 @@ class ProfilePrivacy(unittest.TestCase):
                 "## 喜好与兴趣\n- 看B站AI视频\n\n## 技能与工具习惯\n\n## 时间段行为规律\n")
         p, path = self.make(text)
         self.assertEqual(p.sections["基本信息与身份特征"], ["注重细节有强迫症"])
-        saved = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as f:
+            saved = f.read()
         self.assertNotIn("信用卡", saved)
         self.assertNotIn("签证", saved)
         self.assertIn("看B站AI视频", saved)
@@ -96,7 +98,8 @@ class ProfilePrivacy(unittest.TestCase):
         self.assertIn("严禁写入", client.prompts[0])
         self.assertEqual(p.sections["基本信息与身份特征"], ["注重细节"])
         self.assertEqual(p.sections["喜好与兴趣"], ["看B站AI视频"])
-        self.assertNotIn("信用卡", open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as f:
+            self.assertNotIn("信用卡", f.read())
 
 
 if __name__ == "__main__":
