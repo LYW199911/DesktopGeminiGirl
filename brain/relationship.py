@@ -4,9 +4,9 @@ Everywhere in the code, the prompts and her stored memories the user is called �
 only a stand-in: just before a prompt is sent, a local line is said or a log line is written, it is
 replaced by what the user chose in the settings (人设 → 你们的关系). With the defaults nothing is replaced.
 
-    say()        a line of her own, spoken to the user            主人，喝水啦 → 小林，喝水啦 / 喝水啦
+    say()        a line of her own, spoken to the user            主人，喝水啦 → 小明，喝水啦 / 喝水啦
     reword()     a finished prompt; words of others stay as they are
-    about()      a sentence about the user, for the log           主人同意了 → 小林同意了 / 对方同意了
+    about()      a sentence about the user, for the log           主人同意了 → 小明同意了 / 对方同意了
     canonical()  what the model noted about the user, back to 「主人」 before it is stored
 """
 from __future__ import annotations

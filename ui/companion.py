@@ -15,7 +15,7 @@ from PyQt6.QtGui import QAction
 from brain import relationship, weekly
 from brain.activity_log import ActivityLog, last_input_idle_seconds
 from brain.focus import PRESETS, Focus
-from brain.reminders import BUTTONS, Moment, Reminders, first_time, in_quiet_hours
+from brain.reminders import BUTTONS, TITLES, Moment, Reminders, first_time, in_quiet_hours
 from perception.fullscreen import is_fullscreen
 from perception.window_tracker import get_foreground_window_info
 
@@ -54,6 +54,12 @@ class Companion(QObject):
                     or pet.interaction_dialog.isVisible())
 
     def tick(self):
+        try:
+            self._look_round()
+        except Exception as e:                  # (one escaping a Qt slot would end the whole app)
+            self.owner.logger.error(f"陪伴功能出错: {e}")
+
+    def _look_round(self):
         info, idle, now = get_foreground_window_info(), last_input_idle_seconds(), time.time()
         scene = "general" if info.get("is_self") else info.get("scene", "general")
         away = idle is not None and idle >= self.NOBODY and scene != "video"
@@ -67,7 +73,7 @@ class Companion(QObject):
         busy = bool(taken or said or focusing or scene == "game" or is_fullscreen(info))
         line = self.reminders.tick(Moment(now, idle, scene, busy))
         if line:
-            self.owner.logger.info(f"到点提醒：{self.reminders.asked[0]}")
+            self.owner.logger.info(f"到点提醒：{TITLES[self.reminders.asked[0]]}")
             if not self.get("remind_intro_shown", False):
                 self.owner.config_mgr.save({"remind_intro_shown": True})
                 line = first_time(line)
@@ -119,7 +125,6 @@ class Companion(QObject):
         if self.focus.phase == "break":         # the end of a session: she tells the user to get up herself
             self.reminders.had_break()
             self._get_up()
-        self.owner.logger.info(f"专注：{relationship.about(said.line)}")
         self.say(said.line, said.buttons, self._answer_focus)
 
     def _answer_focus(self, text: str) -> bool:

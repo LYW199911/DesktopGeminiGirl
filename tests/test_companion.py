@@ -16,6 +16,7 @@ try:
     from ui.companion_page import CompanionPage
 except ImportError:
     QObject, QApplication = object, None
+    comp = CompanionPage = DesktopPetController = None
 
 from config_manager import DEFAULT_CONFIG
 
@@ -78,7 +79,7 @@ class Base(unittest.TestCase):
 
 class Saying(Base):
     def test_a_reminder_with_its_two_buttons(self):
-        c = self.companion(quick_replies_enabled=False, relationship="friend", user_address="小林")
+        c = self.companion(quick_replies_enabled=False, relationship="friend", user_address="小明")
         shown = self.run_for(c, 6)
         self.assertEqual(len(shown), 1)
         text, ms, buttons = shown[0]

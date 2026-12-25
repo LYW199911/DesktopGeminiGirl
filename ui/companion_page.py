@@ -4,6 +4,7 @@ from __future__ import annotations
 from PyQt6.QtWidgets import QLabel
 
 from brain.reminders import DEFAULT_MINUTES, clock, minutes
+from config_manager import DEFAULT_CONFIG
 from .settings_kit import Card, Combo, Switch, button, page
 
 EVERY = (15, 20, 30, 40, 50, 60, 90, 120, 180)
@@ -67,7 +68,7 @@ class CompanionPage:
             _choose(self.controls[key], value, value)
         for key, control in self.controls.items():
             if isinstance(control, Switch):
-                control.setChecked(bool(cfg.get(key, False)))
+                control.setChecked(bool(cfg.get(key, DEFAULT_CONFIG[key])))
         self._fit()
 
     def values(self) -> dict:

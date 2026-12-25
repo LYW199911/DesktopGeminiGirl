@@ -72,7 +72,7 @@ class Session(unittest.TestCase):
         c = Clock(25).run(2)
         self.assertIn(c.f.stop(c.now).line, LINES["focus_stop_early"])
         c = Clock(25).run(26)
-        self.assertIn(c.f.stop(c.now).line, LINES["focus_enough"])
+        self.assertIn(c.f.stop(c.now).line, LINES["focus_break_off"])
 
     def test_time_is_up_while_nobody_hears_it(self):
         c = Clock(25).run(20).run(10, busy=True)

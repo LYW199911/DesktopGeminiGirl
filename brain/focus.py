@@ -59,7 +59,7 @@ class Focus:
     def stop(self, now: float) -> Optional[Say]:
         phase, self.phase = self.phase, ""
         if phase != "focus":
-            return Say(self.lines.pick("focus_enough")) if phase else None
+            return Say(self.lines.pick("focus_break_off")) if phase else None
         real = self.focused(now)
         return Say(self.lines.pick("focus_stop", span=span(real)) if real >= 5 * MINUTE else self.lines.pick("focus_stop_early"))
 

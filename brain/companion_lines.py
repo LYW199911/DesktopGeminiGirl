@@ -146,6 +146,10 @@ LINES: Dict[str, Tuple[str, ...]] = {
         "[love] 那就收工，剩下的时间是你自己的啦。",
         "[confident] 见好就收，本喵很欣赏。",
     ),
+    "focus_break_off": (
+        "[happy] 好，休息到这儿，想再来一轮就叫本喵。",
+        "[confident] 收到，不休息了，本喵也跟着爬起来。",
+    ),
     "focus_stop": (
         "[happy] 好，先停。这次专注了{span}，也很不错喵。",
         "[confident] {span}，本喵记下了，下次再接着来。",

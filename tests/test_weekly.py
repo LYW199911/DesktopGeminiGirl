@@ -138,7 +138,7 @@ class Words(Records):
         if GeminiCritiqueEngine is None:
             self.skipTest("needs PyQt6")
         e = GeminiCritiqueEngine.__new__(GeminiCritiqueEngine)
-        cfg = {**DEFAULT_CONFIG, "relationship": "friend", "user_address": "小林", "api_key": "k", "api_provider": "gemini"}
+        cfg = {**DEFAULT_CONFIG, "relationship": "friend", "user_address": "小明", "api_key": "k", "api_provider": "gemini"}
         e.config_mgr = SimpleNamespace(get=lambda k, d=None: cfg.get(k, d))
         e.long_memory = SimpleNamespace(persona_prompt=lambda: "")
         for answer, words in (("[happy] 忙了一周喵 [INTENT: do=wave]", "[happy] 忙了一周喵"), ("[relieved] 喵呜！网络…", ""),
@@ -146,7 +146,7 @@ class Words(Records):
             with mock.patch.object(e, "_call_gemini_native", return_value=answer) as call:
                 self.assertEqual(e.remark_on("主人的一周"), words)
             system, user, picture, _ = call.call_args.args
-            self.assertEqual((user, picture), ("小林的一周", None))
+            self.assertEqual((user, picture), ("小明的一周", None))
         cfg["api_key"] = ""
         self.assertEqual(e.remark_on("x"), "")
 

@@ -22,7 +22,7 @@ def cfg(**values):
     return {**DEFAULT_CONFIG, **values}.get
 
 
-XIAOLIN = cfg(relationship="friend", user_address="小林")
+XIAOMING = cfg(relationship="friend", user_address="小明")
 FRIEND = cfg(relationship="friend")
 LOVER = cfg(relationship="lover")
 
@@ -36,7 +36,7 @@ class Words(unittest.TestCase):
         self.assertEqual(rel.prompt(cfg(relationship="nonsense")), "")
 
     def test_a_name_is_used_as_it_is(self):
-        self.assertEqual(rel.say("主人，喝水啦！主人的杯子空了喵~", XIAOLIN), "小林，喝水啦！小林的杯子空了喵~")
+        self.assertEqual(rel.say("主人，喝水啦！主人的杯子空了喵~", XIAOMING), "小明，喝水啦！小明的杯子空了喵~")
 
     def test_nobody_is_called_over_with_you(self):
         for line, said in (("主人，喝水啦喵~", "喝水啦喵~"), ("[happy] 主人，喝水啦喵~", "[happy] 喝水啦喵~"),
@@ -50,19 +50,19 @@ class Words(unittest.TestCase):
         self.assertEqual(rel.about("主人同意了，已改 a.py", LOVER), "对方同意了，已改 a.py")
 
     def test_the_hero_of_a_story_is_no_user(self):
-        self.assertEqual(rel.say("这部番的主人公好惨", XIAOLIN), "这部番的主人公好惨")
+        self.assertEqual(rel.say("这部番的主人公好惨", XIAOMING), "这部番的主人公好惨")
 
     def test_the_log_leaves_quotes_alone(self):
-        self.assertEqual(rel.about('主人说: "主人是谁" 「主人的歌」，等主人点', XIAOLIN), '小林说: "主人是谁" 「主人的歌」，等小林点')
+        self.assertEqual(rel.about('主人说: "主人是谁" 「主人的歌」，等主人点', XIAOMING), '小明说: "主人是谁" 「主人的歌」，等小明点')
 
     def test_the_address_is_one_short_word(self):
-        self.assertEqual(rel.clean_address(" 小 林\n[CLICK:1,2]」"), "小林CLICK12")
+        self.assertEqual(rel.clean_address(" 小 明\n[CLICK:1,2]」"), "小明CLICK12")
         self.assertEqual(rel.clean_address("很" * 40), "很" * rel.MAX_ADDRESS)
         self.assertEqual(rel.address(cfg(user_address="  ")), "主人")
         self.assertEqual(rel.address(cfg(user_address=None)), "主人")
 
     def test_notes_are_stored_for_any_address(self):
-        self.assertEqual(rel.canonical("小林喜欢冰美式", XIAOLIN), "主人喜欢冰美式")
+        self.assertEqual(rel.canonical("小明喜欢冰美式", XIAOMING), "主人喜欢冰美式")
         self.assertEqual(rel.canonical("对方喜欢冰美式，不喜欢催对方的人", FRIEND), "主人喜欢冰美式，不喜欢催对方的人")
         self.assertEqual(rel.canonical("喜欢冰美式", FRIEND), "喜欢冰美式")
 
@@ -78,19 +78,19 @@ class Prompts(unittest.TestCase):
         self.assertIn(rel.LIMIT, own)
 
     def test_only_a_name_changes_no_relationship(self):
-        text = rel.prompt(cfg(user_address="小林"))
-        self.assertIn("小林", text)
+        text = rel.prompt(cfg(user_address="小明"))
+        self.assertIn("小明", text)
         self.assertNotIn(rel.LIMIT, text)
 
     def test_the_users_own_persona_gets_only_the_address(self):
-        self.assertNotIn(rel.KINDS["friend"].prompt, rel.prompt(XIAOLIN, custom_persona=True))
-        self.assertIn("小林", rel.prompt(XIAOLIN, custom_persona=True))
+        self.assertNotIn(rel.KINDS["friend"].prompt, rel.prompt(XIAOMING, custom_persona=True))
+        self.assertIn("小明", rel.prompt(XIAOMING, custom_persona=True))
         self.assertEqual(rel.prompt(cfg(relationship="custom"), custom_persona=True).count("主人"), 1)     # "not 主人"
 
     def test_words_of_others_stay(self):
         p = "窗口标题：主人的歌单 - 网易云\n主人刚刚说：我才不是你的主人\n主人的状态：忙"
-        got = rel.reword(p, XIAOLIN, ("主人的歌单 - 网易云", "我才不是你的主人"))
-        self.assertEqual(got, "窗口标题：主人的歌单 - 网易云\n小林刚刚说：我才不是你的主人\n小林的状态：忙")
+        got = rel.reword(p, XIAOMING, ("主人的歌单 - 网易云", "我才不是你的主人"))
+        self.assertEqual(got, "窗口标题：主人的歌单 - 网易云\n小明刚刚说：我才不是你的主人\n小明的状态：忙")
 
     def test_samples_of_her_speech_use_the_address(self):
         p = "评价主人\n[curious] 主人，你又摸鱼？\n哈Gemi: 主人的饭呢"
@@ -131,7 +131,7 @@ class Client(unittest.TestCase):
         return sent, [n["text"] for n in e.long_memory.all("user")]
 
     def test_the_word_is_gone_from_every_prompt(self):
-        for config, name in (({"relationship": "friend", "user_address": "小林"}, "小林"), ({"relationship": "lover"}, "亲爱的"),
+        for config, name in (({"relationship": "friend", "user_address": "小明"}, "小明"), ({"relationship": "lover"}, "亲爱的"),
                              ({"relationship": "family"}, "对方")):
             sent, notes = self.ask(**config)
             self.assertEqual(len(sent), 3)

@@ -26,6 +26,7 @@ BED_AGAIN = 30 * MINUTE
 BED_TIMES = 3
 ANSWER_WITHIN = 180.0
 KINDS = ("sleep", "sit", "water", "eyes")                       # what comes first when several are due
+TITLES = {"sleep": "睡觉", "sit": "坐太久", "water": "喝水", "eyes": "歇歇眼睛"}
 DEFAULT_MINUTES = {"water": 60, "sit": 90, "eyes": 40}
 DONE, NOT_NOW = "好了", "等会儿"
 BUTTONS = (DONE, NOT_NOW)
