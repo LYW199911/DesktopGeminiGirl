@@ -144,6 +144,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
+    toggle_step_back = pyqtSignal()
     toggle_lock_move = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
     wake_from_sleep = pyqtSignal()
@@ -2341,6 +2342,12 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, QWidget):
             a.setCheckable(True)
             a.setChecked(bool(on))
             a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
+            switch_menu.addAction(a)
+        if sys.platform == "win32":
+            a = QAction("全屏游戏时退到后台", self)
+            a.setCheckable(True)
+            a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
+            a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
             switch_menu.addAction(a)
         # Says what a click does; still = walking and flying both unticked in the settings
         move_act = QAction("禁止移动" if any(self.config_mgr.move_settings()) else "恢复移动", self)

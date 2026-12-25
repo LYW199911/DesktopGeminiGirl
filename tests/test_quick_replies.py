@@ -124,6 +124,7 @@ class Controller(unittest.TestCase):
         c._reply_needs_screen = lambda *a: False
         c._danmu_said_yes = lambda t: False
         c.activity = mock.Mock(blocklist=lambda: [])
+        c._sprite_on = lambda: True
         c._opened_turn = 0
         c._answered_about_code, c._wants_code_review = (lambda t: False), (lambda t, i: False)
         c._apply_intent = mock.Mock()

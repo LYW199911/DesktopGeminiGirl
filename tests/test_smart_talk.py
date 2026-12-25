@@ -215,6 +215,7 @@ class Controller(unittest.TestCase):
         c.activity = mock.Mock(enabled=lambda: False, blocklist=lambda: ["日记"])
         c.PRIVATE_AGAIN_SECONDS = self.C.PRIVATE_AGAIN_SECONDS
         c.click_consent = mock.Mock(pending=lambda: False)
+        c._game_hwnd, c.speaker = 0, mock.Mock(enabled=False)
         c._is_sleeping = c._is_analyzing = c._voice_recording = c._voice_transcribing = False
         c.auto_mode, c.pet_mode, c.pet = True, "static", object()
         c.SCENE_SWITCHES, c.AWAY_SECONDS = self.C.SCENE_SWITCHES, self.C.AWAY_SECONDS

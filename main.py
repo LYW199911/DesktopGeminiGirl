@@ -38,6 +38,7 @@ from brain.gemini_client import GeminiCritiqueEngine
 from brain.rate_limiter import CritiqueRateLimiter
 from tts.edge_speaker import EdgeSpeaker
 from perception.window_tracker import front_window_info, get_foreground_window_info, window_at
+from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
@@ -197,6 +198,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.monitor_timer.timeout.connect(self._check_desktop_state)
         self.monitor_timer.start(2500)
 
+        # Steps back while a full-screen game is in front (config: fullscreen_step_back)
+        self.game_timer = QTimer(self)
+        self.game_timer.timeout.connect(self._watch_fullscreen_game)
+        self.game_timer.start(1000)
+
         # Her own free time: now and then she decides by herself what to do (config: ai_idle_think_enabled)
         self.idle_think_timer = QTimer(self)
         self.idle_think_timer.timeout.connect(self._maybe_idle_think)
@@ -246,6 +252,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.bubble.reply_bar.hovered.connect(self.engine.expect_reply)
         pet.toggle_tts.connect(self.toggle_tts)
         pet.toggle_auto.connect(self.toggle_auto)
+        pet.toggle_step_back.connect(self.toggle_step_back)
         pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
         pet.quit_app.connect(self.quit)
         if hasattr(pet, "toggle_lock_move"):
@@ -703,7 +710,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             else:
                 new_pet.move(old_pos)
 
-        sprite_on = bool(self.config_mgr.get("enable_pet_sprite", True)) and not self._is_sleeping
+        sprite_on = self._sprite_on() and not self._is_sleeping
         new_pet.set_sprite_enabled(sprite_on)
         if sprite_on and (was_visible or True):
             new_pet.show()
@@ -772,7 +779,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.settings_win.activateWindow()
 
     def _on_appearance_preview(self, height: int, bubble_scale: int, bubble_font_size: int):
-        if self.config_mgr.get("enable_pet_sprite", True):
+        if self._sprite_on():
             self.pet.update_size(height)
             self.pet.show()
             self.pet.raise_()
@@ -822,7 +829,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self.pet.bubble.apply_style_settings()
             if hasattr(self.pet, "set_dynamic_fps"):
                 self.pet.set_dynamic_fps(int(cfg.get("dynamic_fps", 15)))
-            sprite_on = bool(cfg.get("enable_pet_sprite", True))
+            sprite_on = self._sprite_on()
             if sprite_on:
                 if hasattr(self.pet, "reload_textures"):
                     self.pet.reload_textures()
@@ -875,6 +882,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return
         if is_private(proc, title, self.activity.blocklist()):
             self._note_auto_pause("前台像是隐私窗口（登录、密码、银行、邮箱等），她不看")
+            return
+        if self._game_hwnd and not self.speaker.enabled:
+            self._note_auto_pause("退到后台了，语音也关着，说了主人也不知道")
             return
         switch, label = self.SCENE_SWITCHES.get(scene, (None, ""))
         if switch and not bool(self.config_mgr.get(switch, True)):
@@ -1291,7 +1301,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._apply_intent(intent)
         if not clean_text:
             return
-        if self.config_mgr.get("enable_pet_sprite", True):
+        if self._sprite_on():
             if not self.pet.isVisible():
                 self.pet.show()
             if sys.platform != "darwin":
@@ -1482,7 +1492,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     self.speaker.stop()
             except Exception:
                 pass
-            if self.pet_mode == "dynamic" and hasattr(self.pet, "enter_sleep_animation") and bool(self.config_mgr.get("enable_pet_sprite", True)):
+            if self.pet_mode == "dynamic" and hasattr(self.pet, "enter_sleep_animation") and self._sprite_on():
                 self.pet.enter_sleep_animation()
             else:
                 self.pet.set_sprite_enabled(False)
@@ -1495,10 +1505,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.tray.set_sleep_state(True)
             self.logger.info("已进入睡眠模式（已切换至睡眠动画并暂停感知）。")
         else:
-            if self.pet_mode == "dynamic" and hasattr(self.pet, "wake_from_sleep_animation") and bool(self.config_mgr.get("enable_pet_sprite", True)):
+            if self.pet_mode == "dynamic" and hasattr(self.pet, "wake_from_sleep_animation") and self._sprite_on():
                 self.pet.wake_from_sleep_animation()
             else:
-                self.pet.set_sprite_enabled(bool(self.config_mgr.get("enable_pet_sprite", True)))
+                self.pet.set_sprite_enabled(self._sprite_on())
             if hasattr(self, "monitor_timer") and not self.monitor_timer.isActive():
                 self.monitor_timer.start(2500)
             self.tray.set_sleep_state(False)
@@ -1506,7 +1516,57 @@ class DesktopPetController(QObject, VoiceInputMixin):
             if self.config_mgr.get("enable_pet_sprite", True):
                 self.critique_ready.emit("[HAPPY] 呼~ 睡醒啦，我回来陪你喵！")
 
+    # ---- Stepping back while a full-screen game is in front ----
+    _game_hwnd = 0                # the game she has stepped back for
+    _game_seen = (0, 0)           # (what was seen last, how many times running)
+    _game_shown = 0               # the user called her back over this one
+
+    def _sprite_on(self) -> bool:
+        return bool(self.config_mgr.get("enable_pet_sprite", True)) and not self._game_hwnd
+
+    def toggle_step_back(self):
+        on = not self.config_mgr.get("fullscreen_step_back", False)
+        self.config_mgr.save({"fullscreen_step_back": on})
+        self._game_shown = 0
+        self.logger.info("全屏游戏时退到后台：" + ("开（不显示立绘和气泡，其他照常）" if on else "关"))
+        self.pet.show_critique("好喵，你全屏打游戏时本喵就退到后台，退出全屏再回来~" if on else "那本喵就一直待在你前面喵~", duration_ms=5000)
+
+    def _watch_fullscreen_game(self):
+        if not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
+            return
+        game = 0
+        if self.config_mgr.get("fullscreen_step_back", False):
+            try:
+                game = game_in_front(int(self.pet.winId()), self._game_hwnd)
+            except Exception as e:
+                self.logger.warning(f"看不出有没有全屏游戏: {e}")
+        if game and game == self._game_shown:
+            game = 0
+        elif game:
+            self._game_shown = 0
+        self._game_seen = (game, self._game_seen[1] + 1 if game == self._game_seen[0] else 1)
+        if bool(game) == bool(self._game_hwnd):
+            self._game_hwnd = game
+        elif self._game_seen[1] >= 2:           # not for something that fills the screen for a moment
+            self._step_back(game)
+
+    def _step_back(self, game: int):
+        """Out of sight for the window `game`, or back again (0). Looking, listening and speaking go on."""
+        self._game_hwnd = game
+        self.logger.info("全屏游戏开着，退到后台：不显示立绘和气泡。" if game else "退出全屏了，回到桌面。")
+        if game:
+            self.pet.interaction_dialog.hide()
+            self.pet.set_sprite_enabled(False)
+        elif self._sprite_on() and not (self._is_sleeping and self.pet_mode != "dynamic"):
+            self.pet.set_sprite_enabled(True)
+            if self._is_sleeping:
+                self.pet.enter_sleep_animation()
+
     def toggle_visibility(self):
+        if self._game_hwnd:                     # called back from the tray: she stays for this game
+            self._game_shown = self._game_hwnd
+            self._step_back(0)
+            return
         if self.pet.isVisible():
             self.pet.hide()
             self.pet.bubble.hide()

@@ -38,6 +38,7 @@ class DesktopPetWidget(PlacesBubble, QWidget):
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
+    toggle_step_back = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
     quit_app = pyqtSignal()
     voice_input_start = pyqtSignal()
@@ -405,6 +406,12 @@ class DesktopPetWidget(PlacesBubble, QWidget):
             a.setCheckable(True)
             a.setChecked(bool(on))
             a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
+            switch_menu.addAction(a)
+        if sys.platform == "win32":
+            a = QAction("全屏游戏时退到后台", self)
+            a.setCheckable(True)
+            a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
+            a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
             switch_menu.addAction(a)
 
         act_sleep = QAction("睡眠模式 (关闭立绘与感知)", self)
