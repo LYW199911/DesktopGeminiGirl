@@ -4,10 +4,11 @@ from __future__ import annotations
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QInputDialog, QLineEdit
 
-from perception.face_track import FaceTracker, valid_address
+from perception.face_track import FaceTracker, mobile_data, valid_address
 
 HOW = ("手机和电脑连同一个 Wi-Fi，然后在手机上：\n\n"
        "iPhone：打开 VTube Studio，在设置里打开「3rd Party PC Clients」，那里会显示手机的 IP 地址。\n"
+       "　　　　如果显示的是 192.0.0.2，那是流量的地址，不能用：到 iPhone 的 设置 → 无线局域网 → 已连接的 Wi-Fi 右边的 ⓘ 里看「IP 地址」。\n"
        "安卓：打开 MeowFace，它的画面上会显示 IP 地址。\n\n"
        "手机只把表情的数值发给这台电脑，不传画面。第一次用时，如果 Windows 防火墙询问，请点「允许」。\n\n"
        "手机的 IP 地址（例如 192.168.1.23）：")
@@ -105,7 +106,8 @@ class FaceCapture:
             address = valid_address(text)
             if address:
                 break
-            self.pet.show_critique("这个不像家里 Wi-Fi 的 IP 地址喵，一般是 192.168 开头的四段数字~", duration_ms=6000)
+            self.pet.show_critique("这是手机流量的地址，连不过去喵！到 iPhone 的 设置 → 无线局域网 → ⓘ 里看「IP 地址」~" if mobile_data(text)
+                                   else "这个不像家里 Wi-Fi 的 IP 地址喵，一般是 192.168 开头的四段数字~", duration_ms=9000)
         self.pet.config_mgr.save({"face_capture_ip": address})
         if self.on:
             self.start()

@@ -34,18 +34,28 @@ class Face:
     mood: str | None = None             # for the ears: None, "happy", "angry", "worry"
 
 
+def mobile_data(text: str) -> bool:
+    """192.0.0.x: what an iPhone shows for itself on mobile data (RFC 7335). Nothing reaches it from the Wi-Fi."""
+    return text.strip().startswith("192.0.0.")
+
+
 def valid_address(text: str) -> str:
     """The phone's address if it is one inside the home network, else ''."""
     try:
         a = ipaddress.IPv4Address(text.strip())
     except ValueError:
         return ""
+    if mobile_data(str(a)):
+        return ""
     return str(a) if (a.is_private and not a.is_unspecified and not a.is_multicast and int(a) != 0xFFFFFFFF) else ""
 
 
 def _key(name: str) -> str:
-    """EyeBlinkLeft, eyeBlinkLeft and eyeBlink_L are the same."""
-    return re.sub(r"_l$", "left", re.sub(r"_r$", "right", name.lower()))
+    """EyeBlinkLeft, eyeBlinkLeft and eyeBlink_L are the same, and become the user's own right side: VTube Studio
+    names the sides as they are in its mirrored picture (seen with an iPhone: closing the right eye raises
+    EyeBlinkLeft). The turns of the head are not mirrored."""
+    name = re.sub(r"_l$", "left", re.sub(r"_r$", "right", name.lower()))
+    return name[:-4] + "right" if name.endswith("left") else name[:-5] + "left" if name.endswith("right") else name
 
 
 def parse(data: bytes):

@@ -25,15 +25,25 @@ def face(head=(0.0, 0.0, 0.0), rest=None, mirror=True, **shapes):
     for i in range(ft.CALIBRATE):
         m(*rest, i * 0.02)
     for i in range(20):
-        f = m(head, {ft._key(k): v for k, v in shapes.items()}, 1.0 + i * 0.02)
+        f = m(head, {k.lower(): v for k, v in shapes.items()}, 1.0 + i * 0.02)
     return f
 
 
 class Packets(unittest.TestCase):
     def test_both_apps(self):
         for name in ("EyeBlinkLeft", "eyeBlinkLeft", "eyeBlink_L"):
-            self.assertEqual(ft.parse(packet(**{name: 0.5})), (True, (0.0, 0.0, 0.0), {"eyeblinkleft": 0.5}))
+            self.assertEqual(ft.parse(packet(**{name: 0.5})), (True, (0.0, 0.0, 0.0), {"eyeblinkright": 0.5}))      # (it names the sides as in a mirror)
         self.assertEqual(ft.parse(packet(JawOpen=7.0))[2], {"jawopen": 1.0})
+
+    def test_the_right_eye_shuts_on_the_right_of_the_screen(self):
+        m = ft.Mapper()
+        for i in range(40):                                     # what an iPhone sends when the user winks with the right eye
+            _found, head, shapes = ft.parse(packet(EyeBlinkLeft=0.9 if i > 25 else 0.05, EyeLookOutRight=0.8 if i > 25 else 0.0,
+                                                   EyeLookInLeft=0.8 if i > 25 else 0.0))
+            f = m(head, shapes, i * 0.02)
+        self.assertLess(f.eyes[1], 0.05)                        # (left, right on the screen)
+        self.assertGreater(f.eyes[0], 0.85)
+        self.assertLess(f.gaze[0], -0.5)
 
     def test_rubbish(self):
         for data in (b"", b"\xff\xfe", b"[]", b"1", b'{"BlendShapes":[{"k":"a"}]}', b'{"Rotation":{"x":NaN}}', b'{"Rotation":[1]}'):
@@ -42,7 +52,7 @@ class Packets(unittest.TestCase):
 
     def test_address(self):
         self.assertEqual(ft.valid_address(" 192.168.1.23 "), "192.168.1.23")
-        for bad in ("", "phone", "8.8.8.8", "192.168.1", "255.255.255.255", "0.0.0.0", "224.0.0.1"):
+        for bad in ("192.0.0.2", "", "phone", "8.8.8.8", "192.168.1", "255.255.255.255", "0.0.0.0", "224.0.0.1"):
             self.assertEqual(ft.valid_address(bad), "", bad)
 
 
