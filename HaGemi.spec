@@ -180,6 +180,7 @@ if sys.platform == 'darwin':
             'NSSupportsAutomaticGraphicsSwitching': True,
             'NSMicrophoneUsageDescription': '哈Gemi桌宠需要麦克风权限以支持语音互动与倾听。',
             'NSScreenCaptureUsageDescription': '哈Gemi桌宠需要屏幕录制权限以识别当前屏幕内容并进行傲娇互动吐槽。',
+            'NSLocalNetworkUsageDescription': '哈Gemi桌宠需要连接同一个 Wi-Fi 里的手机，用来做面部捕捉。',
             'LSUIElement': False,
         },
     )
