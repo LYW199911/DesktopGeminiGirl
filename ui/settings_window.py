@@ -17,6 +17,7 @@ from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
 from .img_utils import remove_white_background
+from .companion_page import CompanionPage
 from .memory_dialog import EVERYTHING_CONSENT
 from .relation_card import RelationCard
 from .settings_kit import SIDE, STYLE, Card, Combo, Switch, button, hint_label, page, TitleBar
@@ -166,7 +167,9 @@ class SettingsWindow(QMainWindow):
 
         from .tags_tab import TagsTab
         self.tab_tags = TagsTab(self.config_mgr)
+        self.page_companion = CompanionPage()
         for title, build in (("AI 模型", self._build_model_page), ("说话与互动", self._build_company_page),
+                             ("陪伴", lambda _title: self.page_companion.widget),
                              ("外观", self._build_look_page), ("声音", self._build_voice_page),
                              ("人设", self._build_persona_page), ("我的标签", lambda _title: self.tab_tags),
                              ("通用", self._build_general_page), ("日志", self._build_logs_page)):
@@ -699,6 +702,7 @@ class SettingsWindow(QMainWindow):
         self._update_persona_desc(self.combo_persona.currentText())
         self.txt_custom_prompt.setPlainText(cfg.get("custom_system_prompt", ""))
         self.card_relation.load(cfg)
+        self.page_companion.load(cfg)
 
         # General
         self.chk_autostart.setChecked(self.config_mgr.is_autostart_enabled())
@@ -799,7 +803,7 @@ class SettingsWindow(QMainWindow):
         }
         if self.is_dynamic:                     # a static pet keeps the choice for later
             v["dynamic_idle_style"] = self.combo_look.currentData().split("/")[1]
-        v.update(self.card_relation.values())
+        v.update(self.card_relation.values(), **self.page_companion.values())
         return v
 
     def save_and_apply(self):

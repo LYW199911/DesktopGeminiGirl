@@ -56,6 +56,7 @@ from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import code_idea_dialog
+from ui import companion
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
 from perception import desktop_items, system_actions
@@ -163,6 +164,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.idle_thought_ready.connect(self._on_idle_thought_ready)
         self.speech_started.connect(self._on_speech_started)
         self._init_voice_input()
+
+        # Reminders, focus sessions and the weekly summary, all without an AI
+        self.companion = companion.Companion(self)
 
         # Bind pet signals
         self._bind_pet_signals(self.pet)
@@ -858,7 +862,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.activity.feed({})              # closes a running session when it was just turned off
         if getattr(self, "_is_sleeping", False) or not self.auto_mode or self._is_analyzing or self._voice_recording or self._voice_transcribing:
             return
-        if self.click_consent.pending():        # she would see, and talk about, her own countdown
+        if self.click_consent.pending() or companion.keeps_quiet(self):     # she would talk about her own countdown
             return
         info = info or get_foreground_window_info()
         scene = info["scene"]
@@ -1145,7 +1149,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         return True
 
     def handle_user_reply(self, user_comment: str, context: dict = None):
-        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment):
+        if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
             return
         if self._is_analyzing and not self._auto_task:
             self.logger.info("她还在想上一句，这条回复先跳过。")
@@ -1252,7 +1256,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     QUICK_REPLY_MS = 14000
 
-    def _on_critique_ready(self, raw_text: str):
+    def _on_critique_ready(self, raw_text: str, buttons=()):
+        """buttons: answers to a question of the program's own, shown whatever the setting for quick replies."""
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
         emotion, clean_text = split_emotion(raw_text)
@@ -1285,7 +1290,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         tts_active = self.speaker.enabled
         initial_duration = max(base_ms + 10000, 18000) if tts_active else max(base_ms, 6000 + len(clean_text) * 70)
 
-        if replies and self.config_mgr.get("quick_replies_enabled", True):
+        if buttons:
+            replies, initial_duration = list(buttons), max(initial_duration, companion.Companion.BUTTONS_MS)
+        elif replies and self.config_mgr.get("quick_replies_enabled", True):
             initial_duration = max(initial_duration, self.QUICK_REPLY_MS)     # time to read and choose
         else:
             replies = []

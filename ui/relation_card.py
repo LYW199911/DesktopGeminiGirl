@@ -19,7 +19,7 @@ class RelationCard(Card):
         self.row_custom = self.wide(self.txt_custom)
         self.input_address = QLineEdit()
         self.input_address.setMaxLength(relationship.MAX_ADDRESS)
-        self.row("她怎么叫你", self.input_address, hint="提醒、聊天和日志里都这样叫。下面「完全自己写」时，只有这个称呼还有效。")
+        self.row("她怎么叫你", self.input_address, hint="提醒、聊天和日志里都这样叫。用了下面的「完全自己写」时，只有这个称呼还有效。")
         self._fit()
 
     def _fit(self, *_):
