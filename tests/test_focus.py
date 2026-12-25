@@ -153,13 +153,13 @@ class Her(Base):
 @unittest.skipIf(QApplication is None, "needs PyQt6")
 class RealPets(Base):
     def menu(self, pet):
-        """{title: action} of 陪伴 in the real menu of a pet."""
+        """{title: action} of 专注模式 in the real menu of a pet."""
         from PyQt6.QtCore import QPoint
         from PyQt6.QtWidgets import QMenu
         found = []
 
         def shown(menu, *_):
-            subs = [a for a in menu.actions() if a.text() == "陪伴"]
+            subs = [a for a in menu.actions() if a.text() == "专注模式"]
             found.append((len(subs), {a.text(): a for a in subs[0].menu().actions()} if subs else {}))
             self.keep = menu
         with mock.patch.object(QMenu, "exec", shown):
@@ -201,6 +201,18 @@ class RealPets(Base):
             self.assertFalse(items["专注中，还剩 45 分钟"].isEnabled())
             items["结束专注"].trigger()
             self.assertEqual(c.focus.phase, "")
+
+    def test_the_menu_is_short(self):
+        _, w = self.pet(dynamic_idle_style="live2d_rt", dev_desktop_agent_enabled=True)
+        self.menu(w)
+        top = [a.text() for a in self.keep.actions() if not a.isSeparator()]
+        self.assertLessEqual(len(top), 11, top)
+        play = next(a.menu() for a in self.keep.actions() if a.text() == "互动")
+        inside = [a.text() for a in play.actions()]
+        for title in ("起飞", "扛着窗口跑一段", "推一下当前窗口", "去窗口边上坐着", "恢复被移动的窗口原位", "紧急停止"):
+            self.assertIn(title, inside)
+        switches = next(a.menu() for a in self.keep.actions() if a.text() == "快捷开关")
+        self.assertIn("重力", [a.text() for a in switches.actions()])
 
     def test_a_menu_without_a_companion(self):
         _, w = self.pet()

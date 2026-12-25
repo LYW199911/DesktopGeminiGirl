@@ -300,7 +300,7 @@ class SettingsWindow(QMainWindow):
         self.chk_walk_enabled, self.chk_jetpack_enabled, self.chk_ai_idle_think = Switch(), Switch(), Switch()
         self.rows_dynamic = [
             c.row("走来走去", self.chk_walk_enabled),
-            c.row("背着喷气背包飞", self.chk_jetpack_enabled, hint="重力在右键菜单「重力与飞行」里选。"),
+            c.row("背着喷气背包飞", self.chk_jetpack_enabled, hint="重力在右键菜单「快捷开关」里选。"),
             c.row("没人理她时自己找事做", self.chk_ai_idle_think, hint="会多发少量纯文字请求。")]
         self.card_moves = c
         lay.addWidget(c)
@@ -324,7 +324,7 @@ class SettingsWindow(QMainWindow):
                                           ("倒数 3 秒自动点，可以取消", "trusted_auto"))
         self.row_permission = c.row("要点的时候", self.combo_dev_permission, hint="发弹幕、不熟悉的软件和脚本总是先问你。")
         self.chk_window_play = Switch()
-        self.row_window_play = c.row("和窗口玩", self.chk_window_play, hint="站在窗口上、扛着窗口跑。右键「窗口互动」能放回原位。")
+        self.row_window_play = c.row("和窗口玩", self.chk_window_play, hint="站在窗口上、扛着窗口跑。右键「互动」能放回原位。")
         self.input_code_folder = QLineEdit()
         self.input_code_folder.setReadOnly(True)
         self.input_code_folder.setPlaceholderText("没有选")

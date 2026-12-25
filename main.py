@@ -363,7 +363,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         what = spot[2] or "这个"
         x, y = self._on_screenshot(spot, shot["region"])
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         window = self.desktop_actor.look_under(x, y)
         element, secret = element_at(x, y) if window.get("hwnd") else ("", False)
         verdict, why = judge(window, element, secret, what, self.config_mgr.get("dev_agent_permission_level", "observe_only"),
@@ -406,7 +406,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """She answered the user that she will open something on the desktop: circle its icon if it can be
         seen, then ask or count down. Returns why not, or ""."""
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         item = desktop_items.find(desk["items"], name)
         if item is None:
             return "桌面上没有找到它"
@@ -444,7 +444,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         """The user wants something done to the computer: at once if it is easily undone, else after a
         countdown or a yes. Returns why not, or ""."""
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         orders = system_actions.pick(tags)
         if not orders:
             return "这个本喵不会"
@@ -534,7 +534,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         text = tag[2]
         x, y = self._on_screenshot(tag, shot["region"])
         if self.desktop_actor.stopped:
-            return "已经紧急停止，在右键菜单「窗口互动」里可以恢复"
+            return "已经紧急停止，在右键菜单「互动」里可以恢复"
         window = self.desktop_actor.look_under(x, y)
         why = judge_danmu(window, self.desktop_actor.control_under(x, y),
                           self.config_mgr.get("dev_agent_permission_level", "observe_only"), self.activity.blocklist())

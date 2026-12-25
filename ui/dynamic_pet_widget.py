@@ -2260,40 +2260,35 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         act_reopen.triggered.connect(self.reopen_last_bubble)
         menu.addAction(act_reopen)
 
-        act_live = QAction("结束陪看" if self.switch_states().get("live") else "开始陪看（实时看屏幕、聊天）", self)
+        act_live = QAction("结束陪看" if self.switch_states().get("live") else "开始陪看（看屏幕、聊天）", self)
         act_live.triggered.connect(self.toggle_live_watch.emit)
         menu.addAction(act_live)
 
+        companion.add_menu(menu, self)
+        play_menu = menu.addMenu("互动")
         if self._rig_handles("wave"):
-            pose_menu = menu.addMenu("摆个动作")
+            pose_menu = play_menu.addMenu("摆个动作")
             for k in GESTURE_KEYS:
                 if not self._rig_handles(k):
                     continue
                 if k == PROP_KEYS[0]:
-                    pose_menu.addSeparator()
+                    pose_menu = play_menu.addMenu("拿点东西")
                 a = QAction(ACTION_DEFS[k]["title"], self)
                 a.triggered.connect(lambda _checked=False, k=k: self.request_pose(k))
                 pose_menu.addAction(a)
             if self._rig_handles("sit_loop"):
-                pose_menu.addSeparator()
-                for st, title in (("floor", "伸腿坐下"), ("floor_laptop", "坐下玩电脑"), ("floor_hug", "抱膝坐下")):
+                pose_menu = play_menu.addMenu("坐下")
+                for st, title in (("floor", "伸腿坐着"), ("floor_laptop", "玩电脑"), ("floor_hug", "抱膝坐着")):
                     a = QAction(title, self)
                     a.triggered.connect(lambda _checked=False, st=st: self.request_pose(st))
                     pose_menu.addAction(a)
 
-        companion.add_menu(menu, self)
-        air_menu = menu.addMenu("重力与飞行")
-        for mode, title in MODE_TITLES.items():
-            a = QAction(title, self)
-            a.setCheckable(True)
-            a.setChecked(mode == self.gravity_mode())
-            a.triggered.connect(lambda _checked=False, m=mode: self.set_gravity_mode(m))
-            air_menu.addAction(a)
-        air_menu.addSeparator()
         a = QAction("降落" if self.is_flying() else "起飞", self)
         a.triggered.connect(lambda _checked=False, up=not self.is_flying(): self.request_flight(up))
-        air_menu.addAction(a)
-        self.add_screen_entries(menu)
+        play_menu.addAction(a)
+        self.add_screen_entries(play_menu)
+        if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
+            self._add_window_entries(play_menu)
 
         if self._rig is not None and "O:scarf" in self._rig.gest:
             wear_menu = menu.addMenu("装扮")
@@ -2318,30 +2313,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         if self._rig is not None:
             self.face_capture.fill(menu)
 
-        if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
-            dev_menu = menu.addMenu("窗口互动")
-            act_carry = QAction("扛着窗口跑一段", self)
-            act_carry.triggered.connect(lambda: self.trigger_window_carry(announce=True))
-            dev_menu.addAction(act_carry)
-
-            act_push = QAction("推一下当前窗口", self)
-            act_push.triggered.connect(lambda: self.trigger_window_push(announce=True))
-            dev_menu.addAction(act_push)
-
-            act_sit = QAction("去窗口边上坐着", self)
-            act_sit.triggered.connect(lambda: self.trigger_window_sit(announce=True))
-            dev_menu.addAction(act_sit)
-
-            act_restore = QAction("恢复被移动的窗口原位", self)
-            act_restore.triggered.connect(lambda: self.dev_action_requested.emit("restore_windows"))
-            dev_menu.addAction(act_restore)
-
-            dev_menu.addSeparator()
-            stopped = bool(self.switch_states().get("stopped"))
-            act_abort = QAction("恢复桌面操作" if stopped else "紧急停止", self)
-            act_abort.triggered.connect(lambda: self.dev_action_requested.emit("resume" if stopped else "abort_all"))
-            dev_menu.addAction(act_abort)
-
         menu.addSeparator()
 
         state = self.switch_states()
@@ -2359,6 +2330,13 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
             a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
             switch_menu.addAction(a)
+        air_menu = switch_menu.addMenu("重力")
+        for mode, title in MODE_TITLES.items():
+            a = QAction(title, self)
+            a.setCheckable(True)
+            a.setChecked(mode == self.gravity_mode())
+            a.triggered.connect(lambda _checked=False, m=mode: self.set_gravity_mode(m))
+            air_menu.addAction(a)
         # Says what a click does; still = walking and flying both unticked in the settings
         move_act = QAction("禁止移动" if any(self.config_mgr.move_settings()) else "恢复移动", self)
         move_act.triggered.connect(self.toggle_lock_move.emit)
@@ -2379,6 +2357,31 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         menu.addAction(quit_act)
 
         menu.exec(global_pos)
+
+    def _add_window_entries(self, menu):
+        """What she can do with the user's windows, in 互动."""
+        menu.addSeparator()
+        act_carry = QAction("扛着窗口跑一段", self)
+        act_carry.triggered.connect(lambda: self.trigger_window_carry(announce=True))
+        menu.addAction(act_carry)
+
+        act_push = QAction("推一下当前窗口", self)
+        act_push.triggered.connect(lambda: self.trigger_window_push(announce=True))
+        menu.addAction(act_push)
+
+        act_sit = QAction("去窗口边上坐着", self)
+        act_sit.triggered.connect(lambda: self.trigger_window_sit(announce=True))
+        menu.addAction(act_sit)
+
+        act_restore = QAction("恢复被移动的窗口原位", self)
+        act_restore.triggered.connect(lambda: self.dev_action_requested.emit("restore_windows"))
+        menu.addAction(act_restore)
+
+        menu.addSeparator()
+        stopped = bool(self.switch_states().get("stopped"))
+        act_abort = QAction("恢复桌面操作" if stopped else "紧急停止", self)
+        act_abort.triggered.connect(lambda: self.dev_action_requested.emit("resume" if stopped else "abort_all"))
+        menu.addAction(act_abort)
 
     def paintEvent(self, event):
         act = self.actions.get(self.current_action_key)

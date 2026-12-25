@@ -200,8 +200,8 @@ class Companion(QObject):
             pet.set_action("idle")
 
     def add_menu(self, menu, pet):
-        """陪伴 in her menu."""
-        sub = menu.addMenu("陪伴")
+        """专注模式 in her menu."""
+        sub = menu.addMenu("专注模式")
         sub.setStyleSheet(menu.styleSheet() + "QMenu::item:disabled { color: #8f88a3; background: transparent; }")
 
         def add(title, slot=None):

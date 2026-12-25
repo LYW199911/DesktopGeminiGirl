@@ -292,5 +292,34 @@ class Menu(unittest.TestCase):
         self.assertIn("Live2D", self.said[0])
 
 
+
+class Guide(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_the_guide_opens_from_the_menu(self):
+        from PyQt6.QtWidgets import QLabel, QMenu
+        from ui.face_capture import FaceCapture
+        pet = mock.Mock()
+        pet.config_mgr.get = lambda k, d=None: d
+        fc, menu = FaceCapture(pet), QMenu()
+        fc.fill(menu)
+        next(a for a in menu.actions()[0].menu().actions() if a.text() == "使用教程…").trigger()
+        self.addCleanup(fc.guide.close)
+        said = " ".join(w.text() for w in fc.guide.findChildren(QLabel))
+        for words in ("3rd Party PC Clients", "192.0.0.2", "本地网络", "回正", "镜像"):
+            self.assertIn(words, said)
+
+    def test_the_firewall_lets_in_only_the_home_network(self):
+        from ui import face_guide
+        with mock.patch.object(face_guide.sys, "executable", r"D:\Her pet's\HaGemi.exe"):
+            cmd = face_guide.firewall_command()
+        self.assertIn(r"D:\Her pet''s\HaGemi.exe", cmd)
+        for part in ("protocol=UDP", "remoteip=localsubnet", "dir=in"):
+            self.assertIn(part, cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""陪伴 → 专注: a session of so many minutes, a gentle word when the user drifts off, a short break.
+"""专注模式: a session of so many minutes, a gentle word when the user drifts off, a short break.
 
 Pure rules like brain/reminders.py: tick() is told the time and the kind of window in front (from
 the window tracker, no pictures). The session ends by the clock; time away or at videos and games

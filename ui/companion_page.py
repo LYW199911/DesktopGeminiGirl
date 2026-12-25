@@ -46,7 +46,7 @@ class CompanionPage:
         c = Card("每周总结")
         c.row("每周一告诉我总结好了", self._add("weekly_notice", Switch()), hint="要先打开「我的标签」里的记录，全在这台电脑上算。")
         self.open_weekly = lambda: None         # the companion puts its own here
-        c.row("这周过得怎么样", button("打开…", lambda: self.open_weekly()), hint="也可以右键她，选「陪伴」。专注计时也在那里。")
+        c.row("这周过得怎么样", button("打开…", lambda: self.open_weekly()), hint="也可以右键她，选「专注模式」。专注计时也在那里。")
         lay.addWidget(c)
         lay.addStretch()
 

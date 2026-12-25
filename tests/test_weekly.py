@@ -194,7 +194,7 @@ class Announced(Records, Base):
         c = self.start()
         self.run_for(c, 12)
         self.assertTrue(comp.takes_reply(self.owner, "不用了"))
-        self.assertIn("陪伴", self.owner.shown[-1][0])
+        self.assertIn("专注模式", self.owner.shown[-1][0])
 
     def test_nothing_without_records_or_when_switched_off(self):
         self.assertEqual(self.run_for(self.start(), 30), [])        # nothing recorded last week

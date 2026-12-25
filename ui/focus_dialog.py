@@ -1,4 +1,4 @@
-"""陪伴 → 专注 → 自定义时长."""
+"""专注模式 → 自定义时长."""
 from __future__ import annotations
 
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout
