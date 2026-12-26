@@ -8,8 +8,11 @@ Clean split artefacts in the 哈Gemi part textures so the eyes can move freely.
 2. eye_*_lashes_upper.png: the iris' upper rim and some iris detail were baked into the
    lashes. They stay put when the iris moves (a dark half-ring). Inside the resting iris
    outline, everything below the lash band is removed.
+3. The same rim in the lashes of the v2 pack (hagemi_v2), whose drawing is the one of the first
+   pack: they are cut along the lower edge of its cleaned lashes.
 
     python tools/rig_proto/clean_parts.py              # cleans assets/live2d_rig/hagemi
+    python tools/rig_proto/clean_parts.py --v2         # only the lashes of hagemi_v2 (after import_parts.py)
     python tools/rig_proto/clean_parts.py --preview out_dir
 
 Originals are kept in tools/rig_proto/orig_parts/<name>.orig.png (outside assets/, so they
@@ -121,11 +124,70 @@ def clean_lashes(pack, parts):
         print("%s: removed %d px of iris residue" % (lid, int((kill & (alpha > 24)).sum())))
 
 
+def attached(on):
+    """The largest connected piece of a mask, without the crumbs around it."""
+    left, best = on.copy(), np.zeros_like(on)
+    while left.any():
+        piece = np.zeros_like(on)
+        piece[tuple(np.argwhere(left)[0])] = True
+        while True:
+            grown = np.asarray(Image.fromarray(piece).convert("L").filter(ImageFilter.MaxFilter(3))) > 0
+            grown &= left
+            if (grown == piece).all():
+                break
+            piece = grown
+        left &= ~piece
+        if piece.sum() > best.sum():
+            best = piece
+    return best
+
+
+def clean_lashes_v2(pack, clean_pack=PACK):
+    """Cut the iris rim off the v2 lashes, along the lower edge of the clean ones of the first pack."""
+    rig = json.load(open(os.path.join(pack, "rig.json"), encoding="utf-8"))
+    parts = {p["id"]: p for p in rig["parts"]}
+    for side in ("L", "R"):
+        lid = "eye_%s_lashes_upper" % side
+        path = os.path.join(pack, "parts", lid + ".png")
+        orig = os.path.join(ORIG_DIR, "v2_" + lid + ".orig.png")
+        os.makedirs(ORIG_DIR, exist_ok=True)
+        if not os.path.exists(orig):
+            shutil.copy2(path, orig)
+        lash = np.asarray(Image.open(orig).convert("RGBA")).astype(np.float32)
+        h, w = lash.shape[:2]
+        on = lash[..., 3] > 100
+        ref = np.asarray(Image.open(os.path.join(clean_pack, "parts", lid + ".png")).convert("RGBA"))[..., 3] > 100
+        # where the clean drawing lies on this one: the shift with the largest overlap
+        big = np.pad(ref, 60)
+        _, dx, dy = max((int((on & big[60 + b:60 + b + h, 60 + a:60 + a + w]).sum()), a, b)
+                        for a in range(-25, 26) for b in range(-25, 26)
+                        if big[60 + b:60 + b + h, 60 + a:60 + a + w].shape == (h, w))
+        ref = big[60 + dy:60 + dy + h, 60 + dx:60 + dx + w]
+        low = np.where(ref.any(0), h - 1 - ref[::-1].argmax(0), -1).astype(np.float32)
+        low = np.array([np.median(low[max(0, x - 6):x + 7]) for x in range(w)])     # (without a leftover blob)
+        ib, lb = parts["eye_%s_iris" % side]["bounds"], parts[lid]["bounds"]
+        x0, x1 = ib["x"] - lb["x"] - 4, ib["x"] + ib["w"] - lb["x"] + 4
+        xs, yy = np.arange(w), np.arange(h, dtype=np.float32)[:, None]
+        keep = np.where((xs >= x0) & (xs <= x1) & (low >= 0), np.clip(low + 1.5 - yy, 0.0, 1.0), 1.0)
+        if side == "R":         # the fine red tips at the inner end reach below the edge; the rim ends before them
+            red = (lash[..., 0] > 95) & (lash[..., 2] < 0.62 * lash[..., 0]) & (xs > 0.8 * w)
+            keep = np.where(red, 1.0, keep)
+        out = lash.copy()
+        out[..., 3] *= keep
+        out[..., 3] *= attached(out[..., 3] > 24)
+        Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGBA").save(path, optimize=True)
+        print("v2 %s: removed %d px of iris rim (shift %d, %d)" % (lid, int((on & (keep < 0.5)).sum()), dx, dy))
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--v2", action="store_true", help="only cut the iris rim off the lashes of hagemi_v2")
     ap.add_argument("--pack", default=PACK)
     ap.add_argument("--preview", help="folder for before/after crops")
     args = ap.parse_args()
+    if args.v2:
+        clean_lashes_v2(os.path.join(os.path.dirname(PACK), "hagemi_v2"))
+        return
     rig = json.load(open(os.path.join(args.pack, "rig.json"), encoding="utf-8"))
     parts = {p["id"]: p for p in rig["parts"]}
     clean_face(args.pack, parts)
