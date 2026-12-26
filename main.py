@@ -42,11 +42,11 @@ from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want, relationship, timers
+from brain import code_ideas, desktop_want, lm_studio, relationship, timers
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
-from brain.speech_style import split_silent
+from brain.speech_style import is_failure, split_silent
 from perception.hotkey_listener import GlobalHotkeyManager
 from perception.voice_controller import VoiceInputMixin
 
@@ -231,6 +231,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Startup flow: check update first (priority), otherwise show QQ group popup if enabled
         if "--auto-close" not in sys.argv:
+            lm_studio.load_at_start(self.config_mgr, self.logger)
             if self.config_mgr.get("auto_check_update", True):
                 QTimer.singleShot(1800, self._check_update_on_startup)
             elif self.config_mgr.get("show_qq_group_popup", True):
@@ -1044,6 +1045,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 text = self.engine.generate_critique(scene, title, proc, image_b64, silence=silence, opened=opened)
                 if seq != self._analyze_seq:
                     return
+                if auto and is_failure(text) and self.engine.at_home():
+                    self.logger.info("本机的模型没开或者没有回答，这次不说话。")
+                    self.critique_ready.emit("")
+                    return
                 if silence != "never":
                     quiet, rest = split_silent(str(text or ""))
                     self.rate_limiter.record_outcome(quiet)
@@ -1625,6 +1630,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.pet.show()
 
     def quit(self):
+        if not self.settings_win.may_close():
+            return
         self.logger.info("退出哈Gemi")
         self._cleanup_voice_input()
         self.live.stop("退出程序", say=False, wait=True)

@@ -446,7 +446,7 @@ class UpdateDialog(QDialog):
             )
             do_install = (reply == QMessageBox.StandardButton.Yes)
 
-        if do_install:
+        if do_install and getattr(self.parent(), "may_close", lambda: True)():      # (settings not saved yet)
             success = launch_auto_installer(src_dir, dst_dir, exe_name)
             if success:
                 QApplication.quit()

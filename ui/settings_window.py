@@ -12,12 +12,13 @@ from PyQt6.QtGui import QIcon, QTextCursor, QKeySequence
 
 import antigravity_watch
 from config_manager import ConfigManager
-from brain import chat_api, relationship
+from brain import chat_api, lm_studio, relationship
 from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
 from .hidpi import PictureLabel
 from .img_utils import remove_white_background
+from .lm_studio_rows import LmStudioRows
 from .companion_page import CompanionPage
 from .memory_dialog import EVERYTHING_CONSENT
 from .relation_card import RelationCard
@@ -106,6 +107,8 @@ class SettingsWindow(QMainWindow):
         self._custom_capture_rect = []
         self._dev_disclaimer_accepted = False
         self._as_loaded = {}
+        self._starts_as_loaded = ()
+        self._asking = False
 
         self.setWindowTitle(f"哈Gemi · 设置中心 {VERSION}")
         self.setMinimumSize(860, 600)
@@ -203,8 +206,9 @@ class SettingsWindow(QMainWindow):
         self.input_api_url = QLineEdit()
         self.input_api_url.setPlaceholderText("https://openrouter.ai/api/v1 或中转站地址")
         self.row_api_url = c.row("接口地址", self.input_api_url)
-        self.row_api_known = c.row("常用地址", button("用 OpenAI 官方", self._use_openai), button("用本机 Ollama", self._use_ollama),
-                                   hint="Key 要和地址是同一家的，本机的不用填。LM Studio 填 http://localhost:1234/v1。")
+        self.row_api_known = c.row("常用地址", button("OpenAI 官方", self._use_openai), button("本机 LM Studio", self._use_lm_studio),
+                                   button("本机 Ollama", self._use_ollama), hint="Key 要和地址是同一家的，本机的不用填。")
+        self.input_api_url.textChanged.connect(lambda _t: self._sync_lm_studio())
 
         self.input_vertex_project = QLineEdit()
         self.input_vertex_project.setPlaceholderText("留空时从密钥文件或 gcloud 读取")
@@ -237,6 +241,8 @@ class SettingsWindow(QMainWindow):
         self.combo_model.currentTextChanged.connect(lambda _t: self._on_price_source())
         self.btn_refresh_models = button("刷新", lambda: self._refresh_models_async(silent=False), "拉取这个账号现在能用的模型")
         c.row("模型", self.combo_model, self.btn_refresh_models, hint="列表里没有的，直接输入名字。")
+        self.lms = LmStudioRows(c, lambda: self.input_api_url.text().strip(), lambda: self.combo_model.currentText().strip(),
+                                lambda: str(self.config_mgr.get("model", "") or ""), self)
         self.chk_agy_quick = Switch()
         self.row_agy_quick = c.row("回话更快", self.chk_agy_quick, hint="说话前少想一点，大约快一倍，也更省额度。模型名带 -low / -high 时以它为准。")
         c.row("试一下能不能用", button("测试连接", self._test_api_connection))
@@ -612,6 +618,7 @@ class SettingsWindow(QMainWindow):
         finally:
             self._is_loading = False
         self._as_loaded = self._values()
+        self._starts_as_loaded = self._starts()
 
     @staticmethod
     def _pick(combo, value, default: int = 0):
@@ -643,6 +650,7 @@ class SettingsWindow(QMainWindow):
         if cfg.get("api_key", "").strip() and self.combo_provider.currentData() != "antigravity":
             QTimer.singleShot(300, lambda: self._refresh_models_async(silent=True))
         self.chk_agy_quick.setChecked(bool(cfg.get("antigravity_quick", True)))
+        self.lms.chk_auto.setChecked(bool(cfg.get("lm_studio_autoload", False)))
         self._pick(self.combo_price_mode, cfg.get("token_price_mode", "auto"))
         self.input_price_in.setText(f"{cfg.get('token_custom_input_price', 0.15)}")
         self.input_price_out.setText(f"{cfg.get('token_custom_output_price', 0.60)}")
@@ -759,6 +767,7 @@ class SettingsWindow(QMainWindow):
             "antigravity_cli_path": self.input_agy_path.text().strip(),
             "antigravity_quick": self.chk_agy_quick.isChecked(),
             "model": self.combo_model.currentText().strip(),
+            "lm_studio_autoload": self.lms.chk_auto.isChecked(),
             "token_price_mode": self.combo_price_mode.currentData(),
             "token_custom_input_price": price(self.input_price_in, "token_custom_input_price"),
             "token_custom_output_price": price(self.input_price_out, "token_custom_output_price"),
@@ -821,9 +830,54 @@ class SettingsWindow(QMainWindow):
         v.update(self.card_second.values())
         return v
 
+    def _starts(self) -> tuple:
+        """What is kept in Windows and not in config.json."""
+        return self.chk_autostart.isChecked(), self.chk_with_antigravity.isChecked()
+
+    def _changed(self) -> dict:
+        return {k: v for k, v in self._values().items() if k not in self._as_loaded or self._as_loaded[k] != v}
+
+    def may_close(self) -> bool:
+        """Asks what to do with changes not saved yet; False: the user wants to go on here."""
+        if self._asking:
+            return False
+        changed = self._changed()
+        if not self.isVisible() or not changed and self._starts() == self._starts_as_loaded:
+            return True
+        if self.isMinimized():
+            self.showNormal()
+        self._asking = True
+        try:
+            msg = QMessageBox(self)
+            msg.setWindowTitle("还没保存")
+            msg.setIcon(QMessageBox.Icon.Question)
+            msg.setText("设置里有改动还没保存，要保存吗？")
+            save = msg.addButton("保存", QMessageBox.ButtonRole.AcceptRole)
+            drop = msg.addButton("不保存", QMessageBox.ButtonRole.DestructiveRole)
+            back = msg.addButton("继续修改", QMessageBox.ButtonRole.RejectRole)
+            msg.setDefaultButton(save)
+            msg.setEscapeButton(back)
+            msg.exec()
+            clicked = msg.clickedButton()
+        finally:
+            self._asking = False
+        if clicked == save:
+            self.save_and_apply()
+        elif clicked == drop:
+            self._load_values()
+            self._preview_timer.stop()
+            if {"target_height", "bubble_scale", "bubble_font_size"} & set(changed):
+                self.settings_applied.emit()    # the pet shows these before they are saved
+        return clicked in (save, drop)
+
+    def closeEvent(self, event):
+        if self.may_close():
+            super().closeEvent(event)
+        else:
+            event.ignore()
+
     def save_and_apply(self):
-        now = self._values()
-        changed = {k: v for k, v in now.items() if k not in self._as_loaded or self._as_loaded[k] != v}
+        changed = self._changed()
         by_hand = self.config_mgr.save(changed)
         self.config_mgr.set_autostart(self.chk_autostart.isChecked())
         if sys.platform == "win32":
@@ -833,6 +887,7 @@ class SettingsWindow(QMainWindow):
         if by_hand:                             # config.json was edited meanwhile
             self._load_values()
         self._as_loaded = self._values()
+        self._starts_as_loaded = self._starts()
         self.logger.info("用户保存并应用了新的控制台设置！")
         self.lbl_saved.setText("已保存，已经生效。")
         self.lbl_saved.setStyleSheet("color: #7ee2a8;")
@@ -845,6 +900,7 @@ class SettingsWindow(QMainWindow):
         self._refresh_token_stats_label()
         self._refresh_log_display()
         self._sync_agy_models()
+        self.lms.look()
 
     # ==========================
     # Voice services on this computer
@@ -1202,6 +1258,17 @@ class SettingsWindow(QMainWindow):
         self.input_api_url.setText(chat_api.OPENAI_URL)
         self.combo_model.setCurrentText(chat_api.OPENAI_MODEL)
 
+    def _use_lm_studio(self):
+        self.input_api_url.setText(lm_studio.URL)
+        self.combo_model.setCurrentText("")
+        self._refresh_models_async(silent=True)
+
+    def _sync_lm_studio(self):
+        on = self.combo_provider.currentData() == "openai_compatible" and lm_studio.is_here(self.input_api_url.text().strip())
+        self.lms.set_visible(on)
+        if on and self.isVisible():
+            self.lms.look()
+
     def _use_ollama(self):
         self.input_api_url.setText("http://localhost:11434/v1")
         self.combo_model.setCurrentText("")
@@ -1219,6 +1286,7 @@ class SettingsWindow(QMainWindow):
 
         self.row_api_url.setVisible(is_openai)
         self.row_api_known.setVisible(is_openai)
+        self._sync_lm_studio()
         self.row_balance.setVisible(is_openai)
         for r in self.rows_vertex:
             r.setVisible(is_vertex)

@@ -107,7 +107,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import chat_api, code_ideas, desktop_want, long_memory, quick_reply, relationship, speech_style, timers
+from . import chat_api, code_ideas, desktop_want, lm_studio, long_memory, quick_reply, relationship, speech_style, timers
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -1417,6 +1417,8 @@ class GeminiCritiqueEngine:
             return f"[relieved] 喵呜~自定义 API 连接超时了({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
         except Exception as e:
             print(f"[OpenAIEngine] Request failed: {e}", flush=True)
+            if local and isinstance(e, requests.exceptions.ConnectionError):
+                return lm_studio.why_not(self.custom_url)
             return f"[relieved] 喵呜~网络连接异常，请检查 API 接口配置喵！"
 
     def summarize_release_notes(self, tag: str, release_body: str) -> str:

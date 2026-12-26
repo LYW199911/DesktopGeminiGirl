@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from brain import lm_studio
+
 OPENAI_URL = "https://api.openai.com/v1"
 OPENAI_MODEL = "gpt-6-luna"             # sees pictures, may answer without thinking first; follows gpt-4o-mini
 ROOM_TO_THINK = 12000                   # tokens: what a model thinks counts as well, and only what is used is paid
@@ -77,6 +79,8 @@ def _remedy(payload: dict, error: str, local: bool) -> Optional[str]:
 def post(endpoint: str, payload: dict, headers: dict, timeout, local: bool = False, words: Optional[str] = None):
     """The answer of the server. local: a server on this computer, which may also fail over a picture;
     words: the text alone, for a model there that cannot see."""
+    if local and lm_studio.off(payload.get("model") or "", endpoint):
+        raise requests.exceptions.ConnectionError("本机模型已经卸载，或者还在加载")
     key, changed = (endpoint, payload.get("model")), []
     for what in _fits.get(key, ()):
         _change(payload, what)
