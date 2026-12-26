@@ -71,6 +71,66 @@ class Gravity(unittest.TestCase):
         {QEvent.Type.MouseButtonPress: p.mousePressEvent, QEvent.Type.MouseMove: p.mouseMoveEvent,
          QEvent.Type.MouseButtonRelease: p.mouseReleaseEvent}[kind](ev)
 
+    def on_a_window(self, k, top=600):
+        """Dropped on the top edge of a window (Win32's physical px) on a screen with scaling `k`."""
+        import perception.window_interaction as wi
+        import ui.dynamic_pet_widget as dpw
+        import ui.screens as sc
+        p = self.pet(dev_desktop_agent_enabled=True, window_interaction_enabled=True)
+        scr = sc.of(p.screen())._replace(k=k)
+        self.rect = {"left": 150, "top": top, "width": 900, "height": 500}
+        win = {"hwnd": 77, "title": "x", "process": "x.exe", "rect": self.rect}
+        for o, name, new in ((sc, "of", lambda *a: scr), (dpw, "of", lambda *a: scr), (dpw, "now", lambda: [scr]),
+                             (wi, "get_interactable_window", lambda *a: win), (wi, "get_window_rect", lambda h: dict(self.rect))):
+            patch = mock.patch.object(o, name, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.drag(p, int(top / k - self.feet(p) + 10), int(500 / k - p.x() - p.width() / 2))
+        self.mouse(p, QEvent.Type.MouseButtonRelease, p.x() + p.width() // 2, p.y() + p.height() // 2)
+        return p
+
+    @staticmethod
+    def feet(p):
+        return p.y() + p.height() - round(12 * p.scale_factor)
+
+    def test_on_a_window_edge_at_every_scaling(self):
+        for k in (1.0, 1.25, 1.5, 2.0):
+            with self.subTest(scaling=k):
+                p = self.on_a_window(k)
+                self.assertEqual(p._perched_hwnd, 77)
+                self.assertAlmostEqual(self.feet(p), 600 / k, delta=1)
+                x = p.x()
+                self.steps(p, 30)                               # the window stays: so does she
+                self.assertAlmostEqual(p.x(), x, delta=1)
+                self.assertAlmostEqual(self.feet(p), 600 / k, delta=1)
+                self.rect.update(left=270, top=540)             # it moves: she rides along
+                self.steps(p, 30)
+                self.assertAlmostEqual(p.x(), x + 120 / k, delta=1.5)
+                self.assertAlmostEqual(self.feet(p), 540 / k, delta=1)
+
+    def test_walking_on_a_window_edge(self):
+        p = self.on_a_window(1.5)
+        p.move(p.x() + 60, p.y())
+        self.assertFalse(p._repin_perch())                      # still on it: she stays at the new spot
+        x = p.x()
+        self.steps(p, 30)
+        self.assertAlmostEqual(p.x(), x, delta=1)
+        p.move(round(1050 / 1.5 - p.width() / 2) + 5, p.y())    # past its right end
+        p._repin_perch()
+        self.assertEqual(p._perched_hwnd, 0)
+
+    def test_her_window_goes_to_a_screen_with_another_scaling(self):
+        import ui.dynamic_pet_widget as dpw
+        import ui.screens as sc
+        p = self.on_a_window(1.5)
+        a = sc.Scr("a", (0, 0, 1707, 960), (0, 0, 1707, 920), 1.5, True)
+        b = sc.Scr("b", (2560, 0, 1920, 1080), (2560, 0, 1920, 1040), 1.0)
+        off = p._perched_win_offset[0]
+        with mock.patch.object(dpw, "now", lambda: [a, b]):
+            x, y = p._perch_spot({**self.rect, "left": 2700, "top": 500})
+        self.assertAlmostEqual(x + p.width() / 2, 2700 + off, delta=1)
+        self.assertAlmostEqual(y + p.height() - round(12 * p.scale_factor), 500, delta=1)
+
     def drag(self, p, dy, dx=0):
         x, y = p.x() + p.width() // 2, p.y() + p.height() // 2
         self.mouse(p, QEvent.Type.MouseButtonPress, x, y)

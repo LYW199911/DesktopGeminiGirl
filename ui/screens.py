@@ -107,8 +107,8 @@ def spot(x: float, y: float) -> Tuple[int, int]:
 
 def window_box(rect: Dict[str, int], screen) -> Tuple[float, float, float, float]:
     """(left, top, width, height) in Qt's coordinates of a window on this QScreen, from Win32's physical px."""
-    g, k = screen.geometry(), max(1.0, float(screen.devicePixelRatio()))
-    return (g.x() + (rect["left"] - g.x()) / k, g.y() + (rect["top"] - g.y()) / k, rect["width"] / k, rect["height"] / k)
+    s = of(screen)
+    return (*s.logical(rect["left"], rect["top"]), rect["width"] / s.k, rect["height"] / s.k)
 
 
 def windows_here(windows: list, screen) -> list:

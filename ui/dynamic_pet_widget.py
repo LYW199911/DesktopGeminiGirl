@@ -24,7 +24,7 @@ from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
 from ui.pet_gravity import GravityMixin, JET_KEYS, MODE_TITLES
 from ui.pet_travel import TravelMixin
-from ui.screens import saved_screen, spot, window_box, windows_here
+from ui.screens import nearest, now, of, saved_screen, spot, window_box, windows_here
 
 DYNAMIC_ACTIONS_DIR = os.path.join(ASSETS_DIR, "dynamic_actions")
 
@@ -1513,8 +1513,26 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         rect = get_window_rect(st["hwnd"])
         if rect:
             self._perched_hwnd = st["hwnd"]
-            self._perched_win_offset = (self.x() - rect["left"], self.y() - rect["top"])
+            self._perched_win_offset = self._perch_offset(rect)
         self._flush_action_queue()
+
+    def _perch_feet(self):
+        """Her feet from the top left of her window, as a perch counts them (find_window_snap_target)."""
+        return self.width() / 2, self.height() - int(round(12 * self.scale_factor))
+
+    def _perch_offset(self, rect: dict):
+        """Where her feet are on a window, in physical px from its corner. Win32 has physical px and
+        her own position is in Qt's: the same only at 100 % scaling."""
+        fx, fy = self._perch_feet()
+        x, y = of(self.screen() or QApplication.primaryScreen()).phys(self.x() + fx, self.y() + fy)
+        return x - rect["left"], y - rect["top"]
+
+    def _perch_spot(self, rect: dict):
+        """Her place (Qt) on the window she stands on, also when it is on a screen with another scaling."""
+        x, y = rect["left"] + self._perched_win_offset[0], rect["top"] + self._perched_win_offset[1]
+        lx, ly = nearest(now(), x, y).logical(x, y)
+        fx, fy = self._perch_feet()
+        return int(round(lx - fx)), int(round(ly - fy))
 
     def _repin_perch(self) -> bool:
         """Walked while standing on a window: stay on it from the new spot, or come down if she
@@ -1522,10 +1540,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         from perception.window_interaction import get_window_rect
         rect = get_window_rect(self._perched_hwnd)
         screen_obj = self.screen() or QApplication.primaryScreen()
-        dpr = screen_obj.devicePixelRatio() if screen_obj else 1.0
-        cx = self.x() + self.width() / 2               # Qt logical; the window rect is physical
-        if rect and rect["left"] / dpr <= cx <= (rect["left"] + rect["width"]) / dpr:
-            self._perched_win_offset = (self.x() - rect["left"], self.y() - rect["top"])
+        offset = self._perch_offset(rect) if rect and screen_obj else None
+        if offset and 0 <= offset[0] <= rect["width"]:
+            self._perched_win_offset = offset
             return False
         self._perched_hwnd = 0
         if not screen_obj:
@@ -1809,9 +1826,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     if not wrect:
                         self._lose_support()
                     else:
-                        off_x, off_y = self._perched_win_offset
-                        nx = wrect["left"] + off_x
-                        ny = wrect["top"] + off_y
+                        nx, ny = self._perch_spot(wrect)
                         if abs(nx - self.x()) > 1 or abs(ny - self.y()) > 1:
                             self.move(nx, ny)
                             if self.bubble.isVisible():
@@ -2172,6 +2187,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     from perception.window_interaction import get_interactable_window, find_window_snap_target
                     geom = screen_obj.availableGeometry()
                     win_info = get_interactable_window(geom)
+                    if win_info:                    # her own place is in Qt's coordinates
+                        box = window_box(win_info["rect"], screen_obj)
+                        real, win_info = win_info["rect"], {**win_info, "rect": dict(zip(("left", "top", "width", "height"), map(round, box)))}
                     snap = find_window_snap_target(
                         self.x(), self.y(), self.width(), self.height(),
                         geom.x(), geom.y(), geom.width(), geom.height(),
@@ -2183,7 +2201,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                             self.move(sx, sy)
                             self._air = None
                             self._perched_hwnd = int(winfo.get("hwnd") or 0)
-                            self._perched_win_offset = (sx - winfo["rect"]["left"], sy - winfo["rect"]["top"])
+                            self._perched_win_offset = self._perch_offset(real)
                             self.set_action("idle")
                             snapped_to_window = True
                         elif kind in ("peek_win_left", "peek_win_right") and self.actions.get("peek"):
