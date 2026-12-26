@@ -55,6 +55,41 @@ class Local(unittest.TestCase):
             said = self.engine(url)._call_openai_compatible("s", "u", image, "哈Gemi")
         return said, kept
 
+    def test_quick_replies_are_asked_for_by_themselves(self):
+        e, tag = self.engine(HOME), "[REPLIES: 西北风零卡 | 这叫投资|你也得陪着喝]"
+        with mock.patch.object(gc.requests, "post", return_value=answer(200, tag)) as post:
+            self.assertEqual(e._reply_prompt(), "")
+            self.assertEqual(e._with_replies("[smirk] 又充值喵？[INTENT: go=stay]", "我充了钱"),
+                             "[smirk] 又充值喵？[INTENT: go=stay] [REPLIES: 西北风零卡|这叫投资|你也得陪着喝]")
+            asked = post.call_args.kwargs["json"]["messages"][1]["content"]
+            self.assertEqual(asked, "（主人刚才说：我充了钱）\n又充值喵？")
+            for text in ("", "[SILENT]", "好" + tag):
+                self.assertEqual(e._with_replies(text), text)
+            self.assertEqual(post.call_count, 1)
+            away = self.engine(AWAY)
+            self.assertIn("REPLIES", away._reply_prompt())
+            self.assertEqual(away._with_replies("好"), "好")
+            self.assertEqual(post.call_count, 1)
+        for bad in (answer(500, "x"), answer(200, "我不知道"), gc.requests.exceptions.ReadTimeout()):
+            with mock.patch.object(gc.requests, "post", side_effect=[bad] * 3):
+                self.assertEqual(e._with_replies("好"), "好")
+
+    def test_orders_for_the_computer_are_settled_first(self):
+        e, menu = self.engine(HOME), "volume_set 设置音量"
+        with mock.patch.object(gc.requests, "post", return_value=answer(200, "[SYS: volume_set=30][SYS: lock][SYS: format_c]")) as post:
+            tags, told = e._orders("音量调到30，再锁屏", menu, "音量 50%")
+            self.assertEqual(tags, "[SYS: volume_set=30][SYS: lock]")
+            self.assertIn("设置音量到 30%，", told)
+            self.assertNotIn(menu, told)
+            tags, told = e._orders("怎么锁屏", menu, "音量 50%")
+            self.assertEqual((tags, "音量 50%" in told, post.call_count), ("", True, 1))
+            away = self.engine(AWAY)._orders("锁屏", menu, "")
+            self.assertEqual((away[0], menu in away[1], post.call_count), ("", True, 1))
+        with mock.patch.object(gc.requests, "post", return_value=answer(200, "[NONE]")):
+            self.assertEqual(e._orders("好卡啊", menu, "")[0], "")
+        with mock.patch.object(gc.requests, "post", side_effect=gc.requests.exceptions.ReadTimeout()):
+            self.assertIn(menu, e._orders("锁屏", menu, "")[1])          # then in the old way
+
     def test_a_model_that_thinks_first(self):
         """Gemma 4 used up all it may say with thinking, and said nothing."""
         self.assertEqual(self.payloads(HOME, answer(200, "好"))[1][0][0]["reasoning_effort"], "none")

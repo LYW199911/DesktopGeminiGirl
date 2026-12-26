@@ -355,6 +355,20 @@ def find_output(found: List[Output], name: str) -> Optional[Output]:
     return None
 
 
+def answer_output(kind: str) -> str:
+    """Her answer to a plain order to switch the sound to a kind of device, with the tag that does it."""
+    found = [o for o in outputs() if o.kind != "虚拟声卡"]
+    o, short = find_output(found, kind), lambda o: re.sub(r"\s*\(.*", "", o.name) or o.name
+    if o is None:
+        some = [o for o in found if kind in o.kind or kind in o.name]
+        if some:
+            return f"[curious] 有 {len(some)} 个都像：" + "、".join(o.name for o in some[:4]) + "。要哪一个？把名字说给本喵听喵~"
+        return f"[curious] 没看到能出声的{kind}，可能没连上，或者没开机喵。"
+    if o.now:
+        return f"[smirk] 声音现在就是从{kind}「{short(o)}」出来的喵~"
+    return f"[confident] 好，声音换到{kind}「{short(o)}」喵~ [SYS: audio_output={o.name}]"
+
+
 def _output(_what, name: str) -> str:
     o = find_output(outputs(), name)
     if o is None:

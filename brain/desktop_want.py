@@ -120,6 +120,43 @@ def about_output(comment: str) -> bool:
     return bool(_OUTPUT.search(comment or ""))
 
 
+_SOUND = re.compile(r"声音|音量|音频|输出")
+_ASKING = re.compile(r"为什么|为啥|怎么|哪|什么|多少|是不是|有没有|已经|刚才|了[吗没么]")
+_DEVICES = {"显示器": "显示器", "显示屏": "显示器", "屏幕": "显示器", "电视": "电视", "耳机": "耳机", "耳麦": "耳机", "扬声器": "扬声器",
+            "音箱": "扬声器", "音响": "扬声器", "喇叭": "扬声器", "外放": "扬声器"}
+_DEVICE = r"(?:我的|这个|那个|电脑的?|台式机?的?|笔记本的?)*(" + "|".join(_DEVICES) + ")"
+_OUTPUT_ORDERS = [re.compile(p) for p in (
+    r"(?:输出|切|换|接|调|改|设|转|挪|弄|放).{0,6}(?:到|成|为|用|给|去|回)" + _DEVICE,
+    r"(?:输出|切|换).{0,3}?" + _DEVICE,
+    r"(?:用|从|让|拿|使用)" + _DEVICE + r"(?:来|去|当|作为|做|给我)*(?:声音|音频|音量)?的?(?:输出|出声|放声音|播放|播声音|外放)")]
+
+
+def heard(comment: str) -> str:
+    """Repairs what speech recognition makes of 「声音输出调为显示器」: it wrote 「声音的出处挑为危险时期」."""
+    c = comment or ""
+    if not _SOUND.search(c):
+        return c
+    c = re.sub(r"(?:危险|[显现险醒限喜型])[示时视式][期气器企起]|(?:解释|小时)器", "显示器", c)
+    c = re.sub(r"(?<=[切换接调]到)(?:几|鸡|耳鸡|二机)(?=$|[，。,.！!吧])", "耳机", c)
+    c = re.sub(r"(?<=[切换接调]到)音效(?=$|[，。,.！!吧])", "音箱", c)
+    if "输出" not in c:
+        c = re.sub(r"处处|出处|出书|书出|输处|舒出", "输出", c)
+    return re.sub(r"[挑掉](?=[为成到])", "调", c)
+
+
+def output_order(comment: str) -> str:
+    """The kind of device the sound is to come out of, if the words are a plain order for that: done without asking
+    the AI, since a small model only jokes about it. Everything less plain is left to the AI."""
+    c = re.sub(r"能不能|可不可以|行不行|好不好", "", comment or "")
+    if not _SOUND.search(c) or _NO.search(c) or _ASKING.search(c):
+        return ""
+    for rx in _OUTPUT_ORDERS:
+        m = rx.search(c)
+        if m:
+            return _DEVICES[m.group(1)]
+    return ""
+
+
 def only_system(comment: str) -> bool:
     """So plainly about the computer that no screenshot is needed for it."""
     c = comment or ""
@@ -244,6 +281,30 @@ SYSTEM_PROMPT = """【你能帮主人操作这台电脑】
 - 主人说关掉网页、标签页，用 tab_close，只关这一页；只有明说关掉窗口、关掉整个软件时才用 window_close。
 - 视频网页里的暂停、静音、全屏，前面写了可以 [CLICK] 就用 [CLICK]；放歌软件的暂停和切歌用 media 开头的。
 - 主人在打游戏时也可以做清单里的事，这不算替主人操作游戏。"""
+
+
+# For a small model on this computer: asked by itself, before she answers. With all of the above among everything else,
+# it joked about 「锁屏」 or 「打开任务管理器」 and did nothing.
+ORDER_PROMPT = """判断主人这句话是不是在让你操作电脑，是的话选出要做的事。只输出一行，不要解释。
+是：输出 [SYS: 代号]，一次最多三个；音量和亮度带数字，例如 [SYS: volume_set=30] 是调到 30，[SYS: volume_down=10] 是再小 10；切换声音输出是 [SYS: audio_output=设备名]，名字照抄名单。
+“所有窗口都最小化”是 [SYS: show_desktop]。
+不是（闲聊、提问、抱怨、问怎么做、嫌你自己说话大声、只是提到这些词、主人说不要、清单里没有）：输出 [NONE]。
+清单：
+{menu}
+{status}"""
+_NO_ORDER = re.compile(r"怎么|如何|为什么|为啥|你(?:自己)?(?:说话|的?声音|太吵)")
+
+
+def may_order(comment: str) -> bool:
+    return not _NO_ORDER.search(comment or "")
+
+
+def ordered_prompt(doing: str, status: str) -> str:
+    """What she is told instead of the list, once it is settled what is being done (doing: "" for nothing)."""
+    if doing:
+        return f"【你正在替主人操作电脑】\n马上要做：{doing}。说一声你去弄了，一句话就好；这时还没有做完，不要说已经好了。"
+    return (f"【电脑现在的状态】\n{status}\n- 主人这句话没有让你操作电脑，或者那件事你做不到：直接回话，不要说你去弄、已经弄好了。"
+            "关机、重启、睡眠、注销、删除文件你都不做，要主人自己来。")
 
 
 def system_prompt(menu: str, status: str) -> str:

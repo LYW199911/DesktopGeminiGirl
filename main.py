@@ -1190,6 +1190,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         return True
 
     def handle_user_reply(self, user_comment: str, context: dict = None):
+        user_comment = desktop_want.heard(user_comment)
         if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
             return
         if live_of(self) and self.live.say(user_comment):
@@ -1233,6 +1234,13 @@ class DesktopPetController(QObject, VoiceInputMixin):
         def worker():
             try:
                 image_b64 = shot = desk = None
+                to = desktop_want.output_order(user_comment) if may_system else ""
+                if to:
+                    text = system_actions.answer_output(to)
+                    if seq == self._analyze_seq:
+                        self._system_for = {"comment": user_comment, "window": info}
+                        self.critique_ready.emit(text)
+                    return
                 if may_open:
                     items = desktop_items.worth_telling(desktop_items.scan(self.activity.blocklist()),
                                                         f"{user_comment} {want.what if want else ''}", whole_desktop)

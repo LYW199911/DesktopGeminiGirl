@@ -79,7 +79,7 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
 
 _WHISPER_MODEL = None
 # What it has "heard" before: makes it write simplified characters, and 提醒 instead of words that sound like it
-_CHINESE = {"language": "zh", "initial_prompt": "以下是普通话的句子，用简体中文。五分钟后提醒我喝水。明天早上八点叫我起床。"}
+_CHINESE = {"language": "zh", "initial_prompt": "以下是普通话的句子，用简体中文。五分钟后提醒我喝水。明天早上八点叫我起床。把声音输出切到显示器。"}
 
 
 def transcribe_pcm_local(pcm_data: bytes, language: str = "zh") -> str:

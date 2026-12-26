@@ -874,7 +874,46 @@ class GeminiCritiqueEngine:
 
     def _reply_prompt(self) -> str:
         on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
-        return quick_reply.PROMPT if on else ""
+        return quick_reply.PROMPT if on and not self.at_home() else ""
+
+    def at_home(self) -> bool:
+        return self.provider == "openai_compatible" and is_local_url(self.custom_url)
+
+    def _ask_small(self, system: str, words: str, temperature: float) -> str:
+        """One short question to a model on this computer; "" if it does not answer."""
+        payload = {"model": self.model, "temperature": temperature, "max_tokens": 80, "reasoning_effort": "none",
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": words}]}
+        try:
+            r = chat_api.post(chat_api.base(self.custom_url) + "/chat/completions", payload,
+                              {"Authorization": f"Bearer {self.api_key}"}, (3, 8), local=True)
+            return (r.json()["choices"][0]["message"].get("content") or "") if r.status_code == 200 else ""
+        except (requests.exceptions.RequestException, ValueError, LookupError, TypeError, AttributeError):
+            return ""
+
+    def _orders(self, comment: str, menu: str, status: str) -> tuple:
+        """(the tags for what the user wants done to the computer, what she is told about it). Only a model on this
+        computer is asked beforehand; the others get the whole list and decide while they answer."""
+        if not self.at_home() or not menu:
+            return "", desktop_want.system_prompt(menu, status)
+        said = self._ask_small(desktop_want.ORDER_PROMPT.format(menu=menu, status=status), f"主人说：{comment}", 0) \
+            if desktop_want.may_order(comment) else "[NONE]"
+        if not said:
+            return "", desktop_want.system_prompt(menu, status)
+        from perception import system_actions
+        todo = system_actions.pick(desktop_want.parse_tags(said)[1].get("sys"))
+        tags = "".join(f"[SYS: {k}]" if n is None else f"[SYS: {k}={n}]" for k, n in todo)
+        return tags, desktop_want.ordered_prompt("，".join(system_actions.title(k, n) for k, n in todo), status)
+
+    def _with_replies(self, text: str, comment: str = "") -> str:
+        """A model on this computer is asked for the quick replies by themselves: better ones, for less than a second."""
+        on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
+        line = re.sub(r"\[[^\]]*\]|【[^】]*】", "", text or "").strip()
+        if not on or not line or not self.at_home() or quick_reply.parse_replies(text)[1]:
+            return text
+        said = self._ask_small(relationship.reword(quick_reply.OWN_PROMPT, self.config_mgr.get),
+                               (f"（主人刚才说：{comment}）\n" if comment else "") + line, 1.0)
+        replies = quick_reply.parse_replies(said)[1]
+        return f"{quick_reply.strip_replies(text)} [REPLIES: {'|'.join(replies)}]" if replies else text
 
     def generate_idle_thought(self, ctx: dict) -> str:
         """Her own free time: a cheap text-only call deciding what she wants to do next."""
@@ -1024,7 +1063,7 @@ class GeminiCritiqueEngine:
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return text
+        return self._with_replies(text)
 
     def generate_interactive_reply(
         self,
@@ -1064,6 +1103,7 @@ class GeminiCritiqueEngine:
         sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64))
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         recent = speech_style.pet_lines(self.context_memory.history)
+        orders, about_system = self._orders(user_comment, *system) if system else ("", "")
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
             user_comment=user_comment,
@@ -1076,7 +1116,7 @@ class GeminiCritiqueEngine:
                 self._watching_prompt(window_title),
                 desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
                 desktop_want.desktop_prompt(desktop, want),
-                desktop_want.system_prompt(*system) if system else "",
+                about_system,
                 timers.TAG_PROMPT if timers.maybe(user_comment) else "",
                 desktop_want.HONEST_PROMPT,
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
@@ -1088,6 +1128,8 @@ class GeminiCritiqueEngine:
 
         if self.provider == "openai_compatible":
             text = self._call_openai_compatible(sys_prompt, user_prompt, image_b64, pet_name)
+            if orders and not speech_style.is_failure(text):
+                text = f"{text} {orders}"
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
@@ -1108,7 +1150,7 @@ class GeminiCritiqueEngine:
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return text
+        return self._with_replies(text, user_comment)
 
     def _quick(self) -> bool:
         return bool(self.config_mgr.get("antigravity_quick", True))

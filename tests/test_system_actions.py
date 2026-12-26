@@ -67,6 +67,18 @@ class Words(unittest.TestCase):
         for s in ("音量大一点", "打开蓝牙", "屏幕亮一点", "晚安"):
             self.assertFalse(dw.about_output(s), s)
 
+    def test_plain_orders_for_the_sound(self):
+        for words, to in {
+                "到我把声音的处处挑为醒时期。": "显示器", "声音输出书条危险时期。": "显示器", "声音的输出调整危险时期。": "显示器",
+                "使用电脑显示器作为声音出书。": "显示器", "音量输出调为显示器": "显示器", "把声音切到耳机": "耳机", "声音换回音箱": "扬声器",
+                "使用电脑解释器作为声音输出": "显示器", "把声音切到几。": "耳机", "声音换到音效。": "扬声器", "声音输出掉为显示器": "显示器",
+                "能不能把声音输出换成电视": "电视", "用耳机播放声音": "耳机", "声音从耳机切到显示器": "显示器",
+                "不要把声音切到显示器": "", "怎么把声音切到显示器": "", "声音切到显示器了吗": "", "用耳机声音太小了": "",
+                "声音调到和耳机一样大": "", "把音量调到30": "", "换到显示器那个窗口": "", "显示器的声音好小": "", "把耳机声音调到50": ""}.items():
+            with self.subTest(words):
+                self.assertEqual(dw.output_order(dw.heard(words)), to)
+        self.assertEqual(dw.heard("现在是危险时期，挑到出处了"), "现在是危险时期，挑到出处了")
+
     def test_tags(self):
         text, tags = dw.parse_tags("去啦喵！[SYS: volume_set=30] 【SYS：bluetooth_on】")
         self.assertEqual((text, sa.pick(tags["sys"])), ("去啦喵！", [("volume_set", 30), ("bluetooth_on", None)]))
@@ -116,6 +128,17 @@ class Doing(unittest.TestCase):
             with mock.patch.object(sa, "outputs", return_value=out("G43")):
                 self.assertEqual(self.run_it("audio_output", "耳机"), "")
             use.assert_not_called()                                 # it is in use already
+
+    def test_answers_a_plain_order_for_the_sound(self):
+        phones, screen = sa.Output("G435 (Wireless)", "耳机", "a", True), sa.Output("DELL (NVIDIA)", "显示器或电视", "b", False)
+        cable, second = sa.Output("CABLE (VB)", "虚拟声卡", "d", False), sa.Output("LG (NVIDIA)", "显示器或电视", "c", False)
+        for found, kind, want in (([phones, screen, cable], "显示器", "[SYS: audio_output=DELL (NVIDIA)]"), ([phones, screen], "耳机", "现在就是"),
+                                  ([phones, cable], "显示器", "没看到"), ([phones, screen, second], "显示器", "2 个")):
+            with mock.patch.object(sa, "outputs", return_value=found):
+                text = sa.answer_output(kind)
+            self.assertIn(want, text)
+            self.assertEqual("[SYS" in want, "[SYS" in text)
+        self.assertEqual(sa.pick(dw.parse_tags("[SYS: audio_output=DELL (NVIDIA)]")[1]["sys"]), [("audio_output", "DELL (NVIDIA)")])
 
     def test_radio_says_what_happened(self):
         for got, said in (("On", ""), ("none", "没有找到"), ("Off", "没有切换成功")):
