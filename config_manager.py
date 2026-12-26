@@ -33,6 +33,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "tencent_secret_id": "",
     "tencent_secret_key": "",
     "asr_provider": "tencent",
+    "models_by_provider": {},          # the model last used with each provider or address
     "lm_studio_autoload": False,       # LM Studio's server and her model at the start of the pet
     "asr_language": "zh",              # "zh": Chinese only, in simplified characters; "auto": whatever is spoken
     "voice_hotkey": "Ctrl+F1",

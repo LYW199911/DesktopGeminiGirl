@@ -108,6 +108,8 @@ class SettingsWindow(QMainWindow):
         self._dev_disclaimer_accepted = False
         self._as_loaded = {}
         self._starts_as_loaded = ()
+        self._is_loading = False
+        self._models, self._place = {}, ""      # the model last used with each provider or address; the one shown
         self._asking = False
 
         self.setWindowTitle(f"哈Gemi · 设置中心 {VERSION}")
@@ -208,7 +210,7 @@ class SettingsWindow(QMainWindow):
         self.row_api_url = c.row("接口地址", self.input_api_url)
         self.row_api_known = c.row("常用地址", button("OpenAI 官方", self._use_openai), button("本机 LM Studio", self._use_lm_studio),
                                    button("本机 Ollama", self._use_ollama), hint="Key 要和地址是同一家的，本机的不用填。")
-        self.input_api_url.textChanged.connect(lambda _t: self._sync_lm_studio())
+        self.input_api_url.textChanged.connect(lambda _t: self._on_address_changed())
 
         self.input_vertex_project = QLineEdit()
         self.input_vertex_project.setPlaceholderText("留空时从密钥文件或 gcloud 读取")
@@ -644,6 +646,7 @@ class SettingsWindow(QMainWindow):
         self.combo_vertex_loc.setCurrentText(cfg.get("vertex_location", "global"))
         self.input_vertex_creds.setText(cfg.get("vertex_credentials_file", ""))
         self._on_provider_changed()
+        self._models, self._place = dict(cfg.get("models_by_provider") or {}), self._model_place()
         if self.input_key.isEnabled():          # with Antigravity it shows a status in clear text
             self.input_key.setText(cfg.get("api_key", ""))
         self.combo_model.setCurrentText(cfg.get("model", "gemini-3.8-flash"))
@@ -767,6 +770,7 @@ class SettingsWindow(QMainWindow):
             "antigravity_cli_path": self.input_agy_path.text().strip(),
             "antigravity_quick": self.chk_agy_quick.isChecked(),
             "model": self.combo_model.currentText().strip(),
+            "models_by_provider": {**self._models, self._model_place(): self.combo_model.currentText().strip()},
             "lm_studio_autoload": self.lms.chk_auto.isChecked(),
             "token_price_mode": self.combo_price_mode.currentData(),
             "token_custom_input_price": price(self.input_price_in, "token_custom_input_price"),
@@ -835,7 +839,8 @@ class SettingsWindow(QMainWindow):
         return self.chk_autostart.isChecked(), self.chk_with_antigravity.isChecked()
 
     def _changed(self) -> dict:
-        return {k: v for k, v in self._values().items() if k not in self._as_loaded or self._as_loaded[k] != v}
+        changed = {k: v for k, v in self._values().items() if k not in self._as_loaded or self._as_loaded[k] != v}
+        return {} if set(changed) == {"models_by_provider"} else changed        # (only looked at another provider)
 
     def may_close(self) -> bool:
         """Asks what to do with changes not saved yet; False: the user wants to go on here."""
@@ -1254,14 +1259,27 @@ class SettingsWindow(QMainWindow):
                 except Exception:
                     pass
 
+    def _model_place(self) -> str:
+        """Where the model on the page belongs: each provider has its own names, and so has each address."""
+        prov = self.combo_provider.currentData()
+        return chat_api.base(self.input_api_url.text().strip()) if prov == "openai_compatible" else prov
+
+    def _use_address(self, url: str, model: str = ""):
+        self._models[self._place] = self.combo_model.currentText().strip()
+        self.input_api_url.setText(url)
+        self.combo_model.setCurrentText(self._models.get(self._place) or model)
+
     def _use_openai(self):
-        self.input_api_url.setText(chat_api.OPENAI_URL)
-        self.combo_model.setCurrentText(chat_api.OPENAI_MODEL)
+        self._use_address(chat_api.OPENAI_URL, chat_api.OPENAI_MODEL)
 
     def _use_lm_studio(self):
-        self.input_api_url.setText(lm_studio.URL)
-        self.combo_model.setCurrentText("")
+        self._use_address(lm_studio.URL)
         self._refresh_models_async(silent=True)
+
+    def _on_address_changed(self):
+        if not self._is_loading and self.combo_provider.currentData() == "openai_compatible":
+            self._place = self._model_place()
+        self._sync_lm_studio()
 
     def _sync_lm_studio(self):
         on = self.combo_provider.currentData() == "openai_compatible" and lm_studio.is_here(self.input_api_url.text().strip())
@@ -1270,13 +1288,15 @@ class SettingsWindow(QMainWindow):
             self.lms.look()
 
     def _use_ollama(self):
-        self.input_api_url.setText("http://localhost:11434/v1")
-        self.combo_model.setCurrentText("")
+        self._use_address("http://localhost:11434/v1")
         self._refresh_models_async()
 
     def _on_provider_changed(self):
         prov = self.combo_provider.currentData()
         curr_text = self.combo_model.currentText()
+        if not self._is_loading:
+            self._models[self._place] = curr_text.strip()
+            self._place = self._model_place()
         self.combo_model.clear()
 
         is_vertex = (prov == "vertex")
@@ -1368,6 +1388,13 @@ class SettingsWindow(QMainWindow):
                 self.combo_model.setCurrentText(curr_text)
             else:
                 self.combo_model.setCurrentIndex(0)
+
+        if not self._is_loading:                # the one used here before, not the name from the provider just left
+            from brain.gemini_client import is_local_url
+            if self._models.get(self._place):
+                self.combo_model.setCurrentText(self._models[self._place])
+            elif curr_text not in items and not is_agy:
+                self.combo_model.setCurrentText("" if is_openai and is_local_url(self._place) else items[0])
 
     def _on_persona_preset_changed(self, text: str):
         self._update_persona_desc(text)

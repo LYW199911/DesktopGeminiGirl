@@ -99,7 +99,7 @@ class Page(unittest.TestCase):
         may_go_together = [{"walk_enabled", "wandering_enabled"}, {"jetpack_fly_enabled", "wandering_enabled"},
                            {"window_interaction_enabled", "window_carry_enabled"}, {"pet_mode", "dynamic_idle_style"},
                            {"enable_pet_sprite", "enable_bubble", "enable_tts"},
-                           {"persona_style", "catchphrases"}, {"api_provider", "model"}]
+                           {"persona_style", "catchphrases"}, {"api_provider", "model", "models_by_provider"}]
         # These have a file or nothing of their own behind them
         others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope"}
         seen = set()
@@ -272,6 +272,35 @@ class Page(unittest.TestCase):
         self.assertFalse(close(2))
         w.hide()
         self.assertTrue(w.may_close())
+
+    def test_each_provider_keeps_its_model(self):
+        w = self.window(api_provider="antigravity", model="gemini-helium-low")
+        go = lambda p: w.combo_provider.setCurrentIndex(w.combo_provider.findData(p))
+        name = lambda: w.combo_model.currentText()
+        self.assertEqual(name(), "gemini-helium-low")
+        go("openai_compatible")
+        self.assertEqual(name(), "google/gemini-3.8-flash")
+        w._use_lm_studio()
+        self.assertEqual(name(), "")
+        w.combo_model.setCurrentText("gemma")
+        w._use_openai()
+        w._use_lm_studio()
+        self.assertEqual(name(), "gemma")
+        w.save_and_apply()
+        w = self.window(**self.disk())                  # the pet is started again
+        self.assertEqual(name(), "gemma")
+        go("antigravity")
+        self.assertEqual(name(), "gemini-helium-low")
+        w.save_and_apply()
+        self.assertEqual(self.disk()["model"], "gemini-helium-low")
+        w = self.window(**self.disk())
+        self.assertEqual(name(), "gemini-helium-low")
+        go("gemini")
+        self.assertEqual(name(), "gemini-3.8-flash")
+        go("antigravity")
+        self.assertEqual((name(), w._changed()), ("gemini-helium-low", {}))
+        go("openai_compatible")
+        self.assertEqual(name(), "gemma")
 
     def test_lm_studio_rows(self):
         from ui import lm_studio_rows as rows
