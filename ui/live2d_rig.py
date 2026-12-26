@@ -47,6 +47,7 @@ SIDE_LEG_LEN = 350.0
 # The side reference is drawn with a faint blush; the side face keeps it at this level.
 SIDE_BLUSH_BASE = 0.45
 # Sitting (side pack), fully seated joint angles (deg, + = clockwise), skirt squash and
+#   hair: how far the long hair hangs from straight down (+: toward her back),
 #   drop: how far (canvas px) the hips sink, so her seat lands on the sit line,
 #   line: how far the sit line (the window edge or floor) is above FEET_Y once seated.
 # "edge": on a window's top or bottom edge, seat on the edge, lower legs dangling and swinging.
@@ -54,11 +55,11 @@ SIDE_BLUSH_BASE = 0.45
 SIT_STYLES = {
     "edge": {"lean": -4.0, "thigh": -90.0, "far_thigh": 4.0, "knee": 92.0, "swing": 17.0, "foot": -6.0,
              "head": 3.0, "arm_n": 12.0, "fore_n": -14.0, "hand_n": 40.0, "arm_f": 26.0, "fore_f": -10.0,
-             "hand_f": 30.0, "tail": -44.0, "skirt": -38.0, "skirt_sy": 0.75, "hair": 3.0,
+             "hand_f": 30.0, "tail": -44.0, "skirt": -38.0, "skirt_sy": 0.75, "hair": -2.0,
              "drop": 166.0, "line": 134.0},
     "floor": {"lean": -9.0, "thigh": -90.0, "far_thigh": 3.0, "knee": 0.0, "swing": 0.0, "foot": 0.0,
               "head": 2.0, "arm_n": 28.0, "fore_n": -6.0, "hand_n": 45.0, "arm_f": 36.0, "fore_f": -6.0,
-              "hand_f": 40.0, "tail": 52.0, "skirt": -44.0, "skirt_sy": 0.7, "hair": 4.0,
+              "hand_f": 40.0, "tail": 52.0, "skirt": -44.0, "skirt_sy": 0.7, "hair": -2.0,
               "drop": 306.0, "line": 0.0},
 }
 # On the floor with her whole body below the neck swapped for a drawn one once she is down:
@@ -1504,8 +1505,9 @@ class HagemiRig:
         twitch = 0.0
         if self._ear_twitch_t >= 0:
             self._ear_twitch_t += dt
-            twitch = math.sin(min(1.0, self._ear_twitch_t / 0.22) * math.pi)
-            if self._ear_twitch_t > 0.22:
+            length = 0.6 if pz.get("sit") else 0.22         # seated she is calm: a slower, smaller one
+            twitch = math.sin(min(1.0, self._ear_twitch_t / length) * math.pi) * (0.4 if pz.get("sit") else 1.0)
+            if self._ear_twitch_t > length:
                 self._ear_twitch_t = -1.0
                 self._next_twitch = random.uniform(4.0, 9.0)
 
@@ -1556,8 +1558,9 @@ class HagemiRig:
         self._tail_ph += dt * (2 * math.pi / 2.8) * pz["tail_freq"]
         self.tail.step(pz["tail_amp"] * (7.0 * math.sin(self._tail_ph) + 3.0 * math.sin(t * 1.1 + 0.6)), dt)
         ear_base = pat_amt * 14.0 + pz["ear"]
-        walk_ear_n = 5.5 * math.sin(2.0 * self._walk_ph - 0.55) if pz["side"] else 0.0
-        walk_ear_f = 4.5 * math.sin(2.0 * self._walk_ph - 0.85) if pz["side"] else 0.0
+        walks = pz["side"] and pz.get("sit") is None        # (seated she is seen from the side as well)
+        walk_ear_n = 5.5 * math.sin(2.0 * self._walk_ph - 0.55) if walks else 0.0
+        walk_ear_f = 4.5 * math.sin(2.0 * self._walk_ph - 0.85) if walks else 0.0
         self.ear_l.step(ear_base + walk_ear_n + (12.0 * twitch if self._ear_side > 0 else 0.0), dt)
         self.ear_r.step(-ear_base - walk_ear_f - (12.0 * twitch if self._ear_side < 0 else 0.0), dt)
         # v2: side locks swing a little out of phase; tail segments follow the root with a lag
@@ -2239,7 +2242,8 @@ class HagemiRig:
             t2 = _about(*j["tail_2"], rot=(-8.0 + 6.0 * flick) * k - self.tail2.x * 0.5) * t1
             t3 = _about(*j["tail_3"], rot=(-14.0 + 12.0 * flick) * k - self.tail3.x * 0.6) * t2
             skirt = _about(455.0, 690.0, rot=P["skirt"] * k + 0.5 * self.skirt.x, sy=1.0 - (1.0 - P["skirt_sy"]) * k) * pelvis
-            back_hair_rot = P["hair"] * k + self.hair.x * 0.45
+            # Her hair hangs down by its weight, however far the head is bent over
+            back_hair_rot = (P["hair"] - P["head"] - LAP_HEAD * self._down - 0.65 * P["lean"]) * k + self.hair.x * 0.45
             ahoge_rot = self.ahoge.x
             ear_n_rot = self.ear_l.x
             ear_f_rot = self.ear_r.x
