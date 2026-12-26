@@ -205,6 +205,19 @@ class Session(unittest.TestCase):
         self.assertEqual(srv.connections, 4)
         self.assertNotIn("ready", self.kinds())
 
+    def test_a_reason_lost_on_the_way_is_heard_at_the_next_try(self):
+        """The line goes dead before the server's words arrive: she connects again, is told, and stops."""
+        async def setup(server, ws, n):
+            if n > 1:
+                await ws.close(code=1011, message=b"You exceeded your current quota")
+                return True
+        srv = self.server(on_setup=setup)
+        self.session(srv)
+        self.expect("ready")
+        srv.cut()
+        self.assertEqual(self.closed()[0], "quota")
+        self.assertEqual(srv.connections, 2)
+
     def test_what_cannot_get_better_is_not_tried_again(self):
         for code, reason, want in ((1007, b"API key not valid. Please pass a valid API key.", "key"),
                                    (1011, b"You exceeded your current quota", "quota"),

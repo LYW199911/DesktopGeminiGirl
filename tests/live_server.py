@@ -91,7 +91,13 @@ class FakeLive:
         asyncio.run_coroutine_threadsafe(self.send(self.sockets[index], message), self.loop).result(5)
 
     def hang_up(self, code=1011, reason=b"", index=-1):
-        asyncio.run_coroutine_threadsafe(self.sockets[index].close(code=code, message=reason), self.loop).result(5)
+        """Says why, and lets the other side hang up. (ws.close() would cut the line in the same moment while
+        _serve is reading; what the other side is just sending then makes its system drop the reason.)"""
+        asyncio.run_coroutine_threadsafe(self.sockets[index]._writer.close(code, reason), self.loop).result(5)
+
+    def cut(self, index=-1):
+        """The line is dead without a word."""
+        self.loop.call_soon_threadsafe(self.sockets[index]._req.transport.abort)
 
     def inputs(self, kind=None, connection=None):
         """The realtimeInput messages, e.g. inputs("video")."""
