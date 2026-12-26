@@ -34,6 +34,29 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
 _verbatim = threading.local()       # .on: this thread asks for code, which must come back as it was written
 
 
+def is_local_url(url: str) -> bool:
+    """A model server on this computer (Ollama, LM Studio, …): most of them know no key."""
+    from urllib.parse import urlsplit
+    try:
+        return (urlsplit(url if "//" in url else "//" + url).hostname or "") in ("localhost", "127.0.0.1", "::1")
+    except ValueError:
+        return False
+
+
+def _once(text: str, endless: bool = False) -> str:
+    """Up to where it begins to say the same again: small models can go round in circles. endless: it was cut off."""
+    second = re.match(r"((?:\s*\[[a-z_]+\])*[^\[]*\w.*?)\s*\[[a-z_]+\]", text, flags=re.S)
+    if second:                                  # a second feeling begins a second line: only the first is hers
+        text = second.group(1) + "".join(re.findall(r"\s*\[REPLIES[^\]]*\]", text[second.end():])[-1:])
+    parts, said = re.split(r"(?<=[。！？!?~\n])", text), set()
+    for i, part in enumerate(parts):
+        words = re.sub(r"\W", "", part)
+        if len(words) >= 5 and words in said:
+            return "".join(parts[:i]).strip()
+        said.add(words)
+    return "".join(parts[:2]).strip()[:120] if endless else text
+
+
 def _tidy(text: str) -> str:
     """Her line without quotation marks around or in it."""
     if getattr(_verbatim, "on", False):
@@ -592,7 +615,10 @@ class GeminiCritiqueEngine:
 
     @property
     def api_key(self) -> str:
-        return self.config_mgr.get("api_key", "").strip()
+        key = self.config_mgr.get("api_key", "").strip()
+        if not key and str(self.config_mgr.get("api_provider", "")).strip().lower() == "openai_compatible" and is_local_url(self.custom_url):
+            return "local"
+        return key
 
     @property
     def model(self) -> str:
@@ -653,8 +679,9 @@ class GeminiCritiqueEngine:
             test_prov = "vertex"
 
         if test_prov == "openai_compatible":
-            if not test_key:
+            if not test_key and not is_local_url(test_url):
                 return False, "API Key 不能为空！"
+            test_key = test_key or "local"
             base = test_url.rstrip("/")
             endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
             headers = {
@@ -1311,14 +1338,32 @@ class GeminiCritiqueEngine:
             "max_tokens": 4000 if getattr(_verbatim, "on", False) else 1500
         }
 
+        local = is_local_url(self.custom_url)
+        small = local and not getattr(_verbatim, "on", False)
+        if small:                               # a small model may never come to an end by itself
+            payload["max_tokens"] = 300       # (her lines take about 100)
+            payload["reasoning_effort"] = "none"        # thinking aloud would use all of that up before she says a word
+
         try:
             resp = requests.post(endpoint, json=payload, headers=headers, timeout=(10, self.timeout))
+            for _ in range(2):
+                if not local or resp.status_code not in (400, 415, 422, 500):
+                    break
+                picture = messages[1]["content"] is user_content and bool(image_b64)
+                if "reasoning_effort" in payload and (not picture or re.search(r"reasoning|thinking", resp.text)):
+                    del payload["reasoning_effort"]             # a server that does not know it
+                elif picture:
+                    messages[1]["content"] = user_prompt        # a model that cannot see: it answers to the words alone
+                else:
+                    break
+                resp = requests.post(endpoint, json=payload, headers=headers, timeout=(10, self.timeout))
             if resp.status_code == 200:
                 result = resp.json()
                 choices = result.get("choices", [])
                 if choices:
                     text = ((choices[0].get("message") or {}).get("content") or "").strip()
-                    text = _tidy(text)
+                    text = _tidy(re.sub(r"^.*</think>|^\s*<think>.*", "", text, flags=re.S))       # (some local models think aloud)
+                    text = _once(text, choices[0].get("finish_reason") == "length") if small else text
                     try:
                         from brain.token_tracker import TokenTracker
                         u = result.get("usage", {})

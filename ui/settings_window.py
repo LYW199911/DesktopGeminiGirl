@@ -202,7 +202,8 @@ class SettingsWindow(QMainWindow):
         c.row("用哪家的 AI", self.combo_provider)
         self.input_api_url = QLineEdit()
         self.input_api_url.setPlaceholderText("https://openrouter.ai/api/v1 或中转站地址")
-        self.row_api_url = c.row("接口地址", self.input_api_url)
+        self.row_api_url = c.row("接口地址", self.input_api_url, button("用本机 Ollama", self._use_ollama),
+                                 hint="本机的模型不用填 Key。LM Studio 填 http://localhost:1234/v1。")
 
         self.input_vertex_project = QLineEdit()
         self.input_vertex_project.setPlaceholderText("留空时从密钥文件或 gcloud 读取")
@@ -1192,6 +1193,11 @@ class SettingsWindow(QMainWindow):
                 except Exception:
                     pass
 
+    def _use_ollama(self):
+        self.input_api_url.setText("http://localhost:11434/v1")
+        self.combo_model.setCurrentText("")
+        self._refresh_models_async()
+
     def _on_provider_changed(self):
         prov = self.combo_provider.currentData()
         curr_text = self.combo_model.currentText()
@@ -1315,6 +1321,10 @@ class SettingsWindow(QMainWindow):
                 QMessageBox.information(self, "刷新模型", "这种接口没法在线拉取模型列表，下拉框里只是几个常用的名字。\n要用别的模型，直接在框里输入名称就行。")
             return
         agy_path = self.input_agy_path.text().strip()
+        from brain.gemini_client import is_local_url
+        at_home = prov == "openai_compatible" and is_local_url(base_url)
+        if at_home:
+            key = self.input_key.text().strip() or "local"
         if prov != "antigravity" and not key:
             if not silent:
                 QMessageBox.warning(self, "刷新模型", "请先填写 API Key 再刷新模型列表。")
@@ -1385,7 +1395,9 @@ class SettingsWindow(QMainWindow):
             return                              # the user has moved on to another provider meanwhile
         if err:
             if not silent:
-                QMessageBox.warning(self, "刷新失败", f"拉取模型列表失败：{err}")
+                from brain.gemini_client import is_local_url
+                hint = "\n\n这是本机的地址：请先打开 Ollama 或 LM Studio，再刷新一次。" if prov == "openai_compatible" and is_local_url(self.input_api_url.text().strip()) else ""
+                QMessageBox.warning(self, "刷新失败", f"拉取模型列表失败：{err}{hint}")
             return
         if not models:
             if not silent:
@@ -1481,10 +1493,11 @@ class SettingsWindow(QMainWindow):
         vertex_proj = self.input_vertex_project.text().strip()
         vertex_creds = self.input_vertex_creds.text().strip()
 
+        from brain.gemini_client import is_local_url
         if prov == "antigravity":
             # Antigravity uses local credentials
             pass
-        elif prov != "vertex" and not key:
+        elif prov != "vertex" and not key and not (prov == "openai_compatible" and is_local_url(custom_url)):
             QMessageBox.warning(self, "提示", "请先填入 API Key！")
             return
         elif prov == "vertex" and not key and not vertex_creds:
