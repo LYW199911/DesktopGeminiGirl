@@ -101,6 +101,58 @@ LINES: Dict[str, Tuple[str, ...]] = {
         "[touched] 今天也辛苦啦，好梦，本喵守着你。",
         "[sleepy] 嗯……那本喵关灯啦，晚安。",
     ),
+    # Timers the user has asked for (brain/timers.py). {when}: when and what for; {what}: what for
+    "timer_set": (
+        "[confident] 记下啦：{when}，本喵准时叫你。",
+        "[happy] 没问题，{when}，包在本喵身上喵~",
+        "[happy] 好哒，{when}，本喵盯着表呢。",
+    ),
+    "timer_ring": (
+        "[excited] 叮叮叮！时间到，该{what}啦！",
+        "[excited] 主人，到点啦，该{what}咯，快去快去。",
+        "[happy] 本喵准时来报到：该{what}啦喵！",
+    ),
+    "timer_ring_plain": (
+        "[excited] 叮叮叮！时间到啦，本喵一秒都没耽误。",
+        "[excited] 主人，你定的时间到咯喵！",
+    ),
+    "timer_ok": (
+        "[happy] 好，那本喵收工啦。",
+        "[confident] 收到，任务完成喵。",
+    ),
+    "timer_ask_when": (
+        "[curious] 什么时候提醒你呀？比如跟本喵说「20分钟后提醒我」。",
+        "[curious] 还差个时间喵，说「下午3点提醒我」这样就行。",
+    ),
+    "timer_past": (
+        "[helpless] 这个时间已经过去啦，本喵又没有时光机，换一个嘛。",
+        "[curious] 那会儿已经过了喵，要不要换个晚一点的？",
+    ),
+    "timer_odd": (
+        "[guilty] 本喵只会记一次的和每天的，别的花样还没学会喵。",
+        "[helpless] 这个太复杂啦，说「每天早上8点提醒我」本喵就懂。",
+    ),
+    "timer_none": (
+        "[curious] 现在一个定时提醒都没有喵。",
+        "[happy] 空空的，想定的话说「20分钟后叫我」就行。",
+    ),
+    "timer_gone": (
+        "[happy] 好，已经取消啦：{when}。",
+        "[confident] 划掉了喵：{when}。",
+    ),
+    "timer_full": (
+        "[helpless] 本喵的小本子写满啦，先取消几个再定嘛。",
+    ),
+    # Claude Code, Codex and Antigravity. {who}: which of them; {span}: how long it has worked
+    "agent_done": (
+        "[excited] 主人，{who}干完活啦，忙了{span}，快去验收！",
+        "[happy] 叮，{who}收工了喵，这次花了{span}。",
+        "[confident] {who}忙完了，{span}，本喵全程监工，去看看吧。",
+    ),
+    "agent_ask": (
+        "[curious] 主人，{who}停下来问你话呢，快去回一下喵。",
+        "[idea] {who}在等你拿主意，别让它干等着呀。",
+    ),
     # Focus sessions. {n}: minutes; {span}: how long it really was
     "focus_start": (
         "[confident] 专注{n}分钟，开始！本喵坐旁边陪你，保证不吵喵。",

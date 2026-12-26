@@ -1,5 +1,7 @@
-"""设置中心 → 陪伴: the reminders and the weekly summary."""
+"""设置中心 → 陪伴: the reminders, working and music, and the weekly summary."""
 from __future__ import annotations
+
+import sys
 
 from PyQt6.QtWidgets import QLabel
 
@@ -40,7 +42,15 @@ class CompanionPage:
         self.controls["remind_quiet_from"].currentIndexChanged.connect(self._fit)
         c.row("安静时段", self.controls["remind_quiet_from"], QLabel("到"), self.controls["remind_quiet_to"],
               hint="这段时间里只提醒睡觉。")
-        c.note("玩游戏、全屏看视频或者不在电脑前时，她会等你忙完再说。提醒不用 AI，不花额度。")
+        c.row("定时提醒", QLabel("直接跟她说"), hint="打字或语音都行：「20分钟后叫我关火」「每天早上8点提醒我吃药」「有哪些提醒」「取消提醒」。")
+        c.note("玩游戏、全屏看视频或者不在电脑前时，她会等你忙完再说；你自己定的时间会准点叫。提醒不用 AI，不花额度。")
+        lay.addWidget(c)
+
+        c = Card("陪你干活、听歌")
+        c.row("陪着编程助手干活", self._add("agent_watch_enabled", Switch()),
+              hint="Claude Code、Codex 或 Antigravity 干活时她也打开小电脑，做完了或者有话问你时叫你。只看它们有没有在忙，不看内容，也不上传。")
+        row = c.row("跟着音乐摇摆", self._add("music_sway_enabled", Switch()), hint="电脑放歌时她会跟着节拍晃。声音只在本机算节拍，不保存。要用动态立绘。")
+        row.setVisible(sys.platform == "win32")
         lay.addWidget(c)
 
         c = Card("每周总结")

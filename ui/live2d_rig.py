@@ -604,6 +604,7 @@ class HagemiRig:
         self.viseme = "a"
         self._talk_prev = 0.0
         self.breath = 0.0
+        self.music = None                       # (how much, beats 0..2, s a beat): she sways with music
         self.sway = 0.0
         self.pat_amt = 0.0
         # actions
@@ -1535,6 +1536,14 @@ class HagemiRig:
         roll_target = 2.2 * self.sway + HEAD_TILT * self.hx + pz["tilt"] * (-1.0 if self.facing_left else 1.0)
         if self._pat_t >= 0:
             roll_target += pat_amt * 4.0 * math.sin(self._pat_t * 9.0)
+        if self.music and self.action == "idle":
+            k, turn, beat = self.music
+            w = math.pi / beat                  # her head is on a spring: it starts early to be there on the beat
+            lag, gain = math.atan2(self.roll.c * w, self.roll.k - w * w), self.roll.k / math.hypot(self.roll.c * w, self.roll.k - w * w)
+            side = math.cos(math.pi * turn)     # to one side on one beat, to the other on the next
+            roll_target += 6.0 * k * math.cos(math.pi * turn + lag) / max(0.4, gain)
+            pz["lean"] += 1.3 * k * side
+            pz["squash"] += 0.017 * k * (0.5 + 0.5 * math.cos(2 * math.pi * turn))
         if face:
             roll_target = 0.6 * self.sway + face.roll
             pz["lean"] += 0.18 * self.roll.x * (-1.0 if self.facing_left else 1.0)

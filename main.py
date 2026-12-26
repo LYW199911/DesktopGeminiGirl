@@ -56,7 +56,7 @@ from ui.screen_pointer_overlay import ScreenPointerOverlay
 from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
-from ui import code_idea_dialog
+from ui import click_through, code_idea_dialog
 from ui import companion
 from ui.live_watch import LiveWatch, live_of
 from ui.second_pet import SecondPetKeeper
@@ -181,6 +181,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
         self.tray.toggle_tts.connect(self.toggle_tts)
         self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
+        self.tray.toggle_click_through.connect(self.toggle_click_through)
         self.tray.quit_requested.connect(self.quit)
 
         # Settings window signals
@@ -262,6 +263,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.toggle_tts.connect(self.toggle_tts)
         pet.toggle_auto.connect(self.toggle_auto)
         pet.toggle_step_back.connect(self.toggle_step_back)
+        pet.toggle_click_through.connect(self.toggle_click_through)
+        if self._click_through:
+            click_through.apply(pet, True)
         pet.toggle_live_watch.connect(lambda: self.live.toggle())
         pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
         pet.quit_app.connect(self.quit)
@@ -1555,6 +1559,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.logger.info("全屏游戏时退到后台：" + ("开（不显示立绘和气泡，其他照常）" if on else "关"))
         self.pet.show_critique("好喵，你全屏打游戏时本喵就退到后台，退出全屏再回来~" if on else "那本喵就一直待在你前面喵~", duration_ms=5000)
 
+    _click_through = False        # not kept: after a start she can always be clicked
+
+    def toggle_click_through(self):
+        self._click_through = on = not self._click_through
+        click_through.apply(self.pet, on)
+        self.tray.act_through.setChecked(on)
+        self.logger.info("鼠标穿透：" + ("开（在右下角托盘图标的右键菜单里关）" if on else "关"))
+        self.pet.show_critique("好喵，现在点本喵会点到后面的东西。想恢复的话，右键右下角的托盘图标，再点一次「鼠标穿透」~" if on
+                               else "本喵又能被摸到啦喵~", duration_ms=9000 if on else 4000)
+
     def _watch_fullscreen_game(self):
         if not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
             return
@@ -1610,6 +1624,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         except Exception:
             pass
         self.second_pet.close()
+        self.companion.close()
         if self.pet:
             if hasattr(self.pet, "face_capture"):
                 self.pet.face_capture.stop()

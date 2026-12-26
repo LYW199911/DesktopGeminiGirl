@@ -150,6 +150,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
     toggle_step_back = pyqtSignal()
+    toggle_click_through = pyqtSignal()
     toggle_live_watch = pyqtSignal()
     toggle_lock_move = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
@@ -253,6 +254,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._drag_pos = QPoint()
         self.last_global_pos = QPoint()
         self.velocity_x = 0.0
+        self.music_beat = lambda: None          # set by ui/companion.py
+        self._music_k, self._music_turn, self._music_beat_s, self._note_wait = 0.0, 0.0, 0.5, 1.0
         self.tilt_angle = 0.0
         self.target_tilt = 0.0
         self.scale_y_ease = 1.0
@@ -2069,6 +2072,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self.scale_y_ease *= 1.0 - 0.10 * squash
             self.scale_x_ease *= 1.0 + 0.06 * squash
 
+        self._sway_to_music(dt)
+
         if not (getattr(self, "_is_peeking", False) or self.current_action_key in ("peek_enter", "peek", "peek_exit")):
             self.tilt_angle += (self.target_tilt - self.tilt_angle) * 0.22
 
@@ -2078,6 +2083,35 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._update_gaze()
         self._step_rig(dt)
         self.update()
+
+    def _sway_to_music(self, dt: float):
+        """Standing about while music plays she goes with its beat; the live drawing does it with head and body."""
+        now = time.perf_counter()
+        beat = self.music_beat() if self.current_action_key == "idle" and not self.is_dragging and not self._is_moving_nav() else None
+        if beat is not None and (now - beat.at > 3.0 or self.face_capture.on):
+            beat = None
+        self._music_k += ((1.0 if beat else 0.0) - self._music_k) * min(1.0, dt * 2.5)
+        if beat is not None:
+            self._music_turn = beat.count(now) % 2 + beat.phase(now)
+            self._music_beat_s = beat.period
+        elif self._music_k > 0.01:
+            self._music_turn = (self._music_turn + dt / self._music_beat_s) % 2.0
+        live = self._rig_active()
+        if self._rig is not None:
+            self._rig.music = (self._music_k, self._music_turn, self._music_beat_s) if live and self._music_k > 0.01 else None
+        if self._music_k <= 0.01:
+            return
+        if not live:
+            dip = self._music_k * (0.5 + 0.5 * math.cos(2 * math.pi * self._music_turn))        # lowest on the beat
+            self.scale_y_ease *= 1.0 - 0.022 * dip
+            self.scale_x_ease *= 1.0 + 0.012 * dip
+            self.target_tilt = 2.2 * self._music_k * math.cos(math.pi * self._music_turn)
+        self._note_wait -= dt
+        if self._note_wait <= 0 and beat is not None:
+            self._note_wait = random.uniform(2.5, 5.0)
+            p = FloatingParticle(self.width() * random.choice((0.3, 0.7)), self.height() * 0.3)
+            p.char, p.vy = random.choice("♪♫"), p.vy * 0.5
+            self.particles.append(p)
 
     def set_voice_listening(self, active: bool):
         self._is_voice_listening = bool(active)
@@ -2348,6 +2382,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
             a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
             switch_menu.addAction(a)
+        a = QAction("鼠标穿透（点不到她）", self)
+        a.triggered.connect(lambda _checked=False: self.toggle_click_through.emit())
+        switch_menu.addAction(a)
         air_menu = switch_menu.addMenu("重力")
         for mode, title in MODE_TITLES.items():
             a = QAction(title, self)

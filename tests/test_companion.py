@@ -1,6 +1,7 @@
 """The reminders on their way to her bubble and back (ui/companion.py), and the page in the settings."""
 import os
 import sys
+import tempfile
 import time
 import unittest
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ try:
     from main import DesktopPetController
     from ui import companion as comp
     from ui.companion_page import CompanionPage
+    from perception import agent_watch as aw
 except ImportError:
     QObject, QApplication = object, None
     comp = CompanionPage = DesktopPetController = None
@@ -63,6 +65,11 @@ class Base(unittest.TestCase):
                   mock.patch.object(comp, "get_foreground_window_info", lambda: dict(self.info))):
             p.start()
             self.addCleanup(p.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = mock.patch.object(comp.app_paths, "TIMERS_FILE", os.path.join(tmp.name, "timers.json"))
+        p.start()
+        self.addCleanup(p.stop)
 
     def companion(self, **config):
         self.owner = Owner(**config)
@@ -77,6 +84,158 @@ class Base(unittest.TestCase):
             self.now += 5
             c.tick()
         return self.owner.shown
+
+
+class Timers(Base):
+    def test_from_the_order_to_the_ring(self):
+        c = self.companion(remind_water=False)
+        self.assertTrue(comp.takes_reply(self.owner, "20分钟后叫我关火"))
+        self.assertIn("关火", self.owner.shown[0][0])
+        self.assertEqual(len(self.run_for(c, 19.8)), 1)
+        shown = self.run_for(c, 0.4)
+        self.assertEqual((len(shown), shown[1][2]), (2, [c.HEARD, c.AGAIN]))
+        self.assertIn("该关火", shown[1][0])
+        self.assertTrue(comp.takes_reply(self.owner, c.AGAIN))
+        self.assertEqual(len(self.run_for(c, 9.8)), 3)
+        self.assertIn("关火", self.run_for(c, 0.4)[3][0])
+        self.assertTrue(comp.takes_reply(self.owner, "好了"))
+        self.assertEqual(len(self.run_for(c, 30)), 5)
+
+    def test_it_does_not_wait_for_a_game_or_a_focus_session(self):
+        c = self.companion(remind_water=False)
+        c.order("5分钟后叫我")
+        c.start_focus(25)
+        self.info.update(scene="game")
+        self.owner._game_hwnd = 7
+        self.owner.tray = mock.Mock()
+        self.run_for(c, 5.2)
+        self.assertEqual(self.owner.shown[-1][2], [c.HEARD, c.AGAIN])
+        self.owner.tray.showMessage.assert_called_once()        # she has stepped back: nobody sees her bubble
+
+    def test_it_wakes_her_and_lets_her_finish_a_sentence(self):
+        c = self.companion(remind_water=False)
+        c.order("5分钟后叫我")
+        self.owner._is_sleeping = True
+        self.owner.set_sleep_mode = lambda on: setattr(self.owner, "_is_sleeping", on)
+        self.owner.speaker.is_playing = lambda: True
+        self.run_for(c, 5.5)
+        self.assertFalse(self.owner._is_sleeping)
+        self.assertEqual(len(self.owner.shown), 1)
+        self.assertEqual(len(self.run_for(c, 0.7)), 2)          # but not for ever
+
+    def test_nobody_there(self):
+        c = self.companion(remind_water=False)
+        c.order("5分钟后叫我开会")
+        self.idle = 300.0
+        self.assertEqual(len(self.run_for(c, 30)), 2)
+        self.idle = 0.0
+        self.assertIn("叫过你", self.run_for(c, 0.2)[2][0])
+        self.assertEqual(len(self.run_for(c, 5)), 3)
+
+    def test_after_a_restart_she_says_what_was_missed(self):
+        self.companion(remind_water=False).order("5分钟后叫我开会")
+        self.now += 3600
+        c = self.companion(remind_water=False)
+        self.assertIn("本来是", self.run_for(c, 0.1)[0][0])
+
+    def test_looking_and_cancelling(self):
+        c = self.companion(remind_water=False)
+        said = lambda text: (comp.takes_reply(self.owner, text), self.owner.shown[-1][0] if self.owner.shown else "")
+        self.assertTrue(said("有哪些提醒")[0])
+        said("5分钟后叫我关火"), said("10分钟后叫我开会")
+        self.assertIn("2 个", said("有哪些提醒")[1])
+        self.assertFalse(said("取消喝水提醒")[0])               # not one of these: for the AI
+        self.assertIn("好几个", said("取消提醒")[1])
+        self.assertTrue(said(c.CANCEL_ALL)[0])
+        self.assertEqual(c.book.timers, [])
+        self.assertFalse(said("你好呀")[0])
+
+
+class Music(Base):
+    def test_when_she_listens(self):
+        c = self.companion(remind_water=False)
+        c.music, o = mock.Mock(), self.owner
+        o.pet._rig = None
+        def on():
+            c._listen_for_music()
+            return c.music.switch.call_args[0][0]
+        with mock.patch.object(comp.sys, "platform", "win32"):
+            self.assertFalse(on())                              # off until it is switched on
+            o.config["music_sway_enabled"] = True
+            self.assertTrue(on())
+            o.live = mock.Mock(running=True)
+            self.assertFalse(on())
+            o.live.running, o._is_sleeping = False, True
+            self.assertFalse(on())
+            o._is_sleeping = False
+            self.assertTrue(on())
+        with mock.patch.object(comp.sys, "platform", "darwin"):
+            self.assertFalse(on())
+
+
+class ClickThrough(Base):
+    def test_on_and_off(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QWidget
+        pet = QWidget()
+        pet.show_critique = mock.Mock()
+        o = SimpleNamespace(_click_through=False, pet=pet, tray=mock.Mock(), logger=mock.Mock())
+        through = lambda: bool(pet.windowHandle().flags() & Qt.WindowType.WindowTransparentForInput)
+        DesktopPetController.toggle_click_through(o)
+        self.assertTrue(through())
+        o.tray.act_through.setChecked.assert_called_with(True)
+        self.assertIn("托盘", pet.show_critique.call_args[0][0])         # the way back
+        DesktopPetController.toggle_click_through(o)
+        self.assertFalse(through())
+        o.tray.act_through.setChecked.assert_called_with(False)
+        pet.deleteLater()
+
+
+class Agents(Base):
+    def watched(self, **config):
+        c = self.companion(remind_water=False, agent_watch_enabled=True, **config)
+        c.agents = mock.Mock(running=True)
+        c.agents.working.return_value, c.agents.news.return_value = (), []
+        c._work_along, c._get_up = mock.Mock(), mock.Mock()
+        return c
+
+    def test_off_nothing_is_read(self):
+        c = self.companion(remind_water=False)
+        with mock.patch.object(comp.AgentWatch, "look") as look:
+            self.run_for(c, 1)
+        look.assert_not_called()
+        self.assertFalse(c.agents.running)
+
+    def test_she_sits_down_and_gets_up(self):
+        c = self.watched()
+        c.agents.working.return_value = ("Codex",)
+        self.run_for(c, 0.5)
+        c._work_along.assert_called()
+        c._get_up.assert_not_called()
+        c.agents.working.return_value = ()
+        self.run_for(c, 0.5)
+        c._get_up.assert_called_once()
+
+    def test_what_she_tells(self):
+        def news(kind, seconds, **info):
+            c = self.watched()
+            self.info.update({"process": "a.exe", "scene": "work", **info})
+            c.agents.news.side_effect = [[aw.News(kind, "Codex", seconds, self.now)]] + [[]] * 999
+            return c, [s[0] for s in self.run_for(c, 1)]
+        self.assertIn("Codex", news(aw.DONE, 300)[1][0])
+        self.assertIn("5分钟", news(aw.DONE, 300)[1][0])
+        self.assertEqual(news(aw.DONE, 20)[1], [])
+        self.assertEqual(len(news(aw.ASK, 20)[1]), 1)
+        self.assertEqual(news(aw.DONE, 300, process="Codex.exe")[1], [])      # the user is looking at it
+        self.assertEqual(len(news(aw.DONE, 300, process="Claude.exe")[1]), 1)      # at another one
+        c, said = news(aw.DONE, 300, scene="game")
+        self.assertEqual(said, [])
+        self.info["scene"] = "work"
+        self.assertEqual(len(self.run_for(c, 1)), 1)
+        c, _ = news(aw.DONE, 300, scene="game")
+        self.run_for(c, 11)
+        self.info["scene"] = "work"
+        self.assertEqual(self.run_for(c, 1), [])                # old by now
 
 
 class Saying(Base):

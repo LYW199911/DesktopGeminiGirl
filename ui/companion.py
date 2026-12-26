@@ -1,21 +1,25 @@
-"""Her company, worked out here without an AI: the reminders (brain/reminders.py), focus sessions
-(brain/focus.py) and the weekly summary (brain/weekly.py) get their view of the desktop from this
-object, and it lets her say what they decide.
+"""Her company, worked out here without an AI: the reminders (brain/reminders.py), the timers the user asks for
+(brain/timers.py), focus sessions (brain/focus.py), the weekly summary (brain/weekly.py), and whether a coding
+assistant is at work (perception/agent_watch.py) or music is playing (perception/music_beat.py). They get their
+view of the desktop from this object, and it lets her say what they decide.
 
 The controller owns one. Its methods are reached through the functions at the end, which do nothing
 for a controller without one (tests).
 """
 from __future__ import annotations
 
+import sys
 import time
 
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtGui import QAction
 
-from brain import relationship, weekly
+import app_paths
+from brain import relationship, timers, weekly
 from brain.activity_log import ActivityLog, last_input_idle_seconds
 from brain.focus import PRESETS, Focus
-from brain.reminders import BUTTONS, TITLES, Moment, Reminders, first_time, in_quiet_hours
+from brain.reminders import BUTTONS, TITLES, Moment, Reminders, first_time, in_quiet_hours, reading, span
+from perception.agent_watch import DONE, AgentWatch
 from perception.fullscreen import is_fullscreen
 from perception.window_tracker import get_foreground_window_info
 
@@ -26,6 +30,11 @@ class Companion(QObject):
     AFTER_HER_WORDS = 20.0      # s her last line is left alone
     BUTTONS_MS = 30000
     LOOK, NO_LOOK = "看看", "不用了"
+    HEARD, AGAIN = "知道了", f"过{timers.SNOOZE}分钟再叫我"
+    CANCEL_ALL = "全部取消"
+    RING_LATE = 60.0            # s a timer waits at most for her to finish what she is saying
+    WORTH_TELLING = 60.0        # s a coding assistant has worked before its end is news
+    NEWS_KEEPS = 600.0
 
     def __init__(self, owner):
         super().__init__(owner)
@@ -35,6 +44,12 @@ class Companion(QObject):
         self.focus = Focus(self.reminders.lines)
         self._asked = ("", 0.0, None)           # her line with buttons, when, and whose question it is
         self._weekly = None                     # the window, once it was opened
+        self._book = None                       # timers.Book, read when first needed
+        self._unheard = None                    # (what a timer was for, when it rang): nobody was there
+        self.agents = AgentWatch()
+        self._agent_news = None                 # (her line, when it happened)
+        self._works_along = False               # she sits at her laptop because an assistant is at work
+        self.music = None                       # MusicEar, once it is wanted
         self._week_checked = ""                 # the Monday whose last week is not worth announcing
         page = getattr(getattr(owner, "settings_win", None), "page_companion", None)
         if page is not None:
@@ -56,6 +71,9 @@ class Companion(QObject):
 
     def tick(self):
         try:
+            self._listen_for_music()
+            if self._ring(time.time()):
+                return
             self._look_round()
         except Exception as e:                  # (one escaping a Qt slot would end the whole app)
             self.owner.logger.error(f"陪伴功能出错: {e}")
@@ -69,6 +87,7 @@ class Companion(QObject):
         if said:
             self._say_focus(said)
         focusing = self.focus.phase == "focus"
+        self._watch_agents(now, focusing, info)
         if focusing:
             self._work_along()
         busy = bool(taken or said or focusing or scene == "game" or is_fullscreen(info))
@@ -79,6 +98,9 @@ class Companion(QObject):
                 self.owner.config_mgr.save({"remind_intro_shown": True})
                 line = first_time(line)
             self.say(line, BUTTONS, self._answer_reminder)
+        elif self._agent_news and not (taken or said or scene == "game" or is_fullscreen(info)):
+            line, self._agent_news = self._agent_news[0], None
+            self.say(line)
         elif not busy and self.reminders.may_speak(now):
             self._announce_week(now)
 
@@ -100,6 +122,148 @@ class Companion(QObject):
             self.owner.logger.info(f"主人回复提醒: \"{text}\"")
             self.say(line)
         return bool(line)
+
+    # ------------------------------------------------------------------ timers
+    @property
+    def book(self) -> timers.Book:
+        if self._book is None:
+            self._book = timers.Book(app_paths.TIMERS_FILE)
+        return self._book
+
+    def order(self, text: str) -> bool:
+        """「20分钟后叫我关火」 and the like; False: the words are about something else."""
+        now = time.time()
+        o = timers.read(text, now)
+        if o is None:
+            return False
+        pick = self.reminders.lines.pick
+        if o.kind == "set":
+            if self.book.add(o.timer):
+                self.owner.logger.info(f"定时提醒：{timers.clock(o.timer.at, now)}" + ("，每天" if o.timer.daily else ""))
+                self.say(pick("timer_set", when=timers.tell(o.timer, now)))
+            else:
+                self.say(pick("timer_full"))
+        elif o.kind == "list":
+            waiting = [timers.tell(t, now) for t in self.book.timers]
+            more = f"，还有 {len(waiting) - 5} 个" if len(waiting) > 5 else ""
+            self.say(f"[confident] 本喵记着 {len(waiting)} 个：" + "；".join(waiting[:5]) + more + "。" if waiting else pick("timer_none"))
+        elif o.kind == "cancel":
+            gone = self.book.cancel(o.which, now)
+            if gone:
+                self.say(pick("timer_gone", when="；".join(timers.tell(t, now) for t in gone[:3]) + (f" 等 {len(gone)} 个" if len(gone) > 3 else "")))
+            elif gone is None and o.which:
+                return False                    # maybe about the reminders to drink something
+            elif gone is None:
+                self.say("[curious] 有好几个呢：" + "；".join(timers.tell(t, now) for t in self.book.timers[:5]) + "。取消哪一个？说「取消开会的提醒」这样就行。",
+                         (self.CANCEL_ALL,), self._answer_cancel)
+            else:
+                self.say(pick("timer_none"))
+        else:
+            self.say(pick({"when": "timer_ask_when", "past": "timer_past"}.get(o.kind, "timer_odd")))
+        return True
+
+    def _answer_cancel(self, text: str) -> bool:
+        if text.strip(" 。.!！~～喵") not in (self.CANCEL_ALL, "全部", "都取消", "所有"):
+            return False
+        self.book.cancel("全部", time.time())
+        self.say(self.reminders.lines.pick("timer_ok"))
+        return True
+
+    def _ring(self, now: float) -> bool:
+        """The user has asked for it, so it comes on time: also in a game, in a focus session or while she sleeps."""
+        o = self.owner
+        idle = last_input_idle_seconds()
+        if self._unheard and idle is not None and idle < 10:
+            what, at = self._unheard
+            self._unheard = None
+            if now - at < 4 * 3600:
+                self._say_ring(what, f"（{timers.clock(at, now).split(' ')[1]} 就叫过你了，怕你没听到。）")
+                return True
+        first = self.book.timers[0] if self.book.timers else None
+        if first is None or first.at > now:
+            return False
+        if o._is_sleeping:
+            o.set_sleep_mode(False)
+            return True
+        talking = o._is_analyzing or o._voice_recording or o._voice_transcribing or o.speaker.is_playing()
+        if talking and now - first.at < self.RING_LATE:
+            return False
+        due = self.book.take_due(now)
+        late = f"（本来是 {timers.clock(due.at, now)} 的，那会儿本喵不在。）" if now - due.at > 180 else ""
+        o.logger.info("定时提醒到点了。")
+        if idle is not None and idle >= self.NOBODY:
+            self._unheard = (due.what, now)
+        self._say_ring(due.what, late)
+        return True
+
+    def _say_ring(self, what: str, more: str = ""):
+        line = self.reminders.lines.pick("timer_ring", what=what.replace("我", "你")) if what else self.reminders.lines.pick("timer_ring_plain")
+
+        def answer(text: str) -> bool:
+            t = text.strip(" 。.!！~～喵")
+            if t == self.AGAIN or "再叫" in t or reading(text) == BUTTONS[1]:
+                self._unheard = None
+                now = time.time()
+                again = timers.Timer(now + timers.SNOOZE * 60, what)
+                self.book.add(again)
+                self.say(self.reminders.lines.pick("timer_set", when=timers.tell(again, now)))
+            elif t == self.HEARD or reading(text) == BUTTONS[0]:
+                self._unheard = None
+                self.say(self.reminders.lines.pick("timer_ok"))
+            else:
+                return False
+            return True
+        self.say(line + more, (self.HEARD, self.AGAIN), answer)
+        tray = getattr(self.owner, "tray", None)
+        if tray is not None and not (self.owner._sprite_on() and self.get("enable_bubble", True)):
+            tray.showMessage(str(self.get("pet_name", "哈Gemi")), f"时间到啦：{what}" if what else "时间到啦")
+
+    # ------------------------------------------------------------------ coding assistants
+    def _watch_agents(self, now: float, focusing: bool, info: dict):
+        if not self.get("agent_watch_enabled", False):
+            if self.agents.running:
+                self.agents.stop()
+                self._agent_news = None
+        else:
+            self.agents.start()
+        for n in self.agents.news():
+            if n.kind == DONE and n.seconds < self.WORTH_TELLING:
+                continue
+            if str(info.get("process", "")).lower().startswith(n.who.lower().split()[0]):
+                continue                        # the user is looking at it
+            self._agent_news = (self.reminders.lines.pick("agent_done" if n.kind == DONE else "agent_ask", who=f" {n.who} ", span=span(n.seconds)), n.at)
+        if self._agent_news and now - self._agent_news[1] > self.NEWS_KEEPS:
+            self._agent_news = None
+        if self.agents.working():
+            o = self.owner
+            if not (focusing or o._is_sleeping or o._game_hwnd or o._is_analyzing or not o.pet.isVisible()):
+                self._works_along = True
+                self._work_along()
+        elif self._works_along:
+            self._works_along = False
+            if not focusing:
+                self._get_up()
+
+    # ------------------------------------------------------------------ music
+    def _listen_for_music(self):
+        pet, live = self.owner.pet, getattr(self.owner, "live", None)
+        on = (bool(self.get("music_sway_enabled", False)) and sys.platform == "win32" and hasattr(pet, "_rig")
+              and pet.isVisible() and not self.owner._is_sleeping and not (live and live.running))
+        if on and self.music is None:
+            from perception.music_beat import MusicEar
+            self.music = MusicEar()
+        if self.music is not None:
+            self.music.switch(on)
+
+    def beat(self):
+        """The beat of the music just now (music_beat.Beat), or None."""
+        return self.music.beat if self.music is not None else None
+
+    def close(self):
+        self.timer.stop()
+        self.agents.stop()
+        if self.music is not None:
+            self.music.switch(False)
 
     def quiet(self) -> bool:
         """No remarks of her own now: a focus session, or her question is still on the screen."""
@@ -227,7 +391,9 @@ class Companion(QObject):
 
 def attach(owner, pet):
     """A new pet widget: her menu reaches the controller's companion."""
-    pet.companion = getattr(owner, "companion", None)
+    pet.companion = c = getattr(owner, "companion", None)
+    if c is not None:
+        pet.music_beat = c.beat
 
 
 def add_menu(menu, pet):
@@ -243,4 +409,4 @@ def keeps_quiet(owner) -> bool:
 
 def takes_reply(owner, text: str) -> bool:
     c = getattr(owner, "companion", None)
-    return c is not None and c.reply(text)
+    return c is not None and (c.reply(text) or c.order(text))

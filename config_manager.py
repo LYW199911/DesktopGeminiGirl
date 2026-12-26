@@ -136,6 +136,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "remind_quiet_from": "23:00",      # nothing but bedtime until remind_quiet_to; "": no quiet hours
     "remind_quiet_to": "08:00",
     "remind_intro_shown": False,       # her first reminder said where to switch them off
+    "agent_watch_enabled": False,      # perception/agent_watch.py: works along with Claude Code / Codex / Antigravity, says when they are done
+    "music_sway_enabled": False,       # perception/music_beat.py: sways with the music the computer plays (Windows)
     "weekly_notice": True,             # on Mondays she says that last week's summary is ready (only while recording)
     "weekly_announced": "",            # the Monday she last said so
     "focus_minutes": 25,               # the length last chosen under 专注模式 → 自定义时长

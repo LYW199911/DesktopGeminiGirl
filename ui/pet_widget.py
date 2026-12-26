@@ -46,6 +46,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
     toggle_step_back = pyqtSignal()
+    toggle_click_through = pyqtSignal()
     toggle_live_watch = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
     quit_app = pyqtSignal()
@@ -471,6 +472,9 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
             a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
             a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
             switch_menu.addAction(a)
+        a = QAction("鼠标穿透（点不到她）", self)
+        a.triggered.connect(lambda _checked=False: self.toggle_click_through.emit())
+        switch_menu.addAction(a)
 
         act_sleep = QAction("睡眠模式 (关闭立绘与感知)", self)
         act_sleep.triggered.connect(self.enter_sleep_mode.emit)
