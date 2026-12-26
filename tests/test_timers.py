@@ -65,6 +65,36 @@ class Reading(unittest.TestCase):
             self.assertEqual((o.kind, o.which), ("cancel", which), text)
         self.assertEqual(at("提醒我喝水"), "when")
 
+    def test_misheard(self):
+        """The first one is what speech recognition made of 一分钟后提醒我喝水 on the day this was found."""
+        for text, want in {
+            "一分鐘後,齊醒我喝水": ("04 10:01:00", "喝水"), "两分钟好,提醒我喝水。": ("04 10:02:00", "喝水"), "五分鐘後,叫我去關火": ("04 10:05:00", "关火"),
+            "两分钟提醒我喝水": ("04 10:02:00", "喝水"), "半小时后题型我收衣服": ("04 10:30:00", "收衣服"), "每隔20分钟齐醒我喝水": "odd",
+            "2分鐘後提醒我喝水啊": ("04 10:02:00", "喝水"), "倒计时5分钟叫我": ("04 10:05:00", ""),
+        }.items():
+            self.assertEqual(at(text), want, text)
+        for text in ("五分钟后陪我打游戏", "其实我喝水了", "20分钟好像我就能打完", "这个体型我喜欢"):
+            self.assertIsNone(at(text), text)
+
+    def test_what_the_ai_makes_of_it(self):
+        line, o, tagged = tm.take_tag("[happy] 好呀，到点叫你！[TIMER: 2分钟后|喝水]", NOW)
+        self.assertEqual((line, o.timer, tagged), ("[happy] 好呀，到点叫你！", Timer(NOW + 120, "喝水"), True))
+        self.assertTrue(tm.take_tag("好【TIMER：每天22:00｜吃药】", NOW)[1].timer.daily)
+        self.assertEqual(tm.take_tag("好[TIMER: 明天早上8:00]", NOW)[1].timer.what, "")
+        for bad in ("好[TIMER: 过一会|喝水]", "好[TIMER: 今天早上8点|喝水]", "好[TIMER: 取消提醒|x]", "好[TIMER: 每周一9:00|开会]"):
+            self.assertEqual(tm.take_tag(bad, NOW), ("好", None, True), bad)
+        self.assertEqual(tm.take_tag("好", NOW), ("好", None, False))
+
+    def test_when_the_ai_is_told(self):
+        for text in ("兩分鐘,否則其實我喝水", "待会叫我一下", "晚上8点喊我", "你有闹钟吗"):
+            self.assertTrue(tm.maybe(text), text)
+        for text in ("你好呀", "晚饭吃什么好", "讲个冷笑话"):
+            self.assertFalse(tm.maybe(text), text)
+        for text in ("兩分鐘,否則其實我喝水", "晚上8点喊我", "一个半小时后", "7:30"):
+            self.assertTrue(tm.names_time(text), text)
+        for text in ("你有闹钟吗", "待会叫我一下", "明天提醒我"):
+            self.assertFalse(tm.names_time(text), text)
+
     def test_no_words_make_it_fail(self):
         bits = ["提醒我", "叫我", "点", "分钟", "后", "二十", "99", "半", "明天", "晚上", "：", ":", "每天", "取消", "小时", "十十", "零", "25", "闹钟", "定个"]
         import random

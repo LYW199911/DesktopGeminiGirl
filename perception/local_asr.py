@@ -17,7 +17,7 @@ def pcm_to_wav_bytes(pcm_data: bytes, sample_rate: int = 16000, channels: int = 
     return buf.getvalue()
 
 
-def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gemini-3.8-flash") -> str:
+def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gemini-3.8-flash", language: str = "zh") -> str:
     """
     Use Gemini native multimodal audio understanding to transcribe speech directly.
     Zero extra local models or third-party ASR keys required.
@@ -49,6 +49,7 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
                 },
                 {
                     "text": "请准确听写这段音频中的人声内容，只输出识别出的纯文本，不要添加任何标点以外的解释或前缀。如果听不清或没有声音，请输出空字符串。"
+                            + ("中文一律写成简体。" if language == "zh" else "")
                 }
             ]
         }],
@@ -77,9 +78,11 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
 
 
 _WHISPER_MODEL = None
+# What it has "heard" before: makes it write simplified characters, and 提醒 instead of words that sound like it
+_CHINESE = {"language": "zh", "initial_prompt": "以下是普通话的句子，用简体中文。五分钟后提醒我喝水。明天早上八点叫我起床。"}
 
 
-def transcribe_pcm_local(pcm_data: bytes) -> str:
+def transcribe_pcm_local(pcm_data: bytes, language: str = "zh") -> str:
     """
     Offline local ASR (inspired by Coopanion):
     Passes 16kHz float32 PCM directly to faster-whisper (bypassing PyAV av.open
@@ -103,6 +106,7 @@ def transcribe_pcm_local(pcm_data: bytes) -> str:
     if audio_np.size == 0:
         return ""
 
-    segments, _ = _WHISPER_MODEL.transcribe(audio_np, beam_size=3, vad_filter=True)
+    # Left to guess, it takes short Chinese sentences for Japanese now and then
+    segments, _ = _WHISPER_MODEL.transcribe(audio_np, beam_size=3, vad_filter=True, **(_CHINESE if language == "zh" else {}))
     return "".join(seg.text for seg in segments).strip()
 

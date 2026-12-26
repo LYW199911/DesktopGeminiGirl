@@ -1,20 +1,30 @@
 import threading
 from PyQt6.QtCore import QTimer
+from perception.simplified import simplified
 from perception.window_tracker import get_foreground_window_info
 
 
 def recogniser(cfg):
     """The speech recognition chosen in the settings as a function of 16 kHz sound, or None when it is not set up."""
-    way = str(cfg.get("asr_provider", "tencent") or "").strip()
+    hear, language = _recogniser(cfg), _language(cfg)
+    return hear and (lambda pcm: simplified(hear(pcm)) if language == "zh" else hear(pcm))
+
+
+def _language(cfg) -> str:
+    return "auto" if cfg.get("asr_language", "zh") == "auto" else "zh"
+
+
+def _recogniser(cfg):
+    way, language = str(cfg.get("asr_provider", "tencent") or "").strip(), _language(cfg)
     if way == "local_asr":
         from perception.local_asr import transcribe_pcm_local
-        return transcribe_pcm_local
+        return lambda pcm: transcribe_pcm_local(pcm, language)
     if way == "gemini_audio":
         key, model = str(cfg.get("api_key", "") or "").strip(), str(cfg.get("model", "") or "").strip()
         if not key:
             return None
         from perception.local_asr import transcribe_pcm_gemini_audio
-        return lambda pcm: transcribe_pcm_gemini_audio(pcm, api_key=key, model=model)
+        return lambda pcm: transcribe_pcm_gemini_audio(pcm, api_key=key, model=model, language=language)
     sid, secret = str(cfg.get("tencent_secret_id", "") or "").strip(), str(cfg.get("tencent_secret_key", "") or "").strip()
     if not sid or not secret:
         return None
@@ -153,6 +163,7 @@ class VoiceInputMixin:
         else:
             self._show_voice_status("录音结束，正在连接腾讯云识别…")
 
+        language = _language(self.config_mgr)
         secret_id = self.config_mgr.get("tencent_secret_id", "").strip()
         secret_key = self.config_mgr.get("tencent_secret_key", "").strip()
         api_key = self.config_mgr.get("api_key", "").strip()
@@ -162,13 +173,15 @@ class VoiceInputMixin:
             try:
                 if asr_provider == "gemini_audio":
                     from perception.local_asr import transcribe_pcm_gemini_audio
-                    text = transcribe_pcm_gemini_audio(pcm_data, api_key=api_key, model=model)
+                    text = transcribe_pcm_gemini_audio(pcm_data, api_key=api_key, model=model, language=language)
                 elif asr_provider == "local_asr":
                     from perception.local_asr import transcribe_pcm_local
-                    text = transcribe_pcm_local(pcm_data)
+                    text = transcribe_pcm_local(pcm_data, language)
                 else:
                     from perception.tencent_asr import transcribe_pcm
                     text = transcribe_pcm(pcm_data, secret_id, secret_key)
+                if language == "zh":
+                    text = simplified(text)
                 if not text:
                     self.voice_result_ready.emit(False, "没有听清你说了什么，再试一次吧~")
                 else:

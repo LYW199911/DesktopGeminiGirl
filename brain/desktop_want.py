@@ -25,7 +25,7 @@ _POINT = re.compile(r"[\[【]\s*POINT\s*[:：]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\
 _DANMU = re.compile(r"[\[【]\s*DANMU\s*[:：]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*([^\]】]+)[\]】]", re.IGNORECASE)
 _OPEN = re.compile(r"[\[【]\s*OPEN\s*[:：]\s*([^\]】]+)[\]】]", re.IGNORECASE)
 _SYS = re.compile(r"[\[【]\s*SYS\s*[:：]\s*([a-zA-Z_]+)\s*(?:=\s*([^\]】]*))?[\]】]", re.IGNORECASE)
-_ANY = re.compile(r"[\[【]\s*(?:WANT|CLICK|DANMU|OPEN|SYS|POINT|CARRY_WINDOW)\b[^\]】]*(?:[\]】]|$)", re.IGNORECASE)
+_ANY = re.compile(r"[\[【]\s*(?:WANT|CLICK|DANMU|OPEN|SYS|POINT|TIMER|CARRY_WINDOW)\b[^\]】]*(?:[\]】]|$)", re.IGNORECASE)
 
 # The user is talking about something on the screen: worth a screenshot with the answer
 _LOOK = re.compile(r"看|瞧|瞅|点(?:开|击|进|一下|下|它|个|这|那|吧|旁|左|右|上面|下面|中间|第)|标签页|暂停|静音|全屏|音量|倍速|快进|继续放|下一集|上一集|打开|播放|屏幕|画面|这里|这个|那个|怎么(?:打|过|玩|办)|攻略|报错|帮我|弹幕|\b(?:look|watch|open|click|play)\b", re.I)

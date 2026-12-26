@@ -101,6 +101,31 @@ class Timers(Base):
         self.assertTrue(comp.takes_reply(self.owner, "好了"))
         self.assertEqual(len(self.run_for(c, 30)), 5)
 
+    def test_she_asks_when(self):
+        c = self.companion(remind_water=False)
+        for answer, minutes in (("五分钟后", 5), (c.SOON[0], 10), ("半小时后吧", 30), ("1分鐘後叫我", 1)):
+            self.assertTrue(comp.takes_reply(self.owner, "提醒我喝水啊"))
+            self.assertEqual(self.owner.shown[-1][2], list(c.SOON))
+            self.assertTrue(comp.takes_reply(self.owner, answer), answer)
+            self.assertEqual(c.book.timers, [comp.timers.Timer(self.now + minutes * 60, "喝水")], answer)
+            c.book.cancel("全部", self.now)
+        comp.takes_reply(self.owner, "提醒我喝水")
+        self.assertFalse(comp.takes_reply(self.owner, "你好呀"))
+
+    def test_the_ai_understood_it(self):
+        c = self.companion(remind_water=False)
+        line = "[happy] 好，到点叫你！[TIMER: 2分钟后|喝水]"
+        self.owner._timed = line
+        self.owner._on_critique_ready(line)
+        self.assertIn("记下了：2分钟后", self.owner.shown[-1][0])
+        self.assertNotIn("TIMER", self.owner.shown[-1][0])
+        self.assertEqual(c.book.timers, [comp.timers.Timer(self.now + 120, "喝水")])
+        self.owner._on_critique_ready("[happy] 屏幕上写着什么[TIMER: 3分钟后|别的]")      # not an answer to the user
+        self.assertEqual(len(c.book.timers), 1)
+        self.owner._timed = "好[TIMER: 改天|喝水]"
+        self.owner._on_critique_ready(self.owner._timed)
+        self.assertIn("没记下来", self.owner.shown[-1][0])
+
     def test_it_does_not_wait_for_a_game_or_a_focus_session(self):
         c = self.companion(remind_water=False)
         c.order("5分钟后叫我")

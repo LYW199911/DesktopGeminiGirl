@@ -138,11 +138,7 @@ class Companion(QObject):
             return False
         pick = self.reminders.lines.pick
         if o.kind == "set":
-            if self.book.add(o.timer):
-                self.owner.logger.info(f"定时提醒：{timers.clock(o.timer.at, now)}" + ("，每天" if o.timer.daily else ""))
-                self.say(pick("timer_set", when=timers.tell(o.timer, now)))
-            else:
-                self.say(pick("timer_full"))
+            return self._keep(o.timer)
         elif o.kind == "list":
             waiting = [timers.tell(t, now) for t in self.book.timers]
             more = f"，还有 {len(waiting) - 5} 个" if len(waiting) > 5 else ""
@@ -158,9 +154,37 @@ class Companion(QObject):
                          (self.CANCEL_ALL,), self._answer_cancel)
             else:
                 self.say(pick("timer_none"))
+        elif o.kind == "when":
+            self.say(pick("timer_ask_when"), self.SOON, lambda words: self._answer_when(words, o.which))
         else:
-            self.say(pick({"when": "timer_ask_when", "past": "timer_past"}.get(o.kind, "timer_odd")))
+            self.say(pick({"past": "timer_past"}.get(o.kind, "timer_odd")))
         return True
+
+    SOON = ("10分钟后", "半小时后", "1小时后")
+
+    def _answer_when(self, text: str, what: str) -> bool:
+        """「五分钟后」 to her question when."""
+        o = timers.read(text, time.time()) or timers.read(f"{text.strip(' 。.!！~～喵吧')}提醒我", time.time())
+        if o is None or o.kind != "set":
+            return False
+        return self.order(text) if o.timer.what else self._keep(o.timer._replace(what=what))
+
+    def _keep(self, timer: timers.Timer) -> bool:
+        now = time.time()
+        kept = self.book.add(timer)
+        if kept:
+            self.owner.logger.info(f"定时提醒：{timers.clock(timer.at, now)}" + ("，每天" if timer.daily else ""))
+        self.say(self.reminders.lines.pick("timer_set", when=timers.tell(timer, now)) if kept else self.reminders.lines.pick("timer_full"))
+        return True
+
+    def heard_by_ai(self, line: str) -> str:
+        """Her answer without the [TIMER] in it, which is set: the AI understood what read() did not."""
+        now = time.time()
+        line, o, tagged = timers.take_tag(line, now)
+        if o and self.book.add(o.timer):
+            self.owner.logger.info(f"定时提醒（AI 听懂的）：{timers.clock(o.timer.at, now)}" + ("，每天" if o.timer.daily else ""))
+            return f"{line}（记下了：{timers.tell(o.timer, now)}）"
+        return f"{line}（这个没记下来，换个说法，比如「5分钟后提醒我喝水」。）" if tagged else line
 
     def _answer_cancel(self, text: str) -> bool:
         if text.strip(" 。.!！~～喵") not in (self.CANCEL_ALL, "全部", "都取消", "所有"):
@@ -405,6 +429,11 @@ def add_menu(menu, pet):
 def keeps_quiet(owner) -> bool:
     c = getattr(owner, "companion", None)
     return c is not None and c.quiet()
+
+
+def heard_by_ai(owner, line: str) -> str:
+    c = getattr(owner, "companion", None)
+    return c.heard_by_ai(line) if c is not None else line
 
 
 def takes_reply(owner, text: str) -> bool:

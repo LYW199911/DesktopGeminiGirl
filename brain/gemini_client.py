@@ -107,7 +107,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import chat_api, code_ideas, desktop_want, long_memory, quick_reply, relationship, speech_style
+from . import chat_api, code_ideas, desktop_want, long_memory, quick_reply, relationship, speech_style, timers
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -1077,6 +1077,7 @@ class GeminiCritiqueEngine:
                 desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
                 desktop_want.desktop_prompt(desktop, want),
                 desktop_want.system_prompt(*system) if system else "",
+                timers.TAG_PROMPT if timers.maybe(user_comment) else "",
                 desktop_want.HONEST_PROMPT,
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
                                               process=process_name, title=window_title)) if x),

@@ -9,7 +9,9 @@ import json
 import os
 import re
 from datetime import datetime, timedelta
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Tuple
+
+from perception.simplified import simplified
 
 DAY = 86400.0
 MOST = 50                       # timers at a time
@@ -151,8 +153,53 @@ _AT = _shapes(_CLOCK)
 _NO_TIME = re.compile(r"(?:你|请|麻烦|帮我|记得|到时候|能不能|可以|能)*提醒我(?P<what>.+)")
 
 
+# What speech recognition makes of 提醒 and 后: 齐醒, 题型, 分钟好, …
+_MISHEARD = ((re.compile(r"[提题体替齐其起启奇骑][醒型行形](?=我|一下)"), "提醒"),
+             (re.compile(r"(分钟|小时|钟头|秒钟?)(?:后|好|候|号|否则)?[，,\s]*(?=提醒|叫我|喊我|通知我)"), r"\1后"))
+_TIME = re.compile(rf"{_N}\s*(?:个|多)?\s*(?:半)?\s*(?:分钟|小时|钟头|秒|点|刻钟)|半(?:个)?(?:小时|钟头)|\d[:：]\d\d")
+_MAYBE = re.compile(r"闹钟|闹铃|提醒|定时|倒计时|到点|待会|一会|明天|明早|后天|今晚|每天")
+_TAG = re.compile(r"[\[【]\s*TIMER\s*[:：]\s*([^\]】|｜]+?)\s*(?:[|｜]\s*([^\]】]*))?[\]】]", re.IGNORECASE)
+
+TAG_PROMPT = """【你有闹钟功能】
+主人要你到某个时间叫他、提醒他时，在末尾附 [TIMER: 时间|要做的事]，程序会准时让你叫他。
+他的话常是语音识别来的，「提醒」会听成「决心」「心情」「其实」「齐醒」：「两分钟，否则其实我喝水」就是「两分钟后提醒我喝水」，要附 [TIMER: 2分钟后|喝水]。
+时间写成「5分钟后」「明天早上8:00」「每天22:00」这样，例如 [TIMER: 5分钟后|喝水]。主人没要你叫他，只是聊到时间，或者没说什么时候，就不要附；没附就别说已经定好了。"""
+
+
+def maybe(text: str) -> bool:
+    """Whether the words have to do with a time at all: only then is the AI told that it can set a timer."""
+    return names_time(text) or bool(_MAYBE.search(simplified(text)))
+
+
+def names_time(text: str) -> bool:
+    """Only then may the AI set one: asked 「你有闹钟吗」, a small model set one of its own."""
+    return bool(_TIME.search(simplified(text)))
+
+
+def take_tag(text: str, now: float) -> Tuple[str, Optional[Order], bool]:
+    """(her answer without the tag, the timer she sets with it, whether there was a tag)."""
+    m = _TAG.search(text or "")
+    if not m:
+        return text, None, False
+    when, what = m.group(1).strip(), _clean(m.group(2) or "")
+    o = read(f"{when}提醒我", now)
+    o = o._replace(timer=o.timer._replace(what=what)) if o and o.kind == "set" else None
+    return _TAG.sub("", text).strip(), o, True
+
+
 def read(text: str, now: float) -> Optional[Order]:
     """The order in the user's words; None: they are about something else."""
+    text = simplified(text)
+    o = _read(text, now)
+    if o is None:
+        mended = text
+        for wrong, right in _MISHEARD:
+            mended = wrong.sub(right, mended)
+        o = _read(mended, now) if mended != text else None
+    return o
+
+
+def _read(text: str, now: float) -> Optional[Order]:
     t = (text or "").strip(_END)
     if not t or len(t) > 80 or re.search(r"昨天|刚才|刚刚|为什么|怎么|[?？].", t):
         return None
@@ -182,7 +229,8 @@ def read(text: str, now: float) -> Optional[Order]:
             return Order("set", Timer(at, _clean(m.group("what")), daily)) if at else Order("past")
     if _ODD_REPEAT.search(t) and re.search(r"提醒我|叫我|闹钟", t):
         return Order("odd")
-    return Order("when") if _NO_TIME.fullmatch(plain) else None
+    m = _NO_TIME.fullmatch(plain)
+    return Order("when", which=_clean(m.group("what"))) if m else None
 
 
 def clock(at: float, now: float) -> str:

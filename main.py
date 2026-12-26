@@ -42,7 +42,7 @@ from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want, relationship
+from brain import code_ideas, desktop_want, relationship, timers
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -1269,6 +1269,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self._click_shot = shot if may_click else None
                 self._desktop_shot = desk
                 self._system_for = {"comment": user_comment, "window": info} if may_system else None
+                self._timed = str(text) if timers.names_time(user_comment) else ""      # only this answer may set a timer
                 if text and str(text).strip():
                     self.critique_ready.emit(str(text))
                 else:
@@ -1310,6 +1311,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         clean_text, intent = parse_intent(clean_text)
         if intent and intent.get("do") == "push" and "SYS" in clean_text:
             intent.pop("do")                    # she arranges the window through Windows this time
+        if raw_text and raw_text == getattr(self, "_timed", ""):
+            self._timed = ""
+            clean_text = companion.heard_by_ai(self, clean_text)
         clean_text, clicking = self._dispatch_dev_tags(clean_text)
         if clicking and intent:
             intent.pop("go", None)              # she must not walk in front of what she points at

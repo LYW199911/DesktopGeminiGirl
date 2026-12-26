@@ -450,6 +450,8 @@ class SettingsWindow(QMainWindow):
                                         ("腾讯云一句话识别", "tencent"))
         self.combo_asr_provider.currentIndexChanged.connect(lambda _: self._sync_asr())
         c.row("语音识别", self.combo_asr_provider)
+        self.combo_asr_language = Combo(("只认中文，写成简体", "zh"), ("自动判断（会说英文时选）", "auto"))
+        c.row("识别语言", self.combo_asr_language, hint="自动判断时，短句子有时会被当成日文或写成繁体。")
         self.key_voice_hotkey = QKeySequenceEdit()
         self.key_voice_hotkey.setMaximumSequenceLength(1)
         c.row("快捷键", self.key_voice_hotkey,
@@ -700,6 +702,7 @@ class SettingsWindow(QMainWindow):
         self.slider_pitch.setValue(self._number(cfg.get("tts_pitch", "+10Hz"), 10))
         self.slider_volume.setValue(self._number(cfg.get("tts_volume", 100), 100))
         self._pick(self.combo_asr_provider, cfg.get("asr_provider", "tencent"))
+        self._pick(self.combo_asr_language, cfg.get("asr_language", "zh"))
         self._sync_asr()
         self.key_voice_hotkey.setKeySequence(QKeySequence(cfg.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"))
         self.input_tencent_secret_id.setText(cfg.get("tencent_secret_id", ""))
@@ -800,6 +803,7 @@ class SettingsWindow(QMainWindow):
             "tts_api_key": self.input_tts_key.text().strip(),
             "tts_model": self.input_tts_model.text().strip(),
             "asr_provider": self.combo_asr_provider.currentData(),
+            "asr_language": self.combo_asr_language.currentData(),
             "voice_hotkey": self.key_voice_hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText) or "Ctrl+F1",
             "tencent_secret_id": self.input_tencent_secret_id.text().strip(),
             "tencent_secret_key": self.input_tencent_secret_key.text().strip(),
