@@ -34,6 +34,7 @@ class Companion(QObject):
     CANCEL_ALL = "全部取消"
     RING_LATE = 60.0            # s a timer waits at most for her to finish what she is saying
     WORTH_TELLING = 60.0        # s a coding assistant has worked before its end is news
+    WORTH_ASKING = 10.0         # the same if it ends with a question
     NEWS_KEEPS = 600.0
 
     def __init__(self, owner):
@@ -99,15 +100,15 @@ class Companion(QObject):
                 line = first_time(line)
             self.say(line, BUTTONS, self._answer_reminder)
         elif self._agent_news and not (taken or said or scene == "game" or is_fullscreen(info)):
-            line, self._agent_news = self._agent_news[0], None
-            self.say(line)
+            (line, _at, more), self._agent_news = self._agent_news, None
+            self.say(line, more=more)
         elif not busy and self.reminders.may_speak(now):
             self._announce_week(now)
 
     # ------------------------------------------------------------------ her words
-    def say(self, line: str, buttons=(), answer=None):
-        """answer: takes the user's reply and says something to it, or returns False."""
-        self.owner._on_critique_ready(relationship.say(line, self.get), buttons)
+    def say(self, line: str, buttons=(), answer=None, more: str = ""):
+        """answer: takes the user's reply and says something to it, or returns False. more: only shown in the bubble."""
+        self.owner._on_critique_ready(relationship.say(line, self.get), buttons, **({"more": more} if more else {}))
         self._asked = (self.owner._last_line[0], time.time(), answer) if buttons else ("", 0.0, None)
 
     def reply(self, text: str) -> bool:
@@ -249,13 +250,14 @@ class Companion(QObject):
                 self.agents.stop()
                 self._agent_news = None
         else:
+            self.agents.words = bool(self.get("agent_watch_words", False))
             self.agents.start()
         for n in self.agents.news():
-            if n.kind == DONE and n.seconds < self.WORTH_TELLING:
+            if n.kind == DONE and n.seconds < (self.WORTH_ASKING if "要你做：" in n.text else self.WORTH_TELLING):
                 continue
             if str(info.get("process", "")).lower().startswith(n.who.lower().split()[0]):
                 continue                        # the user is looking at it
-            self._agent_news = (self.reminders.lines.pick("agent_done" if n.kind == DONE else "agent_ask", who=f" {n.who} ", span=span(n.seconds)), n.at)
+            self._agent_news = (self.reminders.lines.pick("agent_done" if n.kind == DONE else "agent_ask", who=f" {n.who} ", span=span(n.seconds)), n.at, n.text)
         if self._agent_news and now - self._agent_news[1] > self.NEWS_KEEPS:
             self._agent_news = None
         if self.agents.working():

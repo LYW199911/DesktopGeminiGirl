@@ -27,7 +27,7 @@ import antigravity_watch
 if antigravity_watch.FLAG in sys.argv:       # waits for Antigravity, without loading Qt
     sys.exit(antigravity_watch.run())
 
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtWidgets import QApplication, QFileDialog, QWidget
 from PyQt6.QtCore import QObject, QPoint, pyqtSignal, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication
 
@@ -62,7 +62,7 @@ from ui.live_watch import LiveWatch, live_of
 from ui.second_pet import SecondPetKeeper
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
-from perception import desktop_items, system_actions
+from perception import desktop_items, private_view, system_actions
 from perception.ui_element import control_at, element_at
 from version import VERSION
 
@@ -1315,8 +1315,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     QUICK_REPLY_MS = 14000
 
-    def _on_critique_ready(self, raw_text: str, buttons=()):
-        """buttons: answers to a question of the program's own, shown whatever the setting for quick replies."""
+    MORE_MS = 25000                             # time to read what is only shown
+
+    def _on_critique_ready(self, raw_text: str, buttons=(), more: str = ""):
+        """buttons: answers to a question of the program's own, shown whatever the setting for quick replies.
+        more: for the bubble alone; not spoken, not logged and never sent to the AI."""
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
         emotion, clean_text = split_emotion(raw_text)
@@ -1358,9 +1361,21 @@ class DesktopPetController(QObject, VoiceInputMixin):
             initial_duration = max(initial_duration, self.QUICK_REPLY_MS)     # time to read and choose
         else:
             replies = []
-        self.pet.show_critique(clean_text, duration_ms=initial_duration, replies=replies)
+        if more:
+            initial_duration = max(initial_duration, self.MORE_MS)
+            self._keep_out_of_pictures(True)
+        self.pet.show_critique(f"{clean_text}\n{more}" if more else clean_text, duration_ms=initial_duration, replies=replies)
+        if not more:
+            self._keep_out_of_pictures(False)
         if not live_of(self):                   # one voice at a time
             self.speaker.speak_async(clean_text)
+
+    def _keep_out_of_pictures(self, on: bool):
+        """Her bubble, and the window that opens its text again, are blacked out in the pictures the AI gets."""
+        for name in ("bubble", "interaction_dialog"):
+            w = getattr(self.pet, name, None)
+            if isinstance(w, QWidget) and (on or not (name == "interaction_dialog" and w.isVisible())):
+                private_view.keep_out(int(w.winId()), on)
 
     def _on_speech_started(self, duration_ms: int):
         base_sec = float(self.config_mgr.get("bubble_duration", 8))

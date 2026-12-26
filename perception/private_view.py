@@ -5,11 +5,18 @@ is for the others that show beside it, and for one that comes up in the moment t
 from __future__ import annotations
 
 import sys
-from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
 from brain.activity_log import is_private, shows_keys
+
+_kept_out: Set[int] = set()        # windows of her own that show what must not get into a picture
+
+
+def keep_out(window: int, on: bool = True):
+    (_kept_out.add if on else _kept_out.discard)(int(window))
+
 
 HIDDEN = (38, 34, 48)
 MOSTLY = 0.85            # with this much of it hidden the picture is not worth sending
@@ -22,7 +29,7 @@ class Window(NamedTuple):
 
 
 def windows_on_screen(blocklist: Sequence[str] = (), allow: Optional[Tuple[str, str]] = None) -> List[Window]:
-    """Every visible window of other programs, the front one first. `allow`: (process, title) the user has
+    """Every visible window of other programs, and those of her own that are kept out, the front one first. `allow`: (process, title) the user has
     told her to look at all the same; never a file with API keys in it."""
     def secret(process: str, title: str) -> bool:
         return is_private(process, title, list(blocklist)) and ((process, title) != allow or shows_keys(process, title))
@@ -59,11 +66,15 @@ def _windows_win32(secret) -> List[Window]:
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
         r = wintypes.RECT()
-        if cloaked.value or pid.value == CURRENT_PID:
+        own = pid.value == CURRENT_PID
+        if cloaked.value or own and int(hwnd or 0) not in _kept_out:
             return True
         if dwmapi.DwmGetWindowAttribute(h, 9, ctypes.byref(r), ctypes.sizeof(r)) and not user32.GetWindowRect(h, ctypes.byref(r)):
             return True
         if r.right - r.left < 2 or r.bottom - r.top < 2:
+            return True
+        if own:
+            out.append(Window((r.left, r.top, r.right, r.bottom), True, False))
             return True
         info = window_info(hwnd)
         private = bool(info.get("title")) and secret(info.get("process", ""), info["title"])
@@ -86,7 +97,11 @@ def _windows_mac(secret) -> List[Window]:
                                                Quartz.kCGNullWindowID) or []:
         b = w.get("kCGWindowBounds") or {}
         left, top, width, height = (int(b.get(k, 0)) for k in ("X", "Y", "Width", "Height"))
-        if int(w.get("kCGWindowOwnerPID", -1)) == os.getpid() or width < 2 or height < 2:
+        own = int(w.get("kCGWindowOwnerPID", -1)) == os.getpid()
+        if own and not _kept_out or width < 2 or height < 2:
+            continue
+        if own:                         # (which of hers it is cannot be told from Qt's number: all of them)
+            out.append(Window((left, top, left + width, top + height), True, False))
             continue
         process = str(w.get("kCGWindowOwnerName", "") or "").strip()
         private = secret(process, str(w.get("kCGWindowName", "") or "").strip() or process)
@@ -94,6 +109,11 @@ def _windows_mac(secret) -> List[Window]:
         if private or covers:
             out.append(Window((left, top, left + width, top + height), private, covers))
     return out
+
+
+def own_windows() -> List[Window]:
+    """What is on screen, if a window of her own is to be kept out; for pictures whose private windows are dealt with elsewhere."""
+    return windows_on_screen() if _kept_out else []
 
 
 def hide(img: Image.Image, box: Dict[str, int], windows: Sequence[Window]) -> float:

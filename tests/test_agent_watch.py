@@ -51,7 +51,7 @@ class States(unittest.TestCase):
         self.assertIsNone(aw.codex_state({"type": "response_item", "payload": []}))
 
 
-class Watching(unittest.TestCase):
+class Home(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -78,6 +78,8 @@ class Watching(unittest.TestCase):
         self.w.look(self.now)
         return [(n.kind, n.who, round(n.seconds)) for n in self.w.news()]
 
+
+class Watching(Home):
     def test_from_the_order_to_the_end(self):
         self.write(self.a, user(NOW))
         self.assertEqual(self.look(), [])
@@ -196,6 +198,71 @@ class Watching(unittest.TestCase):
 
     def test_nobody_there(self):
         self.assertEqual(self.look(), [])
+
+
+class Words(Home):
+    """What it is about, only if the user wants to be told."""
+
+    def said(self, *lines, path=None, words=True):
+        path = path or self.a
+        self.w.words = words
+        first = user(NOW) if path == self.a else codex(NOW, "task_started")
+        self.write(path, first)
+        self.w.look(self.now)
+        self.now += 13
+        self.write(path, *lines)
+        self.w.look(self.now)
+        return [n.text for n in self.w.news()]
+
+    @staticmethod
+    def tool(name, given):
+        d = claude(NOW + 5, tool=name)
+        d["message"]["content"][0]["input"] = given
+        return d
+
+    @staticmethod
+    def answer(text):
+        d = claude(NOW + 9, "end_turn")
+        d["message"]["content"][0]["text"] = text
+        return d
+
+    STEPS = {"items": [{"content": "看代码", "status": "in_progress"}, {"content": "改代码", "status": "pending"}, {"content": "测试", "status": "pending"}]}
+
+    def test_a_question_with_its_choices(self):
+        asked = {"questions": [{"question": "推到哪个分支？", "options": [{"label": "dev"}, {"label": "main"}]}]}
+        self.assertEqual(self.said({"type": "custom-title", "customTitle": "修坐姿"}, self.tool("mcp__x__update_plan", self.STEPS),
+                                   self.tool("mcp__x__update_plan", {"advance": True}), self.tool("AskUserQuestion", asked)),
+                         ["任务：修坐姿\n进度：第 2/3 步「改代码」\n要你做：回答「推到哪个分支？」\n可选：dev / main"])
+
+    def test_the_end_with_a_question(self):
+        thinking = claude(NOW + 8, "end_turn")
+        thinking["message"]["content"] = [{"type": "thinking", "thinking": ""}]
+        todo = {"todos": [{"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]}
+        self.assertEqual(self.said(self.tool("TodoWrite", todo), thinking, self.answer("**改好了**，见 [a.py](a.py)。还有别的。\n\n```\nx?\n```\n要我提交吗？")),
+                         ["进度：2 步都做完了\n结果：改好了，见 a.py。\n要你做：回答「要我提交吗？」"])
+
+    def test_steps_left_and_no_question(self):
+        self.assertEqual(self.said(self.tool("update_plan", self.STEPS), self.answer("先到这里。")),
+                         ["进度：做了 1/3 步，还剩「改代码」\n结果：先到这里。"])
+
+    def test_a_new_order_forgets_the_old_plan(self):
+        self.assertEqual(self.said(self.tool("update_plan", self.STEPS), user(NOW + 6, "另一件事"), self.answer("好了。")), ["结果：好了。"])
+
+    def test_codex(self):
+        call = {"type": "response_item", "timestamp": stamp(NOW + 3), "payload": {"type": "function_call", "name": "update_plan", "arguments": json.dumps(
+            {"plan": [{"step": "a", "status": "completed"}, {"step": "b", "status": "completed"}]})}}
+        end = codex(NOW + 9, "task_complete")
+        end["payload"]["last_agent_message"] = "Fixed the bug in v1.2. All good.\nShall I commit it?"
+        self.assertEqual(self.said(call, end, path=self.x), ["进度：2 步都做完了\n结果：Fixed the bug in v1.2.\n要你做：回答「Shall I commit it?」"])
+
+    def test_keys_are_left_out_and_long_words_cut(self):
+        key = "sk-" + "a1" * 12
+        [text] = self.said(self.answer(f"用 {key} 试过了，" + "很长" * 80))
+        self.assertNotIn("a1a1", text)
+        self.assertLess(len(text), 90)
+
+    def test_not_asked_for_nothing_is_kept(self):
+        self.assertEqual(self.said({"type": "custom-title", "customTitle": "修坐姿"}, self.answer("好了。要提交吗？"), words=False), [""])
 
 
 if __name__ == "__main__":

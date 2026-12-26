@@ -49,8 +49,13 @@ class Owner(QObject):
         self._dispatch_dev_tags = lambda text: (text, False)
         self._apply_intent = lambda intent: None
 
-    def _on_critique_ready(self, *args):
-        DesktopPetController._on_critique_ready(self, *args)
+    MORE_MS = DesktopPetController.MORE_MS
+
+    def _keep_out_of_pictures(self, on):
+        self.kept_out = on
+
+    def _on_critique_ready(self, *args, **more):
+        DesktopPetController._on_critique_ready(self, *args, **more)
 
 
 @unittest.skipIf(QApplication is None, "needs PyQt6")
@@ -240,6 +245,22 @@ class Agents(Base):
         c.agents.working.return_value = ()
         self.run_for(c, 0.5)
         c._get_up.assert_called_once()
+
+    def test_what_it_is_about_is_only_in_the_bubble(self):
+        text = "进度：3 步都做完了\n要你做：回答「推送吗？」"
+        c = self.watched(agent_watch_words=True)
+        self.owner.speaker.speak_async, self.owner.speaker.enabled = mock.Mock(), True
+        self.info.update({"process": "a.exe", "scene": "work"})
+        c.agents.news.side_effect = [[aw.News(aw.DONE, "Codex", 20, self.now, text)]] + [[]] * 999      # short, but it waits for an answer
+        [(shown, ms, _)] = self.run_for(c, 1)
+        self.assertTrue(c.agents.words)
+        self.assertTrue(shown.endswith("\n" + text))
+        self.assertGreaterEqual(ms, 25000)
+        self.assertTrue(self.owner.kept_out)
+        for heard in (self.owner.speaker.speak_async.call_args, self.owner.logger.mock_calls, self.owner._last_line):
+            self.assertNotIn("推送", str(heard))
+        c.say("[happy] 别的")
+        self.assertFalse(self.owner.kept_out)
 
     def test_what_she_tells(self):
         def news(kind, seconds, **info):
