@@ -107,7 +107,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import code_ideas, desktop_want, long_memory, quick_reply, relationship, speech_style
+from . import chat_api, code_ideas, desktop_want, long_memory, quick_reply, relationship, speech_style
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -682,8 +682,7 @@ class GeminiCritiqueEngine:
             if not test_key and not is_local_url(test_url):
                 return False, "API Key 不能为空！"
             test_key = test_key or "local"
-            base = test_url.rstrip("/")
-            endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+            endpoint = chat_api.base(test_url) + "/chat/completions"
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {test_key}",
@@ -691,16 +690,17 @@ class GeminiCritiqueEngine:
                 "X-Title": "HaGemi Desktop Pet"
             }
             payload = {
-                "model": test_model,
+                "model": chat_api.model_name(test_model, test_url),
                 "messages": [{"role": "user", "content": "ping"}],
-                "max_tokens": 5
+                "temperature": float(self.config_mgr.get("temperature", 0.88)),      # as in a real request: a model may refuse it
+                "max_tokens": 16
             }
             try:
-                r = requests.post(endpoint, json=payload, headers=headers, timeout=req_timeout)
+                r = chat_api.post(endpoint, payload, headers, req_timeout, local=is_local_url(test_url))
                 if r.status_code == 200:
                     return True, f"连接成功！{test_model} 算力响应正常。"
                 else:
-                    return False, f"API 返回错误 ({r.status_code}): {r.text[:120]}"
+                    return False, chat_api.trouble(r.status_code, r.text, test_url, test_key, test_model)
             except Exception as e:
                 return False, f"网络连接超时或错误: {e}"
 
@@ -1303,8 +1303,7 @@ class GeminiCritiqueEngine:
             return f"[relieved] 喵呜~Vertex 云端连接超时或网络受阻，请检查网络配置喵！"
 
     def _call_openai_compatible(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
-        base = self.custom_url.rstrip("/")
-        endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        endpoint = chat_api.base(self.custom_url) + "/chat/completions"
 
         headers = {
             "Content-Type": "application/json",
@@ -1332,7 +1331,7 @@ class GeminiCritiqueEngine:
         ]
 
         payload = {
-            "model": self.model,
+            "model": chat_api.model_name(self.model, self.custom_url),
             "messages": messages,
             "temperature": float(self.config_mgr.get("temperature", 0.88)),
             "max_tokens": 4000 if getattr(_verbatim, "on", False) else 1500
@@ -1345,18 +1344,7 @@ class GeminiCritiqueEngine:
             payload["reasoning_effort"] = "none"        # thinking aloud would use all of that up before she says a word
 
         try:
-            resp = requests.post(endpoint, json=payload, headers=headers, timeout=(10, self.timeout))
-            for _ in range(2):
-                if not local or resp.status_code not in (400, 415, 422, 500):
-                    break
-                picture = messages[1]["content"] is user_content and bool(image_b64)
-                if "reasoning_effort" in payload and (not picture or re.search(r"reasoning|thinking", resp.text)):
-                    del payload["reasoning_effort"]             # a server that does not know it
-                elif picture:
-                    messages[1]["content"] = user_prompt        # a model that cannot see: it answers to the words alone
-                else:
-                    break
-                resp = requests.post(endpoint, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = chat_api.post(endpoint, payload, headers, (10, self.timeout), local=local, words=user_prompt if image_b64 else None)
             if resp.status_code == 200:
                 result = resp.json()
                 choices = result.get("choices", [])
@@ -1375,7 +1363,10 @@ class GeminiCritiqueEngine:
                     return text or self._nothing_said(f"结束原因: {choices[0].get('finish_reason') or '没有说明原因'}")
                 return self._nothing_said("接口没有返回任何候选")
             else:
-                print(f"[OpenAIEngine] API Error {resp.status_code}: {resp.text}", flush=True)
+                why = chat_api.trouble(resp.status_code, resp.text, self.custom_url, self.api_key, self.model)
+                print(f"[OpenAIEngine] {why}", flush=True)
+                if getattr(self, "logger", None):
+                    self.logger.error(why.replace("\n\n", " "))
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "openai_compatible")

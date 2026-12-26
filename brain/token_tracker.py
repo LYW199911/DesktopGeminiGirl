@@ -21,6 +21,7 @@ REFERENCE_PRICING_USD: Dict[str, Tuple[float, float]] = {
     "claude-sonnet": (3.00, 15.00),
     "claude-opus": (15.00, 75.00),
     "gpt-oss-120b": (0.40, 1.60),
+    "gpt-6-luna": (0.10, 0.50),
 }
 
 

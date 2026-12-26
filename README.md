@@ -216,7 +216,7 @@ The interface is in Chinese. This is an unofficial fan project, not affiliated w
        2. 填入 GCP 项目 ID；
        3. 认证方式任选其一：点击【选择…】选择 GCP 服务账号 JSON 密钥文件，或若本地已登录 gcloud 则直接留空凭据即可自动识别！
      - **Google Gemini 官方原生接口 (AI Studio)**：填入 AI Studio API Key（兼容 `AQ` 与 `AIzaSy` 前缀）。
-     - **OpenRouter / OpenAI 兼容接口**：填入 URL 与 Key。用本机的模型时点「用本机 Ollama」，或填 LM Studio 的 `http://localhost:1234/v1`，不用填 Key。
+     - **OpenRouter / OpenAI 兼容接口**：填入 URL 与 Key。用 OpenAI 自己的 Key 时点「用 OpenAI 官方」。用本机的模型时点「用本机 Ollama」，或填 LM Studio 的 `http://localhost:1234/v1`，不用填 Key。
    - 点击【测试连接】并保存即可！
 
 ### 更多选项

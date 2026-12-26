@@ -12,7 +12,7 @@ from PyQt6.QtGui import QIcon, QTextCursor, QKeySequence
 
 import antigravity_watch
 from config_manager import ConfigManager
-from brain import relationship
+from brain import chat_api, relationship
 from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
@@ -202,8 +202,9 @@ class SettingsWindow(QMainWindow):
         c.row("用哪家的 AI", self.combo_provider)
         self.input_api_url = QLineEdit()
         self.input_api_url.setPlaceholderText("https://openrouter.ai/api/v1 或中转站地址")
-        self.row_api_url = c.row("接口地址", self.input_api_url, button("用本机 Ollama", self._use_ollama),
-                                 hint="本机的模型不用填 Key。LM Studio 填 http://localhost:1234/v1。")
+        self.row_api_url = c.row("接口地址", self.input_api_url)
+        self.row_api_known = c.row("常用地址", button("用 OpenAI 官方", self._use_openai), button("用本机 Ollama", self._use_ollama),
+                                   hint="Key 要和地址是同一家的，本机的不用填。LM Studio 填 http://localhost:1234/v1。")
 
         self.input_vertex_project = QLineEdit()
         self.input_vertex_project.setPlaceholderText("留空时从密钥文件或 gcloud 读取")
@@ -1193,6 +1194,10 @@ class SettingsWindow(QMainWindow):
                 except Exception:
                     pass
 
+    def _use_openai(self):
+        self.input_api_url.setText(chat_api.OPENAI_URL)
+        self.combo_model.setCurrentText(chat_api.OPENAI_MODEL)
+
     def _use_ollama(self):
         self.input_api_url.setText("http://localhost:11434/v1")
         self.combo_model.setCurrentText("")
@@ -1209,6 +1214,7 @@ class SettingsWindow(QMainWindow):
         is_gemini = (prov == "gemini")
 
         self.row_api_url.setVisible(is_openai)
+        self.row_api_known.setVisible(is_openai)
         self.row_balance.setVisible(is_openai)
         for r in self.rows_vertex:
             r.setVisible(is_vertex)
@@ -1370,13 +1376,13 @@ class SettingsWindow(QMainWindow):
 
                     models = sorted(set(models), key=sort_key)
                 elif prov == "openai_compatible":
-                    url = f"{base_url.rstrip('/')}/models"
+                    url = chat_api.base(base_url) + "/models"
                     r = requests.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=10)
                     if r.status_code != 200:
-                        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]}")
+                        raise RuntimeError(chat_api.trouble(r.status_code, r.text, base_url, key))
                     for item in r.json().get("data", []):
                         mid = item.get("id", "")
-                        if mid:
+                        if mid and (chat_api.can_chat(mid) or not chat_api.is_openai(base_url)):
                             models.append(mid)
                     models = sorted(set(models))
 
