@@ -9,7 +9,7 @@ import gc
 import ctypes
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
 from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, QPointF, pyqtSignal
-from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QTransform, QAction
+from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QPixmap, QTransform, QAction
 
 from app_paths import ASSETS_DIR
 from brain.emotions import known
@@ -142,6 +142,30 @@ class FloatingParticle:
         self.y += self.vy
         self.alpha -= 5.5
         return self.alpha > 0
+
+    _drawn = {}         # (character, colour, size, screen scale) -> picture; writing an emoji takes over 2 ms
+
+    def paint(self, painter):
+        scale = painter.device().devicePixelRatioF() or 1.0
+        key = (self.char, self.color.rgb(), int(self.size), scale)
+        pic = self._drawn.get(key)
+        side = int(self.size) * 3               # the character stands in the middle of it, with room to spare
+        if pic is None:
+            pic = QPixmap(math.ceil(side * scale), math.ceil(side * scale))
+            pic.setDevicePixelRatio(scale)
+            pic.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pic)
+            p.setRenderHints(painter.renderHints())
+            p.setFont(QFont("Segoe UI Emoji", int(self.size)))
+            p.setPen(self.color)
+            p.drawText(side // 4, side * 2 // 3, self.char)
+            p.end()
+            if len(self._drawn) > 400:
+                self._drawn.clear()
+            self._drawn[key] = pic
+        painter.setOpacity(max(0.0, min(1.0, self.alpha / 255.0)))
+        painter.drawPixmap(int(self.x) - side // 4, int(self.y) - side * 2 // 3, pic)
+        painter.setOpacity(1.0)
 
 class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     open_settings = pyqtSignal()
@@ -926,6 +950,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def set_emotion(self, emotion: str, hold_ms: int = 6000):
         """Her reaction to the line she is about to say: a move of the body now, and a face for
         `hold_ms` or until she has finished speaking (set_speaking)."""
+        if not self._sprite_enabled:
+            return                              # out of sight: nothing is played, and nothing kept for later
         em = known(emotion)
         self._mood = MOOD_FACES[em]
         self._mood_until = time.perf_counter() + hold_ms / 1000.0
@@ -986,6 +1012,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self.playback_speed_multiplier = self.dynamic_fps / 12.0
 
     def trigger_happy_reaction(self, x=None, y=None):
+        if not self._sprite_enabled:
+            return
         if x is None:
             x = self.width() / 2.0
         if y is None:
@@ -997,7 +1025,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def trigger_gesture(self, key: str, toward_x: Optional[int] = None, text: Optional[str] = None) -> bool:
         """Play a drawn gesture (GESTURE_KEYS). `toward_x`: global x that "point" should aim at;
         `text`: what the sign says (up to 6 characters, empty: one of her own)."""
-        if not self._rig_handles(key) or self.is_dragging or self._is_sleeping_anim or self._is_peeking or self._air:
+        if not self._sprite_enabled or not self._rig_handles(key) or self.is_dragging or self._is_sleeping_anim or self._is_peeking or self._air:
             return False
         if self._sit_state is not None and key not in ("wave", "hips", "heart", "shy", "cry"):
             return False                        # seated she only has her face for it
@@ -1081,6 +1109,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._carry_state = None
             self._is_peeking = False
             self._peek_timer.stop()
+            self.particles.clear()              # nothing moves them on from here
+            self._action_queue.clear()
             self.physics_timer.stop()
             self.eviction_timer.stop()
             self.bubble.hide()
@@ -2489,12 +2519,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
     def _paint_overlays(self, painter):
         for p in self.particles:
-            color = QColor(p.color)
-            color.setAlpha(max(0, min(255, int(p.alpha))))
-            font = QFont("Segoe UI Emoji", int(p.size))
-            painter.setFont(font)
-            painter.setPen(color)
-            painter.drawText(int(p.x), int(p.y), p.char)
+            p.paint(painter)
 
         if self._is_voice_listening:
             draw_listening_mic(painter, self.width(), self.time_counter)

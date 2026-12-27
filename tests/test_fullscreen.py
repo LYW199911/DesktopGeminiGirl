@@ -1,4 +1,5 @@
 """She steps back while a full-screen game is in front (perception/fullscreen.py, main.py)."""
+import importlib.util
 import os
 import sys
 import types
@@ -34,6 +35,70 @@ class InFront(unittest.TestCase):
         self.assertEqual(self.ask(CHAT, before=GAME), 0)                   # another window over the game
         self.assertEqual(self.ask(CHAT, before=GAME, facts={CHAT: (False, "B")}), GAME)
         self.assertEqual(self.ask(CHAT, before=GAME, facts={CHAT: (False, "B"), GAME: (False, "A")}), 0)
+
+    def test_the_start_menu_does_not_end_the_game(self):
+        for name in ("searchhost.exe", "StartMenuExperienceHost.exe", "ShellExperienceHost.exe"):
+            self.assertEqual(self.ask(CHAT, before=GAME, process=name), GAME, name)
+            self.assertEqual(self.ask(CHAT, before=GAME, process=name, facts={GAME: (False, "A")}), 0, name)    # minimised
+            self.assertEqual(self.ask(CHAT, process=name), 0, name)
+        self.assertEqual(self.ask(CHAT, before=GAME, process="explorer.exe"), 0)       # a folder, the taskbar
+
+
+@unittest.skipUnless(importlib.util.find_spec("PyQt6"), "needs PyQt6")
+class OutOfSight(unittest.TestCase):
+    """What she would have done while hidden must not come all at once when she is back."""
+
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+        from config_manager import ConfigManager
+        import ui.dynamic_pet_widget as dpw
+        self.app, self.dpw = QApplication.instance() or QApplication([]), dpw
+        base = {"dynamic_idle_style": "live2d_rt", "walk_enabled": False, "jetpack_fly_enabled": False,
+                "dev_desktop_agent_enabled": False, "pet_pos_x": None, "pet_pos_y": None, "target_height": 240}
+        for p in (mock.patch.object(ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),
+                  mock.patch.object(ConfigManager, "load", lambda s: s.config),      # (never the user's own file)
+                  mock.patch.dict(ConfigManager().config, base)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.pet = dpw.DynamicDesktopPetWidget()
+        self.pet.physics_timer.stop()
+        self.addCleanup(self.pet.deleteLater)
+        self.addCleanup(lambda: self.pet.set_sprite_enabled(False))                    # (stops its timers)
+
+    def test_no_pile_of_hearts(self):
+        p = self.pet
+        p.trigger_happy_reaction()
+        self.assertEqual(len(p.particles), 7)
+        p._enqueue_action("emotion", "love")
+        p.set_sprite_enabled(False)
+        self.assertEqual((p.particles, p._action_queue), ([], []))
+        with mock.patch.object(self.dpw.random, "random", lambda: 0.99):               # always the hop with hearts
+            for em in ("excited", "happy", "love", "confident") * 5:
+                p.set_emotion(em)
+        self.assertFalse(p.trigger_gesture("heart"))
+        p.trigger_happy_reaction()
+        self.assertEqual(p.particles, [])
+        p.set_sprite_enabled(True)
+        p.physics_timer.stop()
+        self.assertEqual((p.particles, p._action_queue, p.current_action_key), ([], [], "idle"))
+        p.trigger_happy_reaction()                                                     # and she still can
+        self.assertEqual((len(p.particles), p.current_action_key), (7, "happy"))
+
+    def test_a_heart_is_written_once(self):
+        from PyQt6.QtGui import QImage, QPainter
+        P = self.dpw.FloatingParticle
+        heart = P(60, 60)
+        img = QImage(120, 120, QImage.Format.Format_ARGB32_Premultiplied)
+        with mock.patch.dict(P._drawn, clear=True):
+            for alpha in (255.0, 130.0, 20.0):
+                heart.alpha = alpha
+                heart.x += 3
+                painter = QPainter(img)
+                heart.paint(painter)
+                self.assertEqual(painter.opacity(), 1.0)
+                painter.end()
+            self.assertEqual(len(P._drawn), 1)
 
 
 class Controller(unittest.TestCase):
