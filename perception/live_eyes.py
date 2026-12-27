@@ -127,6 +127,7 @@ def grab(rect: Dict[str, int]):
     """This part of the desktop as a PIL image, or None."""
     import mss
     from PIL import Image
+    from perception import private_view
     with mss.mss() as sct:
         all_screens = sct.monitors[0]
         left, top = max(all_screens["left"], rect["left"]), max(all_screens["top"], rect["top"])
@@ -134,8 +135,13 @@ def grab(rect: Dict[str, int]):
         bottom = min(all_screens["top"] + all_screens["height"], rect["top"] + rect["height"])
         if right - left < 80 or bottom - top < 80:
             return None
-        shot = sct.grab({"left": left, "top": top, "width": right - left, "height": bottom - top})
-        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        box = {"left": left, "top": top, "width": right - left, "height": bottom - top}
+        before = private_view.own_windows()
+        shot = sct.grab(box)
+        image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        for windows in (before, private_view.own_windows()):
+            private_view.hide(image, box, windows)
+        return image
 
 
 def to_jpeg(image, quality: int = 72) -> bytes:

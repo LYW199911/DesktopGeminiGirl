@@ -276,7 +276,7 @@ class Together(unittest.TestCase):
         self.assertEqual(kinds, ["activityStart", "text", "audio", "text", "activityEnd"])
         self.assertEqual(texts[-1], "[主人说话] “这个人是谁”")
         self.assertEqual(len(heard[0]), len(VOICE))
-        self.assertIn("听到你说：这个人是谁", o.live.badge.state.text())
+        self.until(lambda: "听到你说：这个人是谁" in o.live.badge.state.text())
         self.assertTrue(any("这个人是谁" in str(c) for c in o.logger.info.call_args_list))
         self.assertIn("这个人是谁", o.memory[-1] if len(o.pet.bubbles) < 2 else str(o.memory))
         self.assertEqual(o.live._heard_times, 1)
@@ -550,7 +550,7 @@ class Hooks(unittest.TestCase):
         c.speaker.enabled, c.auto_mode, c.pet_mode, c._last_line, c._analyze_seq = True, True, "dynamic", ("", 0), 0
         c.config_mgr.get.side_effect = lambda k, d=None: {"ai_idle_think_enabled": True}.get(k, cm.DEFAULT_CONFIG.get(k, d))
         c.live.running = running
-        c.companion.reply.return_value = c.companion.quiet.return_value = False
+        c.companion.reply.return_value = c.companion.order.return_value = c.companion.quiet.return_value = False
         c._game_hwnd = 0
         return c
 

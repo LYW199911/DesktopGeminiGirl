@@ -99,7 +99,7 @@ class Page(unittest.TestCase):
         may_go_together = [{"walk_enabled", "wandering_enabled"}, {"jetpack_fly_enabled", "wandering_enabled"},
                            {"window_interaction_enabled", "window_carry_enabled"}, {"pet_mode", "dynamic_idle_style"},
                            {"enable_pet_sprite", "enable_bubble", "enable_tts"},
-                           {"persona_style", "catchphrases"}, {"api_provider", "model"}]
+                           {"persona_style", "catchphrases"}, {"api_provider", "model", "models_by_provider"}]
         # These have a file or nothing of their own behind them
         others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope"}
         seen = set()
@@ -232,6 +232,95 @@ class Page(unittest.TestCase):
         self.assertEqual(self.disk()["pet_name"], before["pet_name"])
         w.save_and_apply()
         self.assertEqual((self.disk()["pet_name"], self.disk()["gravity_mode"]), ("小哈", "normal"))
+
+    def test_asks_before_changes_are_lost(self):
+        import ui.settings_window as sw
+        w = self.window()
+        heard = []
+        w.settings_applied.connect(lambda: heard.append(1))
+        w.show()
+        self.addCleanup(w.hide)
+        self.app.processEvents()
+
+        def close(answer):
+            """answer: the button clicked: 0 save, 1 do not save, 2 go on; None: there must be no question."""
+            sw.QMessageBox.reset_mock()
+            box, buttons = sw.QMessageBox.return_value, [object() for _ in range(3)]
+            box.addButton.side_effect = buttons
+            box.clickedButton.return_value = buttons[answer or 0]
+            w.close()
+            self.assertEqual(box.exec.call_count, 0 if answer is None else 1)
+            gone = not w.isVisible()
+            w.show()
+            return gone
+        for i in range(w.combo_provider.count()):       # only looking at the pages changes nothing
+            w.nav.setCurrentRow(i)
+        self.assertTrue(close(None))
+        w.input_name.setText("小哈")
+        self.assertFalse(close(2))
+        self.assertEqual((w.input_name.text(), self.disk()["pet_name"]), ("小哈", "哈Gemi"))
+        self.assertTrue(close(1))
+        self.assertEqual((w.input_name.text(), self.disk()["pet_name"], heard), ("哈Gemi", "哈Gemi", []))
+        w.slider_bubble_font.setValue(w.slider_bubble_font.value() + 1)
+        self.assertTrue(close(1))
+        self.assertEqual(len(heard), 1)                 # the pet goes back to the size that is saved
+        w.input_name.setText("小哈")
+        self.assertTrue(close(0))
+        self.assertEqual(self.disk()["pet_name"], "小哈")
+        self.assertTrue(close(None))
+        w.chk_autostart.setChecked(not w.chk_autostart.isChecked())
+        self.assertFalse(close(2))
+        w.hide()
+        self.assertTrue(w.may_close())
+
+    def test_each_provider_keeps_its_model(self):
+        w = self.window(api_provider="antigravity", model="gemini-helium-low")
+        go = lambda p: w.combo_provider.setCurrentIndex(w.combo_provider.findData(p))
+        name = lambda: w.combo_model.currentText()
+        self.assertEqual(name(), "gemini-helium-low")
+        go("openai_compatible")
+        self.assertEqual(name(), "google/gemini-3.8-flash")
+        w._use_lm_studio()
+        self.assertEqual(name(), "")
+        w.combo_model.setCurrentText("gemma")
+        w._use_openai()
+        w._use_lm_studio()
+        self.assertEqual(name(), "gemma")
+        w.save_and_apply()
+        w = self.window(**self.disk())                  # the pet is started again
+        self.assertEqual(name(), "gemma")
+        go("antigravity")
+        self.assertEqual(name(), "gemini-helium-low")
+        w.save_and_apply()
+        self.assertEqual(self.disk()["model"], "gemini-helium-low")
+        w = self.window(**self.disk())
+        self.assertEqual(name(), "gemini-helium-low")
+        go("gemini")
+        self.assertEqual(name(), "gemini-3.8-flash")
+        go("antigravity")
+        self.assertEqual((name(), w._changed()), ("gemini-helium-low", {}))
+        go("openai_compatible")
+        self.assertEqual(name(), "gemma")
+
+    def test_lm_studio_rows(self):
+        from ui import lm_studio_rows as rows
+        at_once = lambda target, daemon: mock.Mock(start=target)
+        with mock.patch.object(rows.lm_studio, "load", return_value=(True, "好了。")) as load, \
+                mock.patch.object(rows.lm_studio, "unload", side_effect=RuntimeError("x")), \
+                mock.patch.object(rows.threading, "Thread", at_once):
+            w = self.window(api_provider="openai_compatible", custom_api_url="http://localhost:1234/v1", model="big")
+            self.assertFalse(w.lms.row.isHidden())
+            w.lms.load()
+            load.assert_called_with("big", "http://localhost:1234/v1", instead_of="big")
+            self.assertEqual(w.lms.row.hint.text(), "好了。")
+            w.combo_model.setCurrentText("small")
+            w.lms.load()
+            self.assertIn("保存", w.lms.row.hint.text())
+            w.lms.unload()
+            self.assertIn("出错", w.lms.row.hint.text())
+            self.assertTrue(w.lms.btn_load.isEnabled())
+            w.input_api_url.setText("http://localhost:11434/v1")
+            self.assertTrue(w.lms.row.isHidden() and w.lms.row_auto.isHidden())
 
     def test_rows_fit_the_choice(self):
         w = self.window()

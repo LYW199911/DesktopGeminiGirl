@@ -80,6 +80,18 @@ class Capture(unittest.TestCase):
             self.assertIsNone(self.shoot(None))                     # (what windows there are cannot be told)
 
 
+class HerOwn(unittest.TestCase):
+    def test_only_while_one_is_kept_out(self):
+        with mock.patch.object(pv, "_kept_out", set()), mock.patch.object(pv, "windows_on_screen", return_value=[W((0, 0, 9, 9), True, False)]) as look:
+            self.assertEqual(pv.own_windows(), [])
+            look.assert_not_called()
+            pv.keep_out(5)
+            self.assertEqual(len(pv.own_windows()), 1)
+            pv.keep_out(5, False)
+            pv.keep_out(5, False)
+            self.assertEqual(pv.own_windows(), [])
+
+
 @unittest.skipUnless(sys.platform == "win32", "Windows only")
 class RealWindows(unittest.TestCase):
     def test_lists_without_errors(self):

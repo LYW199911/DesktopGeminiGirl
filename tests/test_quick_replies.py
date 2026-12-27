@@ -128,6 +128,7 @@ class Controller(unittest.TestCase):
         c._opened_turn = 0
         c._answered_about_code, c._wants_code_review = (lambda t: False), (lambda t, i: False)
         c._apply_intent = mock.Mock()
+        c._keep_out_of_pictures = lambda on: None
         c.critique_ready = types.SimpleNamespace(emit=c.said.append)
         c.engine = types.SimpleNamespace(timeout=30, generate_interactive_reply=lambda *a, **k: (c.asked.append((a, k)), "嗯")[1])
         return c

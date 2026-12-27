@@ -34,6 +34,29 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
 _verbatim = threading.local()       # .on: this thread asks for code, which must come back as it was written
 
 
+def is_local_url(url: str) -> bool:
+    """A model server on this computer (Ollama, LM Studio, …): most of them know no key."""
+    from urllib.parse import urlsplit
+    try:
+        return (urlsplit(url if "//" in url else "//" + url).hostname or "") in ("localhost", "127.0.0.1", "::1")
+    except ValueError:
+        return False
+
+
+def _once(text: str, endless: bool = False) -> str:
+    """Up to where it begins to say the same again: small models can go round in circles. endless: it was cut off."""
+    second = re.match(r"((?:\s*\[[a-z_]+\])*[^\[]*\w.*?)\s*\[[a-z_]+\]", text, flags=re.S)
+    if second:                                  # a second feeling begins a second line: only the first is hers
+        text = second.group(1) + "".join(re.findall(r"\s*\[REPLIES[^\]]*\]", text[second.end():])[-1:])
+    parts, said = re.split(r"(?<=[。！？!?~\n])", text), set()
+    for i, part in enumerate(parts):
+        words = re.sub(r"\W", "", part)
+        if len(words) >= 5 and words in said:
+            return "".join(parts[:i]).strip()
+        said.add(words)
+    return "".join(parts[:2]).strip()[:120] if endless else text
+
+
 def _tidy(text: str) -> str:
     """Her line without quotation marks around or in it."""
     if getattr(_verbatim, "on", False):
@@ -84,7 +107,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import code_ideas, desktop_want, long_memory, quick_reply, relationship, speech_style
+from . import chat_api, code_ideas, desktop_want, lm_studio, long_memory, quick_reply, relationship, speech_style, timers
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -592,7 +615,10 @@ class GeminiCritiqueEngine:
 
     @property
     def api_key(self) -> str:
-        return self.config_mgr.get("api_key", "").strip()
+        key = self.config_mgr.get("api_key", "").strip()
+        if not key and str(self.config_mgr.get("api_provider", "")).strip().lower() == "openai_compatible" and is_local_url(self.custom_url):
+            return "local"
+        return key
 
     @property
     def model(self) -> str:
@@ -653,10 +679,10 @@ class GeminiCritiqueEngine:
             test_prov = "vertex"
 
         if test_prov == "openai_compatible":
-            if not test_key:
+            if not test_key and not is_local_url(test_url):
                 return False, "API Key 不能为空！"
-            base = test_url.rstrip("/")
-            endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+            test_key = test_key or "local"
+            endpoint = chat_api.base(test_url) + "/chat/completions"
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {test_key}",
@@ -664,16 +690,17 @@ class GeminiCritiqueEngine:
                 "X-Title": "HaGemi Desktop Pet"
             }
             payload = {
-                "model": test_model,
+                "model": chat_api.model_name(test_model, test_url),
                 "messages": [{"role": "user", "content": "ping"}],
-                "max_tokens": 5
+                "temperature": float(self.config_mgr.get("temperature", 0.88)),      # as in a real request: a model may refuse it
+                "max_tokens": 16
             }
             try:
-                r = requests.post(endpoint, json=payload, headers=headers, timeout=req_timeout)
+                r = chat_api.post(endpoint, payload, headers, req_timeout, local=is_local_url(test_url))
                 if r.status_code == 200:
                     return True, f"连接成功！{test_model} 算力响应正常。"
                 else:
-                    return False, f"API 返回错误 ({r.status_code}): {r.text[:120]}"
+                    return False, chat_api.trouble(r.status_code, r.text, test_url, test_key, test_model)
             except Exception as e:
                 return False, f"网络连接超时或错误: {e}"
 
@@ -847,7 +874,46 @@ class GeminiCritiqueEngine:
 
     def _reply_prompt(self) -> str:
         on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
-        return quick_reply.PROMPT if on else ""
+        return quick_reply.PROMPT if on and not self.at_home() else ""
+
+    def at_home(self) -> bool:
+        return self.provider == "openai_compatible" and is_local_url(self.custom_url)
+
+    def _ask_small(self, system: str, words: str, temperature: float) -> str:
+        """One short question to a model on this computer; "" if it does not answer."""
+        payload = {"model": self.model, "temperature": temperature, "max_tokens": 80, "reasoning_effort": "none",
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": words}]}
+        try:
+            r = chat_api.post(chat_api.base(self.custom_url) + "/chat/completions", payload,
+                              {"Authorization": f"Bearer {self.api_key}"}, (3, 8), local=True)
+            return (r.json()["choices"][0]["message"].get("content") or "") if r.status_code == 200 else ""
+        except (requests.exceptions.RequestException, ValueError, LookupError, TypeError, AttributeError):
+            return ""
+
+    def _orders(self, comment: str, menu: str, status: str) -> tuple:
+        """(the tags for what the user wants done to the computer, what she is told about it). Only a model on this
+        computer is asked beforehand; the others get the whole list and decide while they answer."""
+        if not self.at_home() or not menu:
+            return "", desktop_want.system_prompt(menu, status)
+        said = self._ask_small(desktop_want.ORDER_PROMPT.format(menu=menu, status=status), f"主人说：{comment}", 0) \
+            if desktop_want.may_order(comment) else "[NONE]"
+        if not said:
+            return "", desktop_want.system_prompt(menu, status)
+        from perception import system_actions
+        todo = system_actions.pick(desktop_want.parse_tags(said)[1].get("sys"))
+        tags = "".join(f"[SYS: {k}]" if n is None else f"[SYS: {k}={n}]" for k, n in todo)
+        return tags, desktop_want.ordered_prompt("，".join(system_actions.title(k, n) for k, n in todo), status)
+
+    def _with_replies(self, text: str, comment: str = "") -> str:
+        """A model on this computer is asked for the quick replies by themselves: better ones, for less than a second."""
+        on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
+        line = re.sub(r"\[[^\]]*\]|【[^】]*】", "", text or "").strip()
+        if not on or not line or not self.at_home() or quick_reply.parse_replies(text)[1]:
+            return text
+        said = self._ask_small(relationship.reword(quick_reply.OWN_PROMPT, self.config_mgr.get),
+                               (f"（主人刚才说：{comment}）\n" if comment else "") + line, 1.0)
+        replies = quick_reply.parse_replies(said)[1]
+        return f"{quick_reply.strip_replies(text)} [REPLIES: {'|'.join(replies)}]" if replies else text
 
     def generate_idle_thought(self, ctx: dict) -> str:
         """Her own free time: a cheap text-only call deciding what she wants to do next."""
@@ -997,7 +1063,7 @@ class GeminiCritiqueEngine:
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return text
+        return self._with_replies(text)
 
     def generate_interactive_reply(
         self,
@@ -1037,6 +1103,7 @@ class GeminiCritiqueEngine:
         sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64))
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
         recent = speech_style.pet_lines(self.context_memory.history)
+        orders, about_system = self._orders(user_comment, *system) if system else ("", "")
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
             user_comment=user_comment,
@@ -1049,7 +1116,8 @@ class GeminiCritiqueEngine:
                 self._watching_prompt(window_title),
                 desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
                 desktop_want.desktop_prompt(desktop, want),
-                desktop_want.system_prompt(*system) if system else "",
+                about_system,
+                timers.TAG_PROMPT if timers.maybe(user_comment) else "",
                 desktop_want.HONEST_PROMPT,
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
                                               process=process_name, title=window_title)) if x),
@@ -1060,6 +1128,8 @@ class GeminiCritiqueEngine:
 
         if self.provider == "openai_compatible":
             text = self._call_openai_compatible(sys_prompt, user_prompt, image_b64, pet_name)
+            if orders and not speech_style.is_failure(text):
+                text = f"{text} {orders}"
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
@@ -1080,7 +1150,7 @@ class GeminiCritiqueEngine:
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return text
+        return self._with_replies(text, user_comment)
 
     def _quick(self) -> bool:
         return bool(self.config_mgr.get("antigravity_quick", True))
@@ -1276,8 +1346,7 @@ class GeminiCritiqueEngine:
             return f"[relieved] 喵呜~Vertex 云端连接超时或网络受阻，请检查网络配置喵！"
 
     def _call_openai_compatible(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
-        base = self.custom_url.rstrip("/")
-        endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        endpoint = chat_api.base(self.custom_url) + "/chat/completions"
 
         headers = {
             "Content-Type": "application/json",
@@ -1305,20 +1374,27 @@ class GeminiCritiqueEngine:
         ]
 
         payload = {
-            "model": self.model,
+            "model": chat_api.model_name(self.model, self.custom_url),
             "messages": messages,
             "temperature": float(self.config_mgr.get("temperature", 0.88)),
             "max_tokens": 4000 if getattr(_verbatim, "on", False) else 1500
         }
 
+        local = is_local_url(self.custom_url)
+        small = local and not getattr(_verbatim, "on", False)
+        if small:                               # a small model may never come to an end by itself
+            payload["max_tokens"] = 300       # (her lines take about 100)
+            payload["reasoning_effort"] = "none"        # thinking aloud would use all of that up before she says a word
+
         try:
-            resp = requests.post(endpoint, json=payload, headers=headers, timeout=(10, self.timeout))
+            resp = chat_api.post(endpoint, payload, headers, (10, self.timeout), local=local, words=user_prompt if image_b64 else None)
             if resp.status_code == 200:
                 result = resp.json()
                 choices = result.get("choices", [])
                 if choices:
                     text = ((choices[0].get("message") or {}).get("content") or "").strip()
-                    text = _tidy(text)
+                    text = _tidy(re.sub(r"^.*</think>|^\s*<think>.*", "", text, flags=re.S))       # (some local models think aloud)
+                    text = _once(text, choices[0].get("finish_reason") == "length") if small else text
                     try:
                         from brain.token_tracker import TokenTracker
                         u = result.get("usage", {})
@@ -1330,7 +1406,10 @@ class GeminiCritiqueEngine:
                     return text or self._nothing_said(f"结束原因: {choices[0].get('finish_reason') or '没有说明原因'}")
                 return self._nothing_said("接口没有返回任何候选")
             else:
-                print(f"[OpenAIEngine] API Error {resp.status_code}: {resp.text}", flush=True)
+                why = chat_api.trouble(resp.status_code, resp.text, self.custom_url, self.api_key, self.model)
+                print(f"[OpenAIEngine] {why}", flush=True)
+                if getattr(self, "logger", None):
+                    self.logger.error(why.replace("\n\n", " "))
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "openai_compatible")
@@ -1338,6 +1417,8 @@ class GeminiCritiqueEngine:
             return f"[relieved] 喵呜~自定义 API 连接超时了({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
         except Exception as e:
             print(f"[OpenAIEngine] Request failed: {e}", flush=True)
+            if local and isinstance(e, requests.exceptions.ConnectionError):
+                return lm_studio.why_not(self.custom_url)
             return f"[relieved] 喵呜~网络连接异常，请检查 API 接口配置喵！"
 
     def summarize_release_notes(self, tag: str, release_body: str) -> str:

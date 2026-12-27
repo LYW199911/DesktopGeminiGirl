@@ -9,6 +9,7 @@ class DesktopPetTray(QSystemTrayIcon):
     toggle_pet_visibility = pyqtSignal()
     toggle_tts = pyqtSignal()
     toggle_sleep_mode = pyqtSignal()
+    toggle_click_through = pyqtSignal()
     quit_requested = pyqtSignal()
 
     def __init__(self, icon_path: str, parent=None):
@@ -67,6 +68,11 @@ class DesktopPetTray(QSystemTrayIcon):
         self.act_tts = QAction("开启/关闭语音 (Ctrl+F10)", self)
         self.act_tts.triggered.connect(self.toggle_tts.emit)
         menu.addAction(self.act_tts)
+
+        self.act_through = QAction("鼠标穿透（点不到她）", self)
+        self.act_through.setCheckable(True)
+        self.act_through.triggered.connect(self.toggle_click_through.emit)
+        menu.addAction(self.act_through)
 
         self.act_sleep = QAction("睡眠模式 (关闭立绘与感知)", self)
         self.act_sleep.setCheckable(True)

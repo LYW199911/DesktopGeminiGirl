@@ -27,7 +27,7 @@ import antigravity_watch
 if antigravity_watch.FLAG in sys.argv:       # waits for Antigravity, without loading Qt
     sys.exit(antigravity_watch.run())
 
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtWidgets import QApplication, QFileDialog, QWidget
 from PyQt6.QtCore import QObject, QPoint, pyqtSignal, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication
 
@@ -42,11 +42,11 @@ from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want, relationship
+from brain import code_ideas, desktop_want, lm_studio, relationship, timers
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
-from brain.speech_style import split_silent
+from brain.speech_style import is_failure, split_silent
 from perception.hotkey_listener import GlobalHotkeyManager
 from perception.voice_controller import VoiceInputMixin
 
@@ -56,13 +56,13 @@ from ui.screen_pointer_overlay import ScreenPointerOverlay
 from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
-from ui import code_idea_dialog
+from ui import click_through, code_idea_dialog
 from ui import companion
 from ui.live_watch import LiveWatch, live_of
 from ui.second_pet import SecondPetKeeper
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
-from perception import desktop_items, system_actions
+from perception import desktop_items, private_view, system_actions
 from perception.ui_element import control_at, element_at
 from version import VERSION
 
@@ -181,6 +181,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
         self.tray.toggle_tts.connect(self.toggle_tts)
         self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
+        self.tray.toggle_click_through.connect(self.toggle_click_through)
         self.tray.quit_requested.connect(self.quit)
 
         # Settings window signals
@@ -230,6 +231,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Startup flow: check update first (priority), otherwise show QQ group popup if enabled
         if "--auto-close" not in sys.argv:
+            lm_studio.load_at_start(self.config_mgr, self.logger)
             if self.config_mgr.get("auto_check_update", True):
                 QTimer.singleShot(1800, self._check_update_on_startup)
             elif self.config_mgr.get("show_qq_group_popup", True):
@@ -262,6 +264,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.toggle_tts.connect(self.toggle_tts)
         pet.toggle_auto.connect(self.toggle_auto)
         pet.toggle_step_back.connect(self.toggle_step_back)
+        pet.toggle_click_through.connect(self.toggle_click_through)
+        if self._click_through:
+            click_through.apply(pet, True)
         pet.toggle_live_watch.connect(lambda: self.live.toggle())
         pet.enter_sleep_mode.connect(self._enter_sleep_from_pet)
         pet.quit_app.connect(self.quit)
@@ -1040,6 +1045,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 text = self.engine.generate_critique(scene, title, proc, image_b64, silence=silence, opened=opened)
                 if seq != self._analyze_seq:
                     return
+                if auto and is_failure(text) and self.engine.at_home():
+                    self.logger.info("本机的模型没开或者没有回答，这次不说话。")
+                    self.critique_ready.emit("")
+                    return
                 if silence != "never":
                     quiet, rest = split_silent(str(text or ""))
                     self.rate_limiter.record_outcome(quiet)
@@ -1186,6 +1195,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         return True
 
     def handle_user_reply(self, user_comment: str, context: dict = None):
+        user_comment = desktop_want.heard(user_comment)
         if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
             return
         if live_of(self) and self.live.say(user_comment):
@@ -1229,6 +1239,13 @@ class DesktopPetController(QObject, VoiceInputMixin):
         def worker():
             try:
                 image_b64 = shot = desk = None
+                to = desktop_want.output_order(user_comment) if may_system else ""
+                if to:
+                    text = system_actions.answer_output(to)
+                    if seq == self._analyze_seq:
+                        self._system_for = {"comment": user_comment, "window": info}
+                        self.critique_ready.emit(text)
+                    return
                 if may_open:
                     items = desktop_items.worth_telling(desktop_items.scan(self.activity.blocklist()),
                                                         f"{user_comment} {want.what if want else ''}", whole_desktop)
@@ -1265,6 +1282,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self._click_shot = shot if may_click else None
                 self._desktop_shot = desk
                 self._system_for = {"comment": user_comment, "window": info} if may_system else None
+                self._timed = str(text) if timers.names_time(user_comment) else ""      # only this answer may set a timer
                 if text and str(text).strip():
                     self.critique_ready.emit(str(text))
                 else:
@@ -1297,8 +1315,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     QUICK_REPLY_MS = 14000
 
-    def _on_critique_ready(self, raw_text: str, buttons=()):
-        """buttons: answers to a question of the program's own, shown whatever the setting for quick replies."""
+    MORE_MS = 25000                             # time to read what is only shown
+
+    def _on_critique_ready(self, raw_text: str, buttons=(), more: str = ""):
+        """buttons: answers to a question of the program's own, shown whatever the setting for quick replies.
+        more: for the bubble alone; not spoken, not logged and never sent to the AI."""
         self._analyze_watchdog.stop()
         self._set_pet_thinking(False)
         emotion, clean_text = split_emotion(raw_text)
@@ -1306,6 +1327,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         clean_text, intent = parse_intent(clean_text)
         if intent and intent.get("do") == "push" and "SYS" in clean_text:
             intent.pop("do")                    # she arranges the window through Windows this time
+        if raw_text and raw_text == getattr(self, "_timed", ""):
+            self._timed = ""
+            clean_text = companion.heard_by_ai(self, clean_text)
         clean_text, clicking = self._dispatch_dev_tags(clean_text)
         if clicking and intent:
             intent.pop("go", None)              # she must not walk in front of what she points at
@@ -1337,9 +1361,21 @@ class DesktopPetController(QObject, VoiceInputMixin):
             initial_duration = max(initial_duration, self.QUICK_REPLY_MS)     # time to read and choose
         else:
             replies = []
-        self.pet.show_critique(clean_text, duration_ms=initial_duration, replies=replies)
+        if more:
+            initial_duration = max(initial_duration, self.MORE_MS)
+            self._keep_out_of_pictures(True)
+        self.pet.show_critique(f"{clean_text}\n{more}" if more else clean_text, duration_ms=initial_duration, replies=replies)
+        if not more:
+            self._keep_out_of_pictures(False)
         if not live_of(self):                   # one voice at a time
             self.speaker.speak_async(clean_text)
+
+    def _keep_out_of_pictures(self, on: bool):
+        """Her bubble, and the window that opens its text again, are blacked out in the pictures the AI gets."""
+        for name in ("bubble", "interaction_dialog"):
+            w = getattr(self.pet, name, None)
+            if isinstance(w, QWidget) and (on or not (name == "interaction_dialog" and w.isVisible())):
+                private_view.keep_out(int(w.winId()), on)
 
     def _on_speech_started(self, duration_ms: int):
         base_sec = float(self.config_mgr.get("bubble_duration", 8))
@@ -1555,6 +1591,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.logger.info("全屏游戏时退到后台：" + ("开（不显示立绘和气泡，其他照常）" if on else "关"))
         self.pet.show_critique("好喵，你全屏打游戏时本喵就退到后台，退出全屏再回来~" if on else "那本喵就一直待在你前面喵~", duration_ms=5000)
 
+    _click_through = False        # not kept: after a start she can always be clicked
+
+    def toggle_click_through(self):
+        self._click_through = on = not self._click_through
+        click_through.apply(self.pet, on)
+        self.tray.act_through.setChecked(on)
+        self.logger.info("鼠标穿透：" + ("开（在右下角托盘图标的右键菜单里关）" if on else "关"))
+        self.pet.show_critique("好喵，现在点本喵会点到后面的东西。想恢复的话，右键右下角的托盘图标，再点一次「鼠标穿透」~" if on
+                               else "本喵又能被摸到啦喵~", duration_ms=9000 if on else 4000)
+
     def _watch_fullscreen_game(self):
         if not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
             return
@@ -1599,6 +1645,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.pet.show()
 
     def quit(self):
+        if not self.settings_win.may_close():
+            return
         self.logger.info("退出哈Gemi")
         self._cleanup_voice_input()
         self.live.stop("退出程序", say=False, wait=True)
@@ -1610,6 +1658,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         except Exception:
             pass
         self.second_pet.close()
+        self.companion.close()
         if self.pet:
             if hasattr(self.pet, "face_capture"):
                 self.pet.face_capture.stop()

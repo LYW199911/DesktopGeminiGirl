@@ -12,12 +12,13 @@ from PyQt6.QtGui import QIcon, QTextCursor, QKeySequence
 
 import antigravity_watch
 from config_manager import ConfigManager
-from brain import relationship
+from brain import chat_api, lm_studio, relationship
 from log_manager import get_log_manager
 from app_paths import ASSETS_DIR
 from version import VERSION
 from .hidpi import PictureLabel
 from .img_utils import remove_white_background
+from .lm_studio_rows import LmStudioRows
 from .companion_page import CompanionPage
 from .memory_dialog import EVERYTHING_CONSENT
 from .relation_card import RelationCard
@@ -106,6 +107,10 @@ class SettingsWindow(QMainWindow):
         self._custom_capture_rect = []
         self._dev_disclaimer_accepted = False
         self._as_loaded = {}
+        self._starts_as_loaded = ()
+        self._is_loading = False
+        self._models, self._place = {}, ""      # the model last used with each provider or address; the one shown
+        self._asking = False
 
         self.setWindowTitle(f"哈Gemi · 设置中心 {VERSION}")
         self.setMinimumSize(860, 600)
@@ -203,6 +208,9 @@ class SettingsWindow(QMainWindow):
         self.input_api_url = QLineEdit()
         self.input_api_url.setPlaceholderText("https://openrouter.ai/api/v1 或中转站地址")
         self.row_api_url = c.row("接口地址", self.input_api_url)
+        self.row_api_known = c.row("常用地址", button("OpenAI 官方", self._use_openai), button("本机 LM Studio", self._use_lm_studio),
+                                   button("本机 Ollama", self._use_ollama), hint="Key 要和地址是同一家的，本机的不用填。")
+        self.input_api_url.textChanged.connect(lambda _t: self._on_address_changed())
 
         self.input_vertex_project = QLineEdit()
         self.input_vertex_project.setPlaceholderText("留空时从密钥文件或 gcloud 读取")
@@ -235,6 +243,8 @@ class SettingsWindow(QMainWindow):
         self.combo_model.currentTextChanged.connect(lambda _t: self._on_price_source())
         self.btn_refresh_models = button("刷新", lambda: self._refresh_models_async(silent=False), "拉取这个账号现在能用的模型")
         c.row("模型", self.combo_model, self.btn_refresh_models, hint="列表里没有的，直接输入名字。")
+        self.lms = LmStudioRows(c, lambda: self.input_api_url.text().strip(), lambda: self.combo_model.currentText().strip(),
+                                lambda: str(self.config_mgr.get("model", "") or ""), self)
         self.chk_agy_quick = Switch()
         self.row_agy_quick = c.row("回话更快", self.chk_agy_quick, hint="说话前少想一点，大约快一倍，也更省额度。模型名带 -low / -high 时以它为准。")
         c.row("试一下能不能用", button("测试连接", self._test_api_connection))
@@ -448,6 +458,8 @@ class SettingsWindow(QMainWindow):
                                         ("腾讯云一句话识别", "tencent"))
         self.combo_asr_provider.currentIndexChanged.connect(lambda _: self._sync_asr())
         c.row("语音识别", self.combo_asr_provider)
+        self.combo_asr_language = Combo(("只认中文，写成简体", "zh"), ("自动判断（会说英文时选）", "auto"))
+        c.row("识别语言", self.combo_asr_language, hint="自动判断时，短句子有时会被当成日文或写成繁体。")
         self.key_voice_hotkey = QKeySequenceEdit()
         self.key_voice_hotkey.setMaximumSequenceLength(1)
         c.row("快捷键", self.key_voice_hotkey,
@@ -608,6 +620,7 @@ class SettingsWindow(QMainWindow):
         finally:
             self._is_loading = False
         self._as_loaded = self._values()
+        self._starts_as_loaded = self._starts()
 
     @staticmethod
     def _pick(combo, value, default: int = 0):
@@ -633,12 +646,14 @@ class SettingsWindow(QMainWindow):
         self.combo_vertex_loc.setCurrentText(cfg.get("vertex_location", "global"))
         self.input_vertex_creds.setText(cfg.get("vertex_credentials_file", ""))
         self._on_provider_changed()
+        self._models, self._place = dict(cfg.get("models_by_provider") or {}), self._model_place()
         if self.input_key.isEnabled():          # with Antigravity it shows a status in clear text
             self.input_key.setText(cfg.get("api_key", ""))
         self.combo_model.setCurrentText(cfg.get("model", "gemini-3.8-flash"))
         if cfg.get("api_key", "").strip() and self.combo_provider.currentData() != "antigravity":
             QTimer.singleShot(300, lambda: self._refresh_models_async(silent=True))
         self.chk_agy_quick.setChecked(bool(cfg.get("antigravity_quick", True)))
+        self.lms.chk_auto.setChecked(bool(cfg.get("lm_studio_autoload", False)))
         self._pick(self.combo_price_mode, cfg.get("token_price_mode", "auto"))
         self.input_price_in.setText(f"{cfg.get('token_custom_input_price', 0.15)}")
         self.input_price_out.setText(f"{cfg.get('token_custom_output_price', 0.60)}")
@@ -698,6 +713,7 @@ class SettingsWindow(QMainWindow):
         self.slider_pitch.setValue(self._number(cfg.get("tts_pitch", "+10Hz"), 10))
         self.slider_volume.setValue(self._number(cfg.get("tts_volume", 100), 100))
         self._pick(self.combo_asr_provider, cfg.get("asr_provider", "tencent"))
+        self._pick(self.combo_asr_language, cfg.get("asr_language", "zh"))
         self._sync_asr()
         self.key_voice_hotkey.setKeySequence(QKeySequence(cfg.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"))
         self.input_tencent_secret_id.setText(cfg.get("tencent_secret_id", ""))
@@ -754,6 +770,8 @@ class SettingsWindow(QMainWindow):
             "antigravity_cli_path": self.input_agy_path.text().strip(),
             "antigravity_quick": self.chk_agy_quick.isChecked(),
             "model": self.combo_model.currentText().strip(),
+            "models_by_provider": {**self._models, self._model_place(): self.combo_model.currentText().strip()},
+            "lm_studio_autoload": self.lms.chk_auto.isChecked(),
             "token_price_mode": self.combo_price_mode.currentData(),
             "token_custom_input_price": price(self.input_price_in, "token_custom_input_price"),
             "token_custom_output_price": price(self.input_price_out, "token_custom_output_price"),
@@ -798,6 +816,7 @@ class SettingsWindow(QMainWindow):
             "tts_api_key": self.input_tts_key.text().strip(),
             "tts_model": self.input_tts_model.text().strip(),
             "asr_provider": self.combo_asr_provider.currentData(),
+            "asr_language": self.combo_asr_language.currentData(),
             "voice_hotkey": self.key_voice_hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText) or "Ctrl+F1",
             "tencent_secret_id": self.input_tencent_secret_id.text().strip(),
             "tencent_secret_key": self.input_tencent_secret_key.text().strip(),
@@ -815,9 +834,55 @@ class SettingsWindow(QMainWindow):
         v.update(self.card_second.values())
         return v
 
+    def _starts(self) -> tuple:
+        """What is kept in Windows and not in config.json."""
+        return self.chk_autostart.isChecked(), self.chk_with_antigravity.isChecked()
+
+    def _changed(self) -> dict:
+        changed = {k: v for k, v in self._values().items() if k not in self._as_loaded or self._as_loaded[k] != v}
+        return {} if set(changed) == {"models_by_provider"} else changed        # (only looked at another provider)
+
+    def may_close(self) -> bool:
+        """Asks what to do with changes not saved yet; False: the user wants to go on here."""
+        if self._asking:
+            return False
+        changed = self._changed()
+        if not self.isVisible() or not changed and self._starts() == self._starts_as_loaded:
+            return True
+        if self.isMinimized():
+            self.showNormal()
+        self._asking = True
+        try:
+            msg = QMessageBox(self)
+            msg.setWindowTitle("还没保存")
+            msg.setIcon(QMessageBox.Icon.Question)
+            msg.setText("设置里有改动还没保存，要保存吗？")
+            save = msg.addButton("保存", QMessageBox.ButtonRole.AcceptRole)
+            drop = msg.addButton("不保存", QMessageBox.ButtonRole.DestructiveRole)
+            back = msg.addButton("继续修改", QMessageBox.ButtonRole.RejectRole)
+            msg.setDefaultButton(save)
+            msg.setEscapeButton(back)
+            msg.exec()
+            clicked = msg.clickedButton()
+        finally:
+            self._asking = False
+        if clicked == save:
+            self.save_and_apply()
+        elif clicked == drop:
+            self._load_values()
+            self._preview_timer.stop()
+            if {"target_height", "bubble_scale", "bubble_font_size"} & set(changed):
+                self.settings_applied.emit()    # the pet shows these before they are saved
+        return clicked in (save, drop)
+
+    def closeEvent(self, event):
+        if self.may_close():
+            super().closeEvent(event)
+        else:
+            event.ignore()
+
     def save_and_apply(self):
-        now = self._values()
-        changed = {k: v for k, v in now.items() if k not in self._as_loaded or self._as_loaded[k] != v}
+        changed = self._changed()
         by_hand = self.config_mgr.save(changed)
         self.config_mgr.set_autostart(self.chk_autostart.isChecked())
         if sys.platform == "win32":
@@ -827,6 +892,7 @@ class SettingsWindow(QMainWindow):
         if by_hand:                             # config.json was edited meanwhile
             self._load_values()
         self._as_loaded = self._values()
+        self._starts_as_loaded = self._starts()
         self.logger.info("用户保存并应用了新的控制台设置！")
         self.lbl_saved.setText("已保存，已经生效。")
         self.lbl_saved.setStyleSheet("color: #7ee2a8;")
@@ -839,6 +905,7 @@ class SettingsWindow(QMainWindow):
         self._refresh_token_stats_label()
         self._refresh_log_display()
         self._sync_agy_models()
+        self.lms.look()
 
     # ==========================
     # Voice services on this computer
@@ -1192,9 +1259,44 @@ class SettingsWindow(QMainWindow):
                 except Exception:
                     pass
 
+    def _model_place(self) -> str:
+        """Where the model on the page belongs: each provider has its own names, and so has each address."""
+        prov = self.combo_provider.currentData()
+        return chat_api.base(self.input_api_url.text().strip()) if prov == "openai_compatible" else prov
+
+    def _use_address(self, url: str, model: str = ""):
+        self._models[self._place] = self.combo_model.currentText().strip()
+        self.input_api_url.setText(url)
+        self.combo_model.setCurrentText(self._models.get(self._place) or model)
+
+    def _use_openai(self):
+        self._use_address(chat_api.OPENAI_URL, chat_api.OPENAI_MODEL)
+
+    def _use_lm_studio(self):
+        self._use_address(lm_studio.URL)
+        self._refresh_models_async(silent=True)
+
+    def _on_address_changed(self):
+        if not self._is_loading and self.combo_provider.currentData() == "openai_compatible":
+            self._place = self._model_place()
+        self._sync_lm_studio()
+
+    def _sync_lm_studio(self):
+        on = self.combo_provider.currentData() == "openai_compatible" and lm_studio.is_here(self.input_api_url.text().strip())
+        self.lms.set_visible(on)
+        if on and self.isVisible():
+            self.lms.look()
+
+    def _use_ollama(self):
+        self._use_address("http://localhost:11434/v1")
+        self._refresh_models_async()
+
     def _on_provider_changed(self):
         prov = self.combo_provider.currentData()
         curr_text = self.combo_model.currentText()
+        if not self._is_loading:
+            self._models[self._place] = curr_text.strip()
+            self._place = self._model_place()
         self.combo_model.clear()
 
         is_vertex = (prov == "vertex")
@@ -1203,6 +1305,8 @@ class SettingsWindow(QMainWindow):
         is_gemini = (prov == "gemini")
 
         self.row_api_url.setVisible(is_openai)
+        self.row_api_known.setVisible(is_openai)
+        self._sync_lm_studio()
         self.row_balance.setVisible(is_openai)
         for r in self.rows_vertex:
             r.setVisible(is_vertex)
@@ -1285,6 +1389,13 @@ class SettingsWindow(QMainWindow):
             else:
                 self.combo_model.setCurrentIndex(0)
 
+        if not self._is_loading:                # the one used here before, not the name from the provider just left
+            from brain.gemini_client import is_local_url
+            if self._models.get(self._place):
+                self.combo_model.setCurrentText(self._models[self._place])
+            elif curr_text not in items and not is_agy:
+                self.combo_model.setCurrentText("" if is_openai and is_local_url(self._place) else items[0])
+
     def _on_persona_preset_changed(self, text: str):
         self._update_persona_desc(text)
         if getattr(self, "_is_loading", False):
@@ -1315,6 +1426,10 @@ class SettingsWindow(QMainWindow):
                 QMessageBox.information(self, "刷新模型", "这种接口没法在线拉取模型列表，下拉框里只是几个常用的名字。\n要用别的模型，直接在框里输入名称就行。")
             return
         agy_path = self.input_agy_path.text().strip()
+        from brain.gemini_client import is_local_url
+        at_home = prov == "openai_compatible" and is_local_url(base_url)
+        if at_home:
+            key = self.input_key.text().strip() or "local"
         if prov != "antigravity" and not key:
             if not silent:
                 QMessageBox.warning(self, "刷新模型", "请先填写 API Key 再刷新模型列表。")
@@ -1360,13 +1475,13 @@ class SettingsWindow(QMainWindow):
 
                     models = sorted(set(models), key=sort_key)
                 elif prov == "openai_compatible":
-                    url = f"{base_url.rstrip('/')}/models"
+                    url = chat_api.base(base_url) + "/models"
                     r = requests.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=10)
                     if r.status_code != 200:
-                        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]}")
+                        raise RuntimeError(chat_api.trouble(r.status_code, r.text, base_url, key))
                     for item in r.json().get("data", []):
                         mid = item.get("id", "")
-                        if mid:
+                        if mid and (chat_api.can_chat(mid) or not chat_api.is_openai(base_url)):
                             models.append(mid)
                     models = sorted(set(models))
 
@@ -1385,7 +1500,9 @@ class SettingsWindow(QMainWindow):
             return                              # the user has moved on to another provider meanwhile
         if err:
             if not silent:
-                QMessageBox.warning(self, "刷新失败", f"拉取模型列表失败：{err}")
+                from brain.gemini_client import is_local_url
+                hint = "\n\n这是本机的地址：请先打开 Ollama 或 LM Studio，再刷新一次。" if prov == "openai_compatible" and is_local_url(self.input_api_url.text().strip()) else ""
+                QMessageBox.warning(self, "刷新失败", f"拉取模型列表失败：{err}{hint}")
             return
         if not models:
             if not silent:
@@ -1481,10 +1598,11 @@ class SettingsWindow(QMainWindow):
         vertex_proj = self.input_vertex_project.text().strip()
         vertex_creds = self.input_vertex_creds.text().strip()
 
+        from brain.gemini_client import is_local_url
         if prov == "antigravity":
             # Antigravity uses local credentials
             pass
-        elif prov != "vertex" and not key:
+        elif prov != "vertex" and not key and not (prov == "openai_compatible" and is_local_url(custom_url)):
             QMessageBox.warning(self, "提示", "请先填入 API Key！")
             return
         elif prov == "vertex" and not key and not vertex_creds:
