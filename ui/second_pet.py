@@ -315,7 +315,7 @@ class SecondPet(DynamicDesktopPetWidget):
 
 class SecondPetKeeper(QObject):
     TICK_MS = 400
-    _answered = pyqtSignal(str)
+    _answered = pyqtSignal(int, str)    # which question, her words
     _written = pyqtSignal(object)
 
     def __init__(self, controller):
@@ -335,7 +335,8 @@ class SecondPetKeeper(QObject):
         self._caught = False                # it began with a whisper the main pet has heard
         self._choices = []                  # the quick replies to the main pet's line; they stay while the two go on
         self._speaks_until = 0.0            # her own bubble is being read
-        self._asking = self._writing = self._secret = False
+        self._asking, self._asked = "", 0       # the user's words she is thinking about, and how many times they asked
+        self._writing = self._secret = False
         self._script_at = -SCRIPT_GAP
         self._answered.connect(self._on_answer)
         self._written.connect(self._on_script)
@@ -391,7 +392,7 @@ class SecondPetKeeper(QObject):
         p.speech = lambda: self._words_of(self.c.pet)
         p.open_settings.connect(self.c.show_settings)
         p.quit_app.connect(self.c.quit)
-        p.user_replied.connect(lambda text: self.takes_reply(text, to_her=True))
+        p.user_replied.connect(self._written_to_her)
         p.dev_action_requested.connect(lambda what: QTimer.singleShot(0, self._go_home) if what == "go_home" else None)
         p.wake_from_sleep.connect(lambda: self.c.set_sleep_mode(False) if self.c._is_sleeping else None)
         self._same_size(main)
@@ -526,6 +527,13 @@ class SecondPetKeeper(QObject):
         return bool(self.pet is not None and self.pet.isVisible() and self.cfg.get("enable_bubble", True) and not self.c._is_sleeping
                     and not companion.keeps_quiet(self.c) and not (live and live.running) and not (face and face.on))
 
+    def hush(self):
+        """The user has something to say: she stops, and what the two still had to say to each other is dropped."""
+        self._next, self._speaks_until = [], 0.0
+        if self.pet is not None:
+            self._do(self.rules._break_off())
+            self.pet.stop_speaking()
+
     def answers(self, chain, line: str, choices=()):
         """`chain` (pet_duo.split): what the two say to each other after `line`, which the main one says just now."""
         if self.pet is not None and self.partner.here:
@@ -589,6 +597,10 @@ class SecondPetKeeper(QObject):
         if engine is not None:
             engine.context_memory.record_second(words, self.partner.b)
 
+    def _written_to_her(self, text: str):
+        self.c.make_way_for_user()
+        self.takes_reply(text, to_her=True)
+
     def takes_reply(self, comment: str, to_her: bool = False) -> bool:
         """The user speaks to her: she answers, not the main pet. to_her: it was typed into her own box."""
         p, main = self.pet, self.c.pet
@@ -601,11 +613,11 @@ class SecondPetKeeper(QObject):
             if to_her:                          # only the lines written here: she has none for this
                 self._speak("shy", "我现在只会说固定的几句……设置里能让我用 AI 说话。")
             return to_her
-        if self._asking:
-            return True
-        self._asking, self._next = True, []
-        self._secret = pet_duo.whispers(comment)
         self.c.logger.info(f"主人对{self.partner.b}说: \"{without_secrets(comment)}\"")
+        comment = f"{self._asking}\n{comment}" if self._asking else comment      # she answers both in one go
+        self._asked += 1
+        number, self._asking, self._next = self._asked, comment, []
+        self._secret = pet_duo.whispers(comment)
         self._look_at(p, main, 4.0)
         p.set_thinking(True)
 
@@ -615,12 +627,14 @@ class SecondPetKeeper(QObject):
             except Exception as e:
                 self.c.logger.error(f"{self.partner.b}回话出错: {type(e).__name__}: {e}")
                 text = ""
-            self._answered.emit(str(text or ""))
+            self._answered.emit(number, str(text or ""))
         threading.Thread(target=worker, name="second-reply", daemon=True).start()
         return True
 
-    def _on_answer(self, text: str):
-        self._asking = False
+    def _on_answer(self, number: int, text: str):
+        if number != self._asked:
+            return                              # the user has said something more since
+        self._asking = ""
         if self.pet is None:
             return
         self.pet.set_thinking(False)

@@ -1061,11 +1061,13 @@ class GeminiCritiqueEngine:
         process_name: str,
         image_b64: Optional[str] = None,
         silence: str = "never",
-        opened: str = ""
+        opened: str = "",
+        wanted=lambda: True
     ) -> str:
         """opened: what she has just clicked on, with the user's leave.
         silence: "never", "allowed" (she may answer SILENT when there is nothing new) or "over"
-        (she was quiet long enough and should pick a new subject). Silent → speech_style.split_silent."""
+        (she was quiet long enough and should pick a new subject). Silent → speech_style.split_silent.
+        wanted: False once nobody will hear it; then it is not remembered as said."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
@@ -1127,7 +1129,7 @@ class GeminiCritiqueEngine:
         if speech_style.is_failure(text):
             return text                         # not something she said, so not remembered either
         text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt, taught)
-        if text:
+        if text and wanted():
             self.long_memory.mentioned(note, text)
             said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
@@ -1147,12 +1149,13 @@ class GeminiCritiqueEngine:
         may_click: bool = False,
         may_danmu: bool = False,
         desktop=(),
-        system: tuple = ()
+        system: tuple = (),
+        wanted=lambda: True
     ) -> str:
         """reply_to: her line the user is answering; it may belong to another window's history.
         want: what she said she would like to open. may_click: she may ask for a click this time.
         may_danmu: she may propose a bullet comment. desktop: the things there that she may open.
-        system: (list, state) of what she may do to the computer itself."""
+        system: (list, state) of what she may do to the computer itself. wanted: as in generate_critique."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
@@ -1219,7 +1222,7 @@ class GeminiCritiqueEngine:
             return text
         look_up = web_search.wanted(text) if self.may_search() else ""
         text = self._vary(web_search.without_tag(text), recent, custom_prompt, taught)
-        if text:
+        if text and wanted():
             said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
@@ -1260,7 +1263,7 @@ class GeminiCritiqueEngine:
         return bool(self.config_mgr.get("web_search_enabled", True)) and self.can_search()
 
     def look_up(self, question: str, before: str, info: dict, timeout: int = 60, what: str = "",
-                said: str = "") -> "web_search.Found":
+                said: str = "", wanted=lambda: True) -> "web_search.Found":
         """Answers from the web. What she knows of the user and the screenshot stay out of it.
         what: her own words for what to look up, after generate_interactive_reply."""
         get = self.config_mgr.get
@@ -1277,7 +1280,7 @@ class GeminiCritiqueEngine:
         scene, title = info.get("scene", "general"), info.get("title", "")
         if not what:
             self.context_memory.record_user_comment(scene, title, question)
-        if found.text:
+        if found.text and wanted():
             self.context_memory.record_critique(scene, title, found.text, pet_name=name)
         return found
 

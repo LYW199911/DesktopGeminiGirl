@@ -62,8 +62,8 @@ _SHAPES = tuple((kind, re.compile(shape + _END)) for kind, shape in (
     (WATCH, rf"(?=.*陪我){_ME}(?:一起|一块)?看{_SEE}"),
     (WATCH_END, r"(?:你|帮我|先|可以|那|就)*(?:(?:结束|停止|停掉|取消|退出|关掉|关闭)陪看(?:模式)?|陪看(?:模式)?(?:结束|停止|关掉)|(?:不|不用|别)再?陪看|不用陪我看)了?"),
 ))
-_FILLER = re.compile(r"(?:好了?|好的|行了?|乖|嘘|喂|嘿|嗯+|呃+|那个|拜托|求你|听话|够了|谢谢你?|晚安|[太好]吵了?|吵死了?|好吗|行吗|好不好)" + _END)
-_REASON = re.compile(r"我(?:们)?(?:现在|正|先|还)?(?:在|要|得|想|有点|准备)(?!.*(?:[说讲喊叫让告骂]|怎么|什么|吗)).{1,12}")
+FILLER = re.compile(r"(?:好了?|好的|行了?|乖|嘘|喂|嘿|嗯+|呃+|那个|拜托|求你|听话|够了|谢谢你?|晚安|[太好]吵了?|吵死了?|好吗|行吗|好不好)" + _END)
+REASON = re.compile(r"我(?:们)?(?:现在|正|先|还)?(?:在|要|得|想|有点|准备)(?!.*(?:[说讲喊叫让告骂]|怎么|什么|吗)).{1,12}")
 # What speech recognition makes of 专注 and 陪看
 _MISHEARD = ((re.compile(r"(?:专[住著驻]|转[注住]|砖注)(?=模式|计时|\d|[一二两三四五六七八九十半])"), "专注"), (re.compile(r"[培赔配](?=看模式|看$)"), "陪"))
 
@@ -117,9 +117,9 @@ def read(text: str, name: str = "") -> Optional[SelfOrder]:
         o = _part(part)
         if o:
             found.append(o)
-        elif not (_FILLER.fullmatch(part) or _REASON.fullmatch(part)):
+        elif not (FILLER.fullmatch(part) or REASON.fullmatch(part)):
             return None
-        elif _REASON.fullmatch(part):
+        elif REASON.fullmatch(part):
             others = True
     kinds = {o.kind for o in found}
     for less, more in ((QUIET, FOCUS), (WAKE, FOCUS), (WAKE, WATCH), (WAKE, SPEAK)):     # the second does the first as well

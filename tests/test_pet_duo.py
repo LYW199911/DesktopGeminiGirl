@@ -287,6 +287,34 @@ if sp_tests.QApplication is not None:
             self.later(6)
             self.assertEqual(self.lines, ["[smirk] 她在发呆喵"])
 
+        def test_two_questions_to_her_are_answered_in_one_go(self):
+            _, p = self.begin()
+            first, asked = threading.Event(), []
+
+            def reply(comment):
+                asked.append(comment)
+                if len(asked) == 1:
+                    first.wait(5)
+                    return "[happy] 旧的"
+                return "[happy] 新的"
+            self.c.engine.second_reply.side_effect = reply
+            self.k.takes_reply("小Gemi，在吗")
+            self.k.takes_reply("小Gemi，几点了")
+            said = []
+            self.k._speak = lambda emotion, words: said.append(words)
+            first.set()
+            self.wait()
+            self.assertEqual((sorted(asked), said), (["小Gemi，在吗", "小Gemi，在吗\n小Gemi，几点了"], ["新的"]))
+
+        def test_both_stop_when_the_user_speaks(self):
+            _, p = self.begin()
+            self.k.answers(self.CHAIN, "又输了")
+            p.set_speaking(5000)
+            self.k.hush()
+            self.assertEqual((self.k._next, p._speak_until), ([], 0.0))
+            self.later(4)
+            self.assertNotEqual(p.bubble._full_text, "其实是队友掉线")
+
         def test_no_answer(self):
             _, p = self.begin()
             self.c.engine.second_reply.side_effect = OSError("x")

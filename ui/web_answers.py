@@ -49,13 +49,13 @@ class WebAnswers(QObject):
         self.owner.pet.bubble.hide_bubble()
         return True
 
-    def takes(self, text: str, info: dict, seq: int) -> bool:
-        """Whether this is hers to look up; then she is on it."""
+    def takes(self, text: str, info: dict, seq: int, unanswered: str = "") -> bool:
+        """Whether this is hers to look up; then she is on it. unanswered: what the user said just before, to be answered as well."""
         (before, since), self._before = self._before, (text, time.time())
         before = before if time.time() - since <= web_search.REMEMBER_SECONDS else ""
         joke = web_search.joke_meant(text, before)      # 「这叫流行梗懂不懂」
         # Only words that lean on the last ones take those along
-        before = joke or (before if web_search.leans_on_last(text) else "")
+        before = joke or unanswered or (before if web_search.leans_on_last(text) else "")
         her, asked, asked_at = self._asked
         self._asked = ("", "", 0.0)
         answers = bool(her) and self.owner._last_line[0] == her and time.time() - asked_at <= self.ASK_SECONDS \
@@ -90,7 +90,7 @@ class WebAnswers(QObject):
         if not what:
             return
         said = desktop_want.strip_tags(strip_replies(strip_intent(split_emotion(answer)[1])))
-        found, url = self._find(text, "", info, what, said)
+        found, url = self._find(text, "", info, what, said, seq)
         if found is not None and found.text and found.searched:
             self.more.emit(found, url, seq)
 
@@ -111,12 +111,13 @@ class WebAnswers(QObject):
         return True
 
     def _look_up(self, text: str, before: str, info: dict, seq: int):
-        self.ready.emit(*self._find(text, before, info), seq)
+        self.ready.emit(*self._find(text, before, info, seq=seq), seq)
 
-    def _find(self, text: str, before: str, info: dict, what: str = "", said: str = ""):
+    def _find(self, text: str, before: str, info: dict, what: str = "", said: str = "", seq: int = 0):
         found, url = None, ""
         try:
-            found = self.owner.engine.look_up(text, before, info, timeout=self.WAIT_SECONDS, what=what, said=said)
+            found = self.owner.engine.look_up(text, before, info, timeout=self.WAIT_SECONDS, what=what, said=said,
+                                              wanted=lambda: seq == self.owner._analyze_seq)
             url = web_search.sources(found.links)
         except Exception as e:
             self.owner.logger.error(f"联网搜索出错: {e}")

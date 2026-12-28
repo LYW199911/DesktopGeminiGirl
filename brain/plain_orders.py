@@ -9,6 +9,8 @@ import re
 from typing import NamedTuple, Optional
 from urllib.parse import quote
 
+from .pet_duo import NAME, _heard
+
 
 class Site(NamedTuple):
     title: str
@@ -56,7 +58,21 @@ class WebOrder(NamedTuple):
     called: str = ""
 
 
-_PLEASE = (r"^\s*(?:(?:哈\s*gemi|嘿|喂|那个|那|呃+|嗯+|麻烦|拜托|请|你|能不能|可不可以|可以|能|直接|现在|我想要?|我要|帮我|帮忙|给我|替我|来)"
+def names() -> tuple:
+    """What the pets are called in the settings; ui/helping_hands.py puts that in here."""
+    return ()
+
+
+def without_names(comment: str, at_the_end: bool = False) -> str:
+    """The user's words without the name of the pet they are said to: 「小Gemi，打开B站」 → 「打开B站」.
+    at_the_end: also from there, where it may as well be what is to be written or looked up."""
+    called = [n.strip() for n in names() if n and n.strip()]
+    called = "|".join([_heard(n) if len(n) > 1 else re.escape(n.lower()) + r"(?=[，,。、\s])" for n in called] + [_heard("哈Gemi"), _heard(NAME)])
+    c = re.sub(rf"^((?:嘿|喂|哎|诶|那个|呃+|嗯+|[，,\s])*)(?:{called})[，,\s]*", r"\1", comment or "", flags=re.I)
+    return re.sub(rf"[，,\s]\s*(?:{called})[。.!！~～\s]*$", "", c, flags=re.I) if at_the_end else c
+
+
+_PLEASE = (r"^\s*(?:(?:嘿|喂|那个|那|呃+|嗯+|麻烦|拜托|请|你|能不能|可不可以|可以|能|直接|现在|我想要?|我要|帮我|帮忙|给我|替我|来)"
            r"[，,\s]*)*")
 _FIND = r"(?:搜索一下|搜一下|搜一搜|搜搜看?|搜索|搜个|搜|查一下|查一查|查查|查找|查|找一下|找一找|找找|找个|找|search\s+for|search)"
 _ON = r"(?:\s*(?:网站|网页版?|官网|首页|主页))?\s*(?:上面|里面|上边|上|里)?"
@@ -88,7 +104,7 @@ def _site(said: str) -> Site:
 
 
 def web_order(comment: str) -> Optional[WebOrder]:
-    c = re.sub(r"(?<=[a-z0-9])\s*点\s*(?=(?:com|cn|net|org|io|tv|ai|jp|co)\b)", ".", (comment or "").strip(), flags=re.I)
+    c = re.sub(r"(?<=[a-z0-9])\s*点\s*(?=(?:com|cn|net|org|io|tv|ai|jp|co)\b)", ".", without_names(comment).strip(), flags=re.I)
     if len(c) > 120:
         return None
     m = _SEARCH.match(c) or _SEARCH_2.match(c) or _DU.match(c)
@@ -139,7 +155,7 @@ CHATS = {p for a in APPS if a.title != "记事本" for p in a.programs}
 _APP = "|".join(a.called for a in APPS)
 _BOX = r"(?:聊天|输入|对话|搜索|文本|消息|编辑)?框|搜索栏|光标|这里|这儿|这边|那里"
 _WRITE = r"(?:输入|键入|录入|打上|打出|写上|写下|填上|填入|敲上|打字|打一句|打一段|打几个字|打下)"
-_MAY = r"(?P<may>(?:\s*(?:哈\s*gemi|嘿|喂|呃+|嗯+|那个|麻烦|拜托|请|你|能不能|可不可以|可以|能|我想要?|我要|帮我|帮忙|给我|替我|直接)[，,\s]*)*)"
+_MAY = r"(?P<may>(?:\s*(?:嘿|喂|呃+|嗯+|那个|麻烦|拜托|请|你|能不能|可不可以|可以|能|我想要?|我要|帮我|帮忙|给我|替我|直接)[，,\s]*)*)"
 _WHERE = rf"(?:(?:在|往|到|给|用)?\s*(?:我的?|这个)?\s*(?P<app>{_APP})?\s*的?\s*(?P<box>{_BOX})?\s*(?:上面|里面|里边|上|里|中)?)"
 _TYPE = re.compile(rf"^{_MAY}(?P<where>{_WHERE})[，,\s]*(?P<may2>(?:帮我|给我|替我|请)?)\s*{_WRITE}"
                    r"(?:一下|一句话?|文字|内容|进去|这句话?|这些字?|说|写)*\s*[:：，,\s]*(?P<text>.*)$", re.I | re.S)
@@ -162,7 +178,7 @@ class TypeOrder(NamedTuple):
 
 
 def type_order(comment: str) -> Optional[TypeOrder]:
-    c = (comment or "").strip()
+    c = without_names(comment).strip()
     m = _PUT.match(c)
     if not m:
         m = _TYPE.match(c)

@@ -544,7 +544,7 @@ class Hooks(unittest.TestCase):
 
     def controller(self, running=True):
         c = mock.Mock()
-        c._is_sleeping = c._is_analyzing = c._voice_recording = c._voice_transcribing = c._auto_task = False
+        c._is_sleeping = c._is_analyzing = c._voice_recording = c._voice_transcribing = False
         c._danmu_said_yes.return_value = c._answered_about_code.return_value = False
         c._dispatch_dev_tags.side_effect = lambda text: (text, False)
         c.speaker.enabled, c.auto_mode, c.pet_mode, c._last_line, c._analyze_seq = True, True, "dynamic", ("", 0), 0

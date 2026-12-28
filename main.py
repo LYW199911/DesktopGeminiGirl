@@ -92,6 +92,7 @@ def create_pet_widget(mode: str, cfg_mgr: ConfigManager):
 
 class DesktopPetController(QObject, VoiceInputMixin):
     critique_ready = pyqtSignal(str)
+    answer_ready = pyqtSignal(int, str)              # which request it belongs to, her words
     idle_thought_ready = pyqtSignal(str)
     speech_started = pyqtSignal(int)
     voice_toggle_requested = pyqtSignal()
@@ -135,7 +136,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.auto_mode = self.config_mgr.get("auto_mode", True)
         self._is_analyzing = False
         self._analyze_seq = 0
-        self._auto_task = False                 # the running request is her own look, not the user's
+        self._unanswered = ""                   # the user's words she is thinking about; "": it is her own look
+        self._reviewing = 0                     # the request that is a look at the user's code
         self._last_line = ("", 0.0)             # what she said last, and when
         self._analyze_watchdog = QTimer(self)
         self._analyze_watchdog.setSingleShot(True)
@@ -164,6 +166,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Connect controller signals
         self.critique_ready.connect(self._on_critique_ready)
+        self.answer_ready.connect(self._on_answer)
         self.opened_on_desktop.connect(self._wait_for_opened)
         self.code_idea_ready.connect(self._on_code_idea)
         self.idle_thought_ready.connect(self._on_idle_thought_ready)
@@ -449,9 +452,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
                                  other="以后自动开" if self._asks_by_setting(verdict) else "")
         return ""
 
-    def _ask_system(self, tags, asked: dict) -> str:
+    def _ask_system(self, tags, asked: dict, done: str = "") -> str:
         """The user wants something done to the computer: at once if it is easily undone, else after a
-        countdown or a yes. Returns why not, or ""."""
+        countdown or a yes. Returns why not, or "". done: what she says afterwards."""
         if self.desktop_actor.stopped:
             return "已经紧急停止，在右键菜单「互动」里可以恢复"
         orders = system_actions.pick(tags)
@@ -473,7 +476,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if any(k in ("window_close", "tab_close") for k, _ in orders) and window.get("title"):
             what += f"「{window['title'][:24]}」"
         if verdict == "now":
-            self._do_system(orders, window)
+            self._do_system(orders, window, done)
             return ""
         self.logger.info(f"她要{what}，" + (f"先问主人：{why}。" if verdict == "ask" else "倒数中，按 Esc 可以取消。"))
 
@@ -481,14 +484,14 @@ class DesktopPetController(QObject, VoiceInputMixin):
             if yes == OTHER:
                 self._always_count_down()
             if yes:
-                self._do_system(orders, window)
+                self._do_system(orders, window, done)
             else:
                 self.logger.info(f"没有{what}：主人没有同意。")
         self.click_consent.start(f"让她{what}吗？" if verdict == "ask" else f"她要{what}", self.pet.geometry().center(), verdict == "ask",
                                  answered, yes="可以", other="以后不用问" if self._asks_by_setting(verdict) else "")
         return ""
 
-    def _do_system(self, orders, window: dict):
+    def _do_system(self, orders, window: dict, done: str = ""):
         def worker():
             time.sleep(0.3)                         # the box the user typed in is closing
             for key, number in orders:
@@ -502,6 +505,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     return
                 self.logger.info(f"[DevAgent] {what}")
                 time.sleep(0.4)
+            if done:
+                self.critique_ready.emit(done)
         threading.Thread(target=worker, daemon=True).start()
 
     def _open_now(self, item):
@@ -969,13 +974,14 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.logger.info(f"自动观察暂停：{reason}。")
 
     def _on_focus_arrived(self, sub_rect):
-        if self.click_consent.pending() or self._is_analyzing or self._voice_recording or self._voice_transcribing or companion.keeps_quiet(self):
+        if (not self._pending_focus_ctx or self.click_consent.pending() or self._is_analyzing or self._voice_recording or self._voice_transcribing
+                or companion.keeps_quiet(self)):
             self._pending_focus_ctx = None
             return
         ctx = self._pending_focus_ctx
         self._pending_focus_ctx = None
         info = get_foreground_window_info()
-        if ctx and not is_private(info.get("process", ""), info.get("title", ""), self.activity.blocklist()):     # (opened while she was on her way)
+        if not is_private(info.get("process", ""), info.get("title", ""), self.activity.blocklist()):     # (opened while she was on her way)
             scene, title, proc = ctx
         else:
             scene = info.get("scene", "general")
@@ -1000,10 +1006,40 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     def _on_analyze_watchdog_timeout(self):
         if self._is_analyzing:
-            self._analyze_seq += 1
-            self._is_analyzing = False
-            self._set_pet_thinking(False)
+            self._stop_thinking()
             self.logger.warning("分析请求超时未返回，已自动解除锁定并恢复待机。")
+
+    # ---- the user comes first ----
+    def _stop_thinking(self):
+        """The running request is void: its answer is dropped by its number."""
+        self._analyze_seq += 1
+        self._is_analyzing = False
+        self._analyze_watchdog.stop()
+        self._set_pet_thinking(False)
+
+    def make_way_for_user(self) -> bool:
+        """The user is about to speak, or has written something: every voice stops, and what she wanted to say of her own is
+        void. An answer the user waits for still comes. True: recording may begin."""
+        if live_of(self):                       # 陪看 has its own way of being interrupted
+            return not self._is_analyzing
+        if self._is_analyzing and not self._unanswered:
+            self._stop_thinking()
+        self._pending_focus_ctx, self._idle_thinking = None, False
+        if hasattr(self.speaker, "cut_off"):
+            self.speaker.cut_off()
+        else:
+            self.speaker.clear_queue()
+            self.speaker.stop()
+        if hasattr(self.pet, "stop_speaking"):
+            self.pet.stop_speaking()
+        if getattr(self, "second_pet", None):
+            self.second_pet.hush()
+        return True
+
+    def _on_answer(self, seq: int, text: str):
+        if seq == self._analyze_seq:            # otherwise the user has said something since
+            self._is_analyzing = False
+            self._on_critique_ready(text)
 
     def _start_critique_task(self, scene: str, title: str, proc: str, rect=None, force: bool = False, auto: bool = False,
                              opened: str = ""):
@@ -1027,8 +1063,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     self.critique_ready.emit("[shy] 这好像是隐私窗口，本喵先捂住眼睛喵。真要我看，就再叫我一次~")
                 return
             allow = (proc, title)               # asked for twice: the user means it
-        self._is_analyzing = True
-        self._auto_task = auto
+        self._is_analyzing, self._unanswered = True, ""
         self._analyze_seq += 1
         seq = self._analyze_seq
         self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
@@ -1046,31 +1081,28 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 image_b64 = cap[1] if cap else None
                 self._intent_region = last_capture_region() if cap else None
 
-                text = self.engine.generate_critique(scene, title, proc, image_b64, silence=silence, opened=opened)
+                text = self.engine.generate_critique(scene, title, proc, image_b64, silence=silence, opened=opened,
+                                                     wanted=lambda: seq == self._analyze_seq)
                 if seq != self._analyze_seq:
                     return
                 if auto and is_failure(text) and self.engine.at_home():
                     self.logger.info("本机的模型没开或者没有回答，这次不说话。")
-                    self.critique_ready.emit("")
+                    self.answer_ready.emit(seq, "")
                     return
                 if silence != "never":
                     quiet, rest = split_silent(str(text or ""))
                     self.rate_limiter.record_outcome(quiet)
                     if quiet:
                         self.logger.scene("看了一眼，没有新鲜事，这次不说话。")
-                        self.critique_ready.emit(rest)      # no words: at most an action, no bubble
+                        self.answer_ready.emit(seq, rest)   # no words: at most an action, no bubble
                         return
                 if text and str(text).strip():
-                    self.critique_ready.emit(str(text))
+                    self.answer_ready.emit(seq, str(text))
                 else:
-                    self.critique_ready.emit("[relieved] 喵呜，这次没组织好语言，等会儿再看你喵~")
+                    self.answer_ready.emit(seq, "[relieved] 喵呜，这次没组织好语言，等会儿再看你喵~")
             except Exception as e:
                 self.logger.error(f"分析出错: {e}")
-                if seq == self._analyze_seq:
-                    self.critique_ready.emit("[shocked] 喵呜，网络开小差了喵…")
-            finally:
-                if seq == self._analyze_seq:
-                    self._is_analyzing = False
+                self.answer_ready.emit(seq, "[shocked] 喵呜，网络开小差了喵…")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1105,7 +1137,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return
         if self._code_dialog:
             self._code_dialog.finish(code_idea_dialog.NO)
-        self._code_words, self._code_at = comment, time.time()
+        self._code_words, self._code_at, self._reviewing = comment, time.time(), seq
         self._analyze_watchdog.start((max(self.engine.timeout, 60) * 2 + 15) * 1000)
         avoid = tuple(self._code_refused[-5:])
 
@@ -1202,12 +1234,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
         web = getattr(self, "web", None)
         if web and web.opens(user_comment):
             return
+        self.make_way_for_user()
         user_comment = desktop_want.heard(user_comment)
         if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
             return
         hands = getattr(self, "hands", None)
         if hands and hands.takes(user_comment, context):
-            self.click_consent.cancel()
             return
         if live_of(self) and self.live.say(user_comment):
             return
@@ -1215,11 +1247,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if second and second.takes_reply(user_comment):
             self.rate_limiter.user_engaged()
             return
-        if self._is_analyzing and not self._auto_task:
-            self.logger.info("她还在想上一句，这条回复先跳过。")
-            return
-        self._is_analyzing = True               # an automatic look gives way: its answer is dropped by seq
-        self._auto_task = False
+        before = self._unanswered if self._is_analyzing else ""      # she answers that as well, in one go
+        if before and self._reviewing == self._analyze_seq:
+            before = ""
+            self.pet.show_critique("代码先放一放，先回你这句。想看再叫我喵~")
+        self._is_analyzing = True
         self._analyze_seq += 1
         seq = self._analyze_seq
         self._analyze_watchdog.start((self.engine.timeout + 15) * 1000)
@@ -1230,7 +1262,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         info = context or front_window_info()
         if info.get("is_self", False):
             info["scene"] = "general"
-        self.logger.info(f"主人回复互动: \"{without_secrets(user_comment)}\"")
+        self.logger.info(f"主人回复互动: \"{without_secrets(user_comment)}\"" + ("（上一句还没回，两句一起回）" if before else ""))
+        self._unanswered = f"{before}\n{user_comment}" if before else user_comment
         if self._wants_code_review(user_comment, info):
             self._review_code(user_comment, info, seq)
             return
@@ -1239,8 +1272,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.rate_limiter.user_engaged()
         self._opened_turn += 1
         self._intent_region = self._click_shot = self._desktop_shot = self._system_for = None
-        if web and web.takes(user_comment, info, seq):
+        if web and web.takes(user_comment, info, seq, before):
             return
+        user_comment = self._unanswered
         want = self._want if self._want and self._want.fresh() else None
         may_system = (desktop_want.about_system(user_comment) and sys.platform == "win32" and self.engine.may_click()
                       and not self.desktop_actor.stopped)
@@ -1256,12 +1290,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
         def worker():
             try:
                 image_b64 = shot = desk = None
-                to = desktop_want.output_order(user_comment) if may_system else ""
+                to = desktop_want.output_order(user_comment) if may_system and not before else ""
                 if to:
                     text = system_actions.answer_output(to)
                     if seq == self._analyze_seq:
                         self._system_for = {"comment": user_comment, "window": info}
-                        self.critique_ready.emit(text)
+                        self.answer_ready.emit(seq, text)
                     return
                 if may_open:
                     items = desktop_items.worth_telling(desktop_items.scan(self.activity.blocklist()),
@@ -1291,6 +1325,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     may_click=bool(may_click and shot),
                     may_danmu=bool(may_danmu and shot),
                     desktop=desk["items"] if desk else (),
+                    wanted=lambda: seq == self._analyze_seq,
                     system=(system_actions.menu(info.get("scene") == "game"), system_actions.status(desktop_want.about_output(user_comment))) if may_system else ()
                 )
                 if seq != self._analyze_seq:
@@ -1301,19 +1336,14 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 self._system_for = {"comment": user_comment, "window": info} if may_system else None
                 self._timed = str(text) if timers.names_time(user_comment) else ""      # only this answer may set a timer
                 if text and str(text).strip():
-                    self.critique_ready.emit(str(text))
+                    self.answer_ready.emit(seq, str(text))
                 else:
-                    self.critique_ready.emit("[relieved] 喵呜，刚才没听清，再说一次吧~")
-                if web:
-                    self._is_analyzing = False      # she has answered; the rest goes on behind the talk
+                    self.answer_ready.emit(seq, "[relieved] 喵呜，刚才没听清，再说一次吧~")
+                if web:                             # the rest goes on behind the talk
                     web.goes_on(user_comment, str(text or ""), info, seq)
             except Exception as e:
                 self.logger.error(f"互动出错: {e}")
-                if seq == self._analyze_seq:
-                    self.critique_ready.emit("[shocked] 喵呜，网络开小差了，刚才没回上你喵…")
-            finally:
-                if seq == self._analyze_seq:
-                    self._is_analyzing = False
+                self.answer_ready.emit(seq, "[shocked] 喵呜，网络开小差了，刚才没回上你喵…")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1340,8 +1370,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def _on_critique_ready(self, raw_text: str, buttons=(), more: str = ""):
         """buttons: answers to a question of the program's own, shown whatever the setting for quick replies.
         more: for the bubble alone; not spoken, not logged and never sent to the AI."""
-        self._analyze_watchdog.stop()
-        self._set_pet_thinking(False)
+        if not self._is_analyzing:              # (else this is something in between, and she goes on thinking)
+            self._analyze_watchdog.stop()
+            self._set_pet_thinking(False)
         emotion, clean_text = split_emotion(raw_text)
         clean_text, replies = parse_replies(clean_text)
         clean_text, other = pet_duo.split(clean_text)
@@ -1388,7 +1419,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.pet.show_critique(f"{clean_text}\n{more}" if more else clean_text, duration_ms=initial_duration, replies=replies)
         if not more:
             self._keep_out_of_pictures(False)
-        if not live_of(self):                   # one voice at a time
+        if not (live_of(self) or getattr(self, "_voice_recording", False) or getattr(self, "_voice_transcribing", False)):      # one voice at a time
             self.speaker.speak_async(clean_text)
         if other:
             self.second_pet.answers(other[:1] if buttons else other, clean_text, replies)
@@ -1511,8 +1542,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_idle_thought_ready(self, raw_text: str):
-        self._idle_thinking = False
-        if not raw_text.strip() or self._is_sleeping or self._is_analyzing or companion.keeps_quiet(self):
+        wanted, self._idle_thinking = self._idle_thinking, False       # not after the user has said something
+        if not wanted or not raw_text.strip() or self._is_sleeping or self._is_analyzing or companion.keeps_quiet(self):
             return
         if raw_text.startswith("[relieved] 喵呜"):
             return                                  # an error/busy line, not her own idea

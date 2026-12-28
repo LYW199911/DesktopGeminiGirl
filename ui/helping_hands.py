@@ -1,4 +1,5 @@
-"""Carries out the plain orders (brain/plain_orders.py): opens websites, writes the user's words into a chat."""
+"""Carries out the plain orders: opens websites, writes the user's words into a chat (brain/plain_orders.py), and does
+small things to the computer like the volume (brain/computer_orders.py)."""
 from __future__ import annotations
 
 import os
@@ -8,32 +9,58 @@ import time
 from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices
 
-from brain import relationship
+from brain import computer_orders, plain_orders, relationship
 from brain.activity_log import process_stem
 from brain.plain_orders import CHATS, TypeOrder, WebOrder, type_order, web_order
 from brain.user_profile import without_secrets
-from perception import desktop_items, text_entry
+from perception import desktop_items, system_actions, text_entry
 from perception.window_tracker import front_window_info
+from ui.live_watch import live_of
 
 
 class HelpingHands:
     def __init__(self, owner):
         self.owner = owner
         self._typing = threading.Lock()
+        get = owner.config_mgr.get
+        plain_orders.names = lambda: (str(get("pet_name", "") or ""), str(get("second_pet_name", "") or ""))
 
     def takes(self, comment: str, context: dict = None) -> bool:
         order = type_order(comment)
         if order:
+            self.owner.click_consent.cancel()
             self._type(order, context)
+            return True
+        orders = () if live_of(self.owner) or not system_actions.IS_WIN else computer_orders.read(comment)
+        if orders:
+            self.owner.click_consent.cancel()
+            self._do(orders, comment, context)
             return True
         order = web_order(comment)
         if not order or order.plain and self._on_desktop(order.called):
             return False                            # the program of that name is opened as before
+        self.owner.click_consent.cancel()
         self._open(order)
         return True
 
     def _say(self, line: str):
         self.owner.critique_ready.emit(relationship.say(line, self.owner.config_mgr.get))
+
+    # ------------------------------------------------------------------ the computer
+    def _do(self, orders, comment: str, context: dict):
+        """By the same switches and rules as what the AI asks for."""
+        o = self.owner
+        o.logger.info(f"电脑小命令：{'、'.join(x.key for x in orders)}")
+        if not o.engine.may_click():
+            return self._say("[helpless] 帮你弄电脑要先在设置的「说话与互动」里打开「帮你动手」，权限也别选「只看不点」喵~")
+        if any(x.key in ("screenshot", "snip") for x in orders):
+            o.pet.bubble.hide_bubble()              # not in the picture
+        done = relationship.say(computer_orders.tell(orders, system_actions.STEP), o.config_mgr.get)
+        why = o._ask_system([(x.key, "" if x.number is None else str(x.number)) for x in orders],
+                            {"comment": comment, "window": context or front_window_info()}, done)
+        if why:
+            o.logger.warning(f"没有做系统操作：{why}。")
+            self._say(f"[helpless] 这个没弄成喵，{why}~")
 
     # ------------------------------------------------------------------ websites
     @staticmethod
