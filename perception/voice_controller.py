@@ -1,6 +1,7 @@
 import threading
 from brain.plain_orders import type_order
 from PyQt6.QtCore import QTimer
+from perception import pet_names
 from perception.simplified import simplified
 from perception.window_tracker import get_foreground_window_info
 
@@ -8,7 +9,10 @@ from perception.window_tracker import get_foreground_window_info
 def recogniser(cfg):
     """The speech recognition chosen in the settings as a function of 16 kHz sound, or None when it is not set up."""
     hear, language = _recogniser(cfg), _language(cfg)
-    return hear and (lambda pcm: simplified(hear(pcm)) if language == "zh" else hear(pcm))
+    if not hear:
+        return None
+    names = pet_names.corrector(cfg)
+    return lambda pcm: names(simplified(hear(pcm)) if language == "zh" else hear(pcm) or "")
 
 
 def _language(cfg) -> str:

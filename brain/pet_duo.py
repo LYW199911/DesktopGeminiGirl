@@ -139,7 +139,7 @@ def called(comment: str, a: str, b: str) -> str:
             return "b"
         if re.search(first, rest):
             return "both"
-        return "b" if re.match(_EDGE + _FILL + _EDGE + name, c) or re.search(r"[，,\s]" + name + _EDGE + "$", c) else "both"
+        return "b" if re.match(_EDGE + _FILL + _EDGE + name, c) or re.search(r"[，,。.!！?？~～\s]" + name + _EDGE + "$", c) else "both"
     return "both" if _BOTH.search(c) else ""
 
 

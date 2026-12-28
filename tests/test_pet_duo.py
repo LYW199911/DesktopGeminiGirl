@@ -19,7 +19,7 @@ import tests.test_second_pet as sp_tests
 
 class Words(unittest.TestCase):
     def test_who_is_meant(self):
-        for said, who in (("小Gemi，你在干嘛", "b"), ("小gemi你好呀", "b"), ("喂，小 Gemi 过来", "b"), ("小杰米，今天吃什么", "b"), ("你觉得呢，小Gemi？", "b"),
+        for said, who in (("小Gemi，你在干嘛", "b"), ("小gemi你好呀", "b"), ("喂，小 Gemi 过来", "b"), ("小杰米，今天吃什么", "b"), ("你觉得呢，小Gemi？", "b"), ("你说是不是呀？小Gemi。", "b"),
                           ("问问小Gemi 她饿不饿", "b"), ("你们两个别吵了", "both"), ("哈Gemi 和小Gemi 谁更聪明", "both"), ("我觉得小Gemi今天很安静", "both"),
                           ("小Gemi，别告诉哈Gemi，我偷吃了蛋糕", "b"), ("小Gemi别告诉哈Gemi我偷吃了", "b"), ("小Gemi，哈Gemi是不是很凶", "b"), ("悄悄跟小Gemi说，我想换皮肤", "b"),
                           ("小Gemi和哈Gemi谁更聪明", "both"), ("哈Gemi，别告诉小Gemi", "both"), ("小Gemi，你们别吵", "both"),
