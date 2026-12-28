@@ -115,6 +115,19 @@ def _model(language: str):
         return _MODEL
 
 
+def warm_up(language: str = "zh") -> None:
+    """Loads what transcribe_pcm_local needs, in the background: the first time that takes seconds, later nothing."""
+    def load():
+        try:
+            if voice_model.ready():
+                _model("zh" if language == "zh" else "auto")
+                _spoken(bytes(2 * 512))
+        except Exception as e:                  # transcribe_pcm_local tries again and says what is wrong
+            print(f"[LocalASR] not loaded ahead: {type(e).__name__}: {e}", flush=True)
+
+    threading.Thread(target=load, daemon=True).start()
+
+
 def transcribe_pcm_local(pcm_data: bytes, language: str = "zh") -> str:
     """Speech recognition on this computer, of 16 kHz sound."""
     try:

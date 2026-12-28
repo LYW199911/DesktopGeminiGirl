@@ -251,6 +251,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._speak_until = 0.0
         self._speak_started_at = 0.0
         self._is_audio_playing_fn = None
+        self._mouth_level_fn = None
         self._syllable_t = 0.0
         self._last_gaze_cursor = None
         self._last_gaze_move_t = 0.0
@@ -571,6 +572,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def set_audio_playing_checker(self, fn):
         """Registers a zero-arg callable returning True while TTS audio is actively playing."""
         self._is_audio_playing_fn = fn
+        self._mouth_level_fn = getattr(getattr(fn, "__self__", None), "mouth_level", None)      # of the same speaker
 
     def set_speaking(self, duration_ms: int):
         """TTS playback started: move the mouth for roughly the active speech length."""
@@ -631,7 +633,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             rig.gaze_target = (gx, gy)
         else:
             rig.gaze_target = (0.0, 0.0)
-        # Mouth: syllable-like flaps while TTS is actively playing
+        # Mouth: as loud as her voice is, or syllable-like flaps where that is not known
         now_t = time.perf_counter()
         if now_t < self._speak_until:
             if (
@@ -642,6 +644,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 self._speak_until = 0.0
                 self._mood_until = min(self._mood_until, now_t + 0.7)
                 rig.talk_level = 0.0
+            elif self._mouth_level_fn and (level := self._mouth_level_fn()) is not None:
+                rig.talk_level = level
             else:
                 self._syllable_t -= dt
                 if self._syllable_t <= 0:

@@ -87,10 +87,6 @@ class VoiceInputMixin:
         if self._voice_transcribing:
             self._show_voice_status("喵呜，正在识别刚才的语音，请稍等一下~")
             return
-        if self._is_analyzing:
-            self._show_voice_status("我正在回复上一条消息，等一下再语音输入吧~")
-            return
-
         asr_provider = self.config_mgr.get("asr_provider", "tencent").strip()
         if asr_provider == "tencent":
             if not self.config_mgr.get("tencent_secret_id", "").strip() or not self.config_mgr.get("tencent_secret_key", "").strip():
@@ -108,6 +104,11 @@ class VoiceInputMixin:
                 self._show_voice_status("使用 Gemini 原生语音识别需要先配置 Gemini API Key 喵~")
                 self.show_settings()
                 return
+
+        make_way = getattr(self, "make_way_for_user", None)     # she stops talking and thinking: the user goes first
+        if not (make_way() if make_way else not self._is_analyzing):
+            self._show_voice_status("我正在回复上一条消息，等一下再语音输入吧~")
+            return
 
         try:
             import sounddevice as sd
@@ -131,6 +132,9 @@ class VoiceInputMixin:
             )
             self._voice_stream.start()
             self.voice_timeout_timer.start(55000)
+            if asr_provider == "local_asr":
+                from perception.local_asr import warm_up
+                warm_up(_language(self.config_mgr))             # ready by the time the user has finished
             self._show_voice_status(f"正在倾听… 按 {hk_label} 或松开右键即可结束并识别")
             self.logger.info("语音输入开始录音。")
         except Exception as exc:
