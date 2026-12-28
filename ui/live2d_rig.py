@@ -254,6 +254,18 @@ FACE_LAYERS = {
     "mouth_cavity": "mouth", "mouth_tongue": "mouth", "mouth_closed": "mouth",
 }
 HEAD_LAYERS = {"back_hair", "head_fin_L", "head_fin_R", "face_base", "hair_bangs"} | set(FACE_LAYERS)
+# Looking about by herself: while nothing gives her something to look at (gaze_target stays (0, 0)) she
+# glances somewhere now and then, stays there, and looks back. Seconds, drawn at random within these.
+GLANCE_ACTIONS = ("idle", "sit_loop")
+GLANCE_FIRST, GLANCE_REST = (2.5, 6.0), (5.0, 12.0)      # before the first one, between two
+GLANCE_HOLD = (0.8, 2.2)
+GLANCE_FAR = 0.55                      # from here on her head goes a little with it, and she may blink
+GLANCE_HEAD = 0.3                      # share of the glance her head turns (0.75 when she watches the mouse)
+# Jumps: hair, skirt and tail are pressed down on the way up, float up on the way down, and swing once when she
+# lands. They follow how fast she rises or falls (canvas px/s); the little bounces of other actions are too slow.
+AIR_FROM, AIR_FULL = 95.0, 340.0
+AIR_MAX = 1.15
+CALM_ACTIONS = ("idle", "sit_loop", "sleep_loop", "thinking", "peek")      # see lively()
 
 
 class Spring:
@@ -272,6 +284,24 @@ class Spring:
         self.v += a * dt
         self.x += self.v * dt
         return self.x
+
+
+class _Air(Spring):
+    """How far hair, skirt and tail are up (+) or down (-) in a jump: 0 and still outside of one."""
+
+    __slots__ = ()
+
+    def step(self, target: float, dt: float, force: float = 0.0) -> float:
+        if target == 0.0 and abs(self.x) < 0.004 and abs(self.v) < 0.06:
+            self.x = self.v = 0.0
+            return 0.0
+        n = max(1, math.ceil(dt * 90.0))               # (stiff: long frames in small steps)
+        for _ in range(n):
+            super().step(target, dt / n, force)
+        return self.x
+
+    def at(self) -> float:
+        return AIR_MAX * math.tanh(self.x / AIR_MAX) if self.x else 0.0
 
 
 def _about(px: float, py: float, rot: float = 0.0, sx: float = 1.0, sy: float = 1.0) -> QTransform:
@@ -578,6 +608,11 @@ class HagemiRig:
         self.gx = self.gy = 0.0        # smoothed iris gaze
         self.hx = self.hy = 0.0        # smoothed head turn
         self._down = 0.0               # 0..1 looking down at her lap (typing there)
+        self.look_about = True         # her eyes wander while nothing gives her something to look at
+        self._rng = random.Random()    # of her own: two pets do not look away together
+        self._glance = None            # [from, to, s into it, s of the move, s to stay]; places as in gaze_target
+        self._glance_in = None         # s until the next one
+        self._gaze_gap = 0.0           # how far her eyes still have to go
         self.blink = 1.0               # eye openness 0..1
         self._next_blink = 1.2
         self._blink_t = -1.0
@@ -606,6 +641,9 @@ class HagemiRig:
         self.tail2 = Spring(34.0, 3.6)
         self.tail3 = Spring(40.0, 3.8)
         self.skirt = Spring(60.0, 6.0)
+        # in a jump: light things, the long hair, the end of the tail
+        self.air, self.air_hair, self.air_tail = _Air(210.0, 10.0), _Air(130.0, 8.0), _Air(110.0, 7.0)
+        self._hop_was = 0.0
         self.leg_l_angle = 0.0   # hip rotation (deg), driven by actions such as dangling / walking
         self.leg_r_angle = 0.0
         self.blush_level = 0.0
@@ -1344,6 +1382,64 @@ class HagemiRig:
         if mood == "dizzy" and pz["gaze_c"] is None:      # her head goes round
             pz["gaze"] = (0.7 * math.cos(3.0 * self.t), 0.45 * math.sin(3.0 * self.t))
 
+    def _look_about(self, dt: float, pz: dict, shown):
+        """Where her eyes are on a glance of her own, or None while she makes none."""
+        ex = EXPRESSIONS.get(shown, {})
+        free = (self.look_about and self.gaze_target == (0.0, 0.0) and self.action in GLANCE_ACTIONS
+                and self.face is None and self.expression is None and pz["gaze"] is None and pz["gaze_c"] is None
+                and self._pat_t < 0 and self._face_talk <= 0.0 and self.talk_level <= 0.0      # (talking, she looks at the user)
+                and not ex.get("eye") and shown not in ("asleep", "drowsy", "sleepy"))
+        if not free:
+            self._glance = self._glance_in = None
+            return None
+        rng, g = self._rng, self._glance
+        if g is None:
+            if self._glance_in is None:
+                self._glance_in = rng.uniform(*GLANCE_FIRST)
+            self._glance_in -= dt
+            if self._glance_in > 0.0:
+                return None
+            to = self._glance_point()
+        else:
+            g[2] += dt
+            if g[2] < g[3] + g[4] or g[2] - dt < g[3]:      # (she gets there exactly, however long a frame is)
+                k = _ease(g[2] / g[3])
+                return tuple(a + (b - a) * k for a, b in zip(g[0], g[1]))
+            if g[1] == (0.0, 0.0):              # back again
+                self._glance, self._glance_in = None, rng.uniform(*GLANCE_REST) / self.pace
+                return None
+            to = self._glance_point() if rng.random() < 0.2 else (0.0, 0.0)
+        at = (self.gx, self.gy)
+        far = math.hypot(to[0] - at[0], to[1] - at[1])
+        home = to == (0.0, 0.0)
+        self._glance = [at, to, 0.0, 0.07 + 0.05 * far, 0.0 if home else rng.uniform(*GLANCE_HOLD)]
+        if far > GLANCE_FAR and self._blink_t < 0 and rng.random() < 0.5:
+            self._blink_t, self._double_blink = 0.0, False
+        return at
+
+    def _glance_point(self):
+        """Somewhere to the side, a little up or down. Seen from the side: mostly ahead of her."""
+        rng = self._rng
+        x, y = rng.uniform(0.35, 0.85), rng.uniform(-0.35, 0.45)
+        if self._view == "side":
+            ahead = -1.0 if self.facing_left else 1.0
+            return (0.75 * x * ahead if rng.random() < 0.75 else -0.45 * x * ahead, y)
+        return (x if rng.random() < 0.5 else -x, y)
+
+    def lively(self) -> bool:
+        """She clearly moves now (more than breathing, swaying and the slow bobbing of a sign), so that
+        few pictures a second would show."""
+        a = self.action
+        return bool(
+            a not in CALM_ACTIONS or self.carried or self.face or (self.music and a == "idle")
+            or self._blend_from is not None or self._turn_u < 1.0 or self._side_settle_t > 0.0
+            or self._blink_t >= 0 or self._gaze_gap > 0.03 or self._pat_t >= 0 or self._ear_twitch_t >= 0
+            or self.talk_level > 0.0 or self.mouth > 0.02
+            or any(s_.x or s_.v for s_ in (self.air, self.air_hair, self.air_tail))
+            or any(abs(s_.v) > lim for s_, lim in ((self.ahoge, 14.0), (self.hair_l, 9.0), (self.tail, 26.0), (self.roll, 9.0)))
+            or 0.0 < self._mood_fx[1] < 1.0 or 0.0 < self._arc_k < 1.0
+            or any(0.0 < w.k < 1.0 for w in (self._gesture, self._ear_shape, self._puff, self._sit_body, self._hat, self._scarf, self._jet)))
+
     # ------------------------------------------------------------------ update
     def step(self, dt: float):
         dt = max(0.0, min(dt, 0.1))
@@ -1459,8 +1555,17 @@ class HagemiRig:
         if pz["gaze_c"] is not None:  # canvas-space look direction (toward where she faces)
             pz["gaze"] = (pz["gaze_c"][0] * (-1.0 if self.facing_left else 1.0), pz["gaze_c"][1])
         tx, ty = face.gaze if face else pz["gaze"] if pz["gaze"] is not None else self.gaze_target
-        self.gx = _smooth(self.gx, tx, 14.0, dt)
-        self.gy = _smooth(self.gy, ty, 14.0, dt)
+        glance = self._look_about(dt, pz, self._shown_expr(pz))
+        if glance is not None:        # eyes jump and then rest, they do not drift
+            self.gx, self.gy = glance
+            tx, ty = self._glance[1]
+            self._gaze_gap = max(abs(tx - self.gx), abs(ty - self.gy))
+            k = GLANCE_HEAD if math.hypot(tx, ty) > GLANCE_FAR else 0.0
+            tx, ty = tx * k / 0.75, ty * k / 0.6
+        else:
+            self.gx = _smooth(self.gx, tx, 14.0, dt)
+            self.gy = _smooth(self.gy, ty, 14.0, dt)
+            self._gaze_gap = max(abs(tx - self.gx), abs(ty - self.gy))
         if face:
             self.hx = _smooth(self.hx, face.yaw * FACE_TURN, 12.0, dt)
             self.hy = _smooth(self.hy, face.pitch, 12.0, dt)
@@ -1596,6 +1701,15 @@ class HagemiRig:
         self.tail3.step(self.tail2.x * 0.95, dt)
         self.skirt.step(-0.6 * self.sway, dt)
         self.ahoge.step(-self.roll.x * 0.9 + 2.0 * math.sin(t * 1.7), dt)
+        # A jump: what hangs on her stays behind, and overshoots when she lands
+        v = (pz["hop"] - self._hop_was) / dt if dt > 0.0 else 0.0
+        high, self._hop_was = max(pz["hop"], self._hop_was), pz["hop"]
+        up = 0.0
+        if abs(v) > AIR_FROM and high > 5.0 and self._view == "front" and not self.action.startswith(("jetpack", "peek")):    # (flying has its own wind)
+            up = -math.copysign(min(1.0, (abs(v) - AIR_FROM) / (AIR_FULL - AIR_FROM)), v)
+        self.air.step(up, dt)
+        self.air_hair.step(up, dt)
+        self.air_tail.step(self.air_hair.x, dt)
         self.pat_amt = pat_amt
 
     def _walk_freq(self) -> float:
@@ -2645,6 +2759,11 @@ class HagemiRig:
         def piv(pid):
             return parts[pid]["pivot"]
 
+        def hem(pid):
+            """What hangs on the skirt goes where the skirt goes in a jump."""
+            (x, y), (sx_, sy_) = piv(pid), piv("skirt_front")
+            return _move((x - sx_) * 0.05 * air, (sy_ - y) * 0.025 * air)
+
         def arm_chain(side):
             s = 1.0 if side == "L" else -1.0
             ph = 0.0 if s > 0 else 1.7
@@ -2662,10 +2781,11 @@ class HagemiRig:
             l = _about(*piv(lo), rot=rl) * u
             chain[up], chain[lo], chain[hd] = u, l, _about(*piv(hd), rot=rh) * l
 
+        air, air_hair, air_tail = self.air.at(), self.air_hair.at(), self.air_tail.at()
         if "tail_1" in parts:
-            t1 = _about(*piv("tail_1"), rot=self.tail.x * 0.6) * body_t
-            t2 = _about(*piv("tail_2"), rot=self.tail2.x * 0.7) * t1 if "tail_2" in parts else t1
-            t3 = _about(*piv("tail_3"), rot=self.tail3.x * 0.8) * t2 if "tail_3" in parts else t2
+            t1 = _about(*piv("tail_1"), rot=self.tail.x * 0.6 - 5.0 * air_hair) * body_t
+            t2 = _about(*piv("tail_2"), rot=self.tail2.x * 0.7 - 5.0 * air_tail) * t1 if "tail_2" in parts else t1
+            t3 = _about(*piv("tail_3"), rot=self.tail3.x * 0.8 - 7.0 * air_tail) * t2 if "tail_3" in parts else t2
             chain.update({"tail_1": t1, "tail_2": t2, "tail_3": t3})
         for side in ("L", "R"):
             if "arm_%s_upper" % side in parts:
@@ -2819,7 +2939,8 @@ class HagemiRig:
                     out = {"L": -1.0, "R": 1.0}.get(pid[-1], 0.0)
                     rot += pose["fly"] * (out * (1.0 - 4.0 * self._fv[1]) + 2.5 * self._fv[0]
                                           + 0.9 * math.sin(self.t * 8.0 + 2.0 * out))
-                extra = _about(*piv(pid), rot=rot, sy=1.0 + 0.035 * wind)
+                rot += {"L": -3.0, "R": 3.0}.get(pid[-1], 0.0) * air_hair
+                extra = _about(*piv(pid), rot=rot, sy=1.0 + 0.035 * wind - 0.03 * air_hair)
                 self._draw(painter, pid, head_layer("back_hair", extra))
             elif pid in ("leg_L", "leg_R"):
                 ang = self.leg_l_angle if pid == "leg_L" else self.leg_r_angle
@@ -2828,10 +2949,11 @@ class HagemiRig:
             elif pid in ("skirt_front", "skirt_back"):
                 k = 1.0 if pid == "skirt_front" else 0.8
                 self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * k,
-                                                sx=1.0 + 0.006 * breath) * body)
+                                                sx=(1.0 + 0.006 * breath) * (1.0 + 0.05 * air), sy=1.0 - 0.025 * air) * body)
             elif pid in ("hair_side_L", "hair_side_R"):
                 spring = self.hair_l if pid == "hair_side_L" else self.hair_r
-                self._draw(painter, pid, head_layer("hair_side", _about(*piv(pid), rot=0.8 * spring.x)))
+                self._draw(painter, pid, head_layer("hair_side", _about(*piv(pid), rot=0.8 * spring.x + (-4.0 if pid == "hair_side_L" else 4.0) * air_hair,
+                                                                              sy=1.0 - 0.025 * air_hair)))
             elif pid in ("hair_bun_L", "hair_bun_R"):
                 self._draw(painter, pid, head_layer("bun"))
             elif pid == "hair_clip_star":
@@ -2839,11 +2961,11 @@ class HagemiRig:
                 # left, flip it back across the centre line so it stays there.
                 self._draw(painter, pid, head_layer("bun", MIRROR_X if self.facing_left else None))
             elif pid == "ahoge":
-                self._draw(painter, pid, head_layer("ahoge", _about(*piv(pid), rot=self.ahoge.x)))
+                self._draw(painter, pid, head_layer("ahoge", _about(*piv(pid), rot=self.ahoge.x, sy=1.0 + 0.14 * air)))
             elif pid == "bangs_front":
                 self._draw(painter, pid, head_layer("hair_bangs", _about(*piv(pid), rot=self.bangs.x)))
             elif pid in ("charm_skirt_L", "charm_skirt_R"):
-                self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 3.0) * body)
+                self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 3.0) * hem(pid) * body)
             elif pid == "charm_thigh":
                 self._draw(painter, pid, _about(*piv(pid), rot=self.skirt.x * 4.0) * _move(0, pose["plant"] * pose["hop"] - pose["lift"][1])
                            * _about(*piv("leg_R"), rot=self.leg_r_angle) * body)
