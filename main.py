@@ -42,7 +42,7 @@ from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want, lm_studio, relationship, timers
+from brain import code_ideas, desktop_want, lm_studio, relationship, timers, web_search
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -58,6 +58,7 @@ from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import click_through, code_idea_dialog
 from ui import companion
+from ui.web_answers import WebAnswers
 from ui.live_watch import LiveWatch, live_of
 from ui.second_pet import SecondPetKeeper
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
@@ -171,6 +172,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Reminders, focus sessions and the weekly summary, all without an AI
         self.companion = companion.Companion(self)
+        self.web = WebAnswers(self)
 
         # Bind pet signals
         self._bind_pet_signals(self.pet)
@@ -1195,6 +1197,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         return True
 
     def handle_user_reply(self, user_comment: str, context: dict = None):
+        web = getattr(self, "web", None)
+        if web and web.opens(user_comment):
+            return
         user_comment = desktop_want.heard(user_comment)
         if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
             return
@@ -1224,6 +1229,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.rate_limiter.user_engaged()
         self._opened_turn += 1
         self._intent_region = self._click_shot = self._desktop_shot = self._system_for = None
+        if web and web.takes(user_comment, info, seq):
+            return
         want = self._want if self._want and self._want.fresh() else None
         may_system = (desktop_want.about_system(user_comment) and sys.platform == "win32" and self.engine.may_click()
                       and not self.desktop_actor.stopped)
@@ -1287,6 +1294,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
                     self.critique_ready.emit(str(text))
                 else:
                     self.critique_ready.emit("[relieved] 喵呜，刚才没听清，再说一次吧~")
+                if web:
+                    self._is_analyzing = False      # she has answered; the rest goes on behind the talk
+                    web.goes_on(user_comment, str(text or ""), info, seq)
             except Exception as e:
                 self.logger.error(f"互动出错: {e}")
                 if seq == self._analyze_seq:
@@ -1311,7 +1321,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return False
         if is_private(info.get("process", ""), info.get("title", ""), self.activity.blocklist()):
             return False
-        return want is not None or desktop_want.about_screen(comment)
+        return want is not None or desktop_want.about_screen(comment) or web_search.about_seen(comment)
 
     QUICK_REPLY_MS = 14000
 

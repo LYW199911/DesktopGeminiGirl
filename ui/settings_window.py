@@ -252,6 +252,8 @@ class SettingsWindow(QMainWindow):
                                 lambda: str(self.config_mgr.get("model", "") or ""), self._open_url, self)
         self.chk_agy_quick = Switch()
         self.row_agy_quick = c.row("回话更快", self.chk_agy_quick, hint="说话前少想一点，大约快一倍，也更省额度。模型名带 -low / -high 时以它为准。")
+        self.chk_web_search = Switch()
+        self.row_web_search = c.row("联网搜索", self.chk_web_search, hint="说「搜一下…」她就上网查，约十几秒；聊天时拿不准的，她先回你，查到再补一句。每天还会自己学一次新梗。不带截图和记忆。")
         c.row("试一下能不能用", button("测试连接", self._test_api_connection))
         lay.addWidget(c)
 
@@ -660,6 +662,7 @@ class SettingsWindow(QMainWindow):
         if cfg.get("api_key", "").strip() and self.combo_provider.currentData() != "antigravity":
             QTimer.singleShot(300, lambda: self._refresh_models_async(silent=True))
         self.chk_agy_quick.setChecked(bool(cfg.get("antigravity_quick", True)))
+        self.chk_web_search.setChecked(bool(cfg.get("web_search_enabled", True)))
         self.lms.chk_auto.setChecked(bool(cfg.get("lm_studio_autoload", False)))
         self._pick(self.combo_price_mode, cfg.get("token_price_mode", "auto"))
         self.input_price_in.setText(f"{cfg.get('token_custom_input_price', 0.15)}")
@@ -776,6 +779,7 @@ class SettingsWindow(QMainWindow):
             "vertex_credentials_file": self.input_vertex_creds.text().strip(),
             "antigravity_cli_path": self.input_agy_path.text().strip(),
             "antigravity_quick": self.chk_agy_quick.isChecked(),
+            "web_search_enabled": self.chk_web_search.isChecked(),
             "model": self.combo_model.currentText().strip(),
             "models_by_provider": {**self._models, self._model_place(): self.combo_model.currentText().strip()},
             "lm_studio_autoload": self.lms.chk_auto.isChecked(),
@@ -1319,6 +1323,7 @@ class SettingsWindow(QMainWindow):
         for r in self.rows_vertex:
             r.setVisible(is_vertex)
         self.row_agy_quick.setVisible(is_agy)
+        self.row_web_search.setVisible(is_agy)
         self.row_agy_path.setVisible(False)
         self.row_key.set_hint("" if is_agy else "只保存在这台电脑上。")
 

@@ -101,13 +101,14 @@ def _busy_test_message(service: str, model: str, r) -> str:
     return (f"{service} 暂时繁忙 ({r.status_code})：这是 Google 那边该模型 ({model}) 的临时高峰，"
             f"不是 API Key 或网络的问题。稍等一两分钟再测试，或先换一个模型。\n详情: {r.text[:140]}")
 from typing import Optional, Tuple, Dict, Any, List
+import app_paths
 from config_manager import ConfigManager
 from log_manager import get_log_manager
 from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt
 from .context_memory import ContextMemoryManager
-from .user_profile import UserProfileManager, without_secrets
+from .user_profile import SECRET_ITEM, UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import chat_api, code_ideas, desktop_want, lm_studio, long_memory, quick_reply, relationship, speech_style, timers
+from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, quick_reply, relationship, speech_style, timers, web_search
 from .emotions import EMOTIONS
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -303,6 +304,13 @@ class AntigravityEngineHelper:
         if self._agy_bin and os.path.exists(self._agy_bin):
             self.session.warm(self._agy_bin, model, quick)
 
+    def can_search(self) -> bool:
+        return bool(self._agy_bin and os.path.exists(self._agy_bin))
+
+    def search(self, prompt: str, model: str, timeout: int, quick: bool) -> Tuple[str, bool]:
+        """Only by the way that can be kept to searching: neither the SDK nor an old agy will do."""
+        return self.session.search(self._agy_bin, model, prompt, timeout, quick)
+
     def _call_sdk(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], model: str) -> str:
         import asyncio
         from google.antigravity import Agent, LocalAgentConfig, types
@@ -371,7 +379,7 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|CARRY_WINDOW)\b", re.I)
+                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|SEARCH|CARRY_WINDOW)\b", re.I)
                 lines = [l for l in out.splitlines()
                          if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
@@ -1119,6 +1127,8 @@ class GeminiCritiqueEngine:
                 about_system,
                 timers.TAG_PROMPT if timers.maybe(user_comment) else "",
                 desktop_want.HONEST_PROMPT,
+                web_search.offer(user_comment) if self.may_search() and not SECRET_ITEM.search(user_comment) else "",
+                self.fresh.prompt(user_comment) if self.config_mgr.get("web_search_enabled", True) else "",
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
                                               process=process_name, title=window_title)) if x),
             reply_to=reply_to
@@ -1144,13 +1154,69 @@ class GeminiCritiqueEngine:
             self.logger.memory(f"忘掉了：{what}")
         if speech_style.is_failure(text):
             return text
-        text = self._vary(text, recent, custom_prompt, taught)
+        look_up = web_search.wanted(text) if self.may_search() else ""
+        text = self._vary(web_search.without_tag(text), recent, custom_prompt, taught)
         if text:
             said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return self._with_replies(text, user_comment)
+        text = self._with_replies(text, user_comment)
+        return f"{text} [SEARCH: {look_up}]" if look_up else text
+
+    def can_search(self) -> bool:
+        return self.provider == "antigravity" and self.antigravity_helper.can_search()
+
+    @property
+    def fresh(self) -> "fresh_news.FreshNews":
+        if self._fresh is None:
+            self._fresh = fresh_news.FreshNews(app_paths.FRESH_NEWS_FILE)
+        return self._fresh
+
+    _fresh = None
+
+    def learn_news(self) -> int:
+        """Looks up what is new; how much of it she kept. The question is the same for everybody."""
+        self.fresh.trying()
+        asked = fresh_news.question(web_search.today())
+        answer, searched = self.antigravity_helper.search(asked, self.model or DEFAULT_AGY_MODEL, 90, False)
+        notes = fresh_news.read(answer) if searched else []
+        self.fresh.keep(notes)
+        self._count_search(asked, answer)
+        return len(notes)
+
+    def _count_search(self, asked: str, answer: str):
+        try:
+            from brain.token_tracker import TokenTracker
+            TokenTracker().record(int(len(asked) * 0.8) + 1500, int(len(answer) * 0.8), self.model or "antigravity", "antigravity",
+                                  self.config_mgr.config)
+        except Exception:
+            pass
+
+    def may_search(self) -> bool:
+        return bool(self.config_mgr.get("web_search_enabled", True)) and self.can_search()
+
+    def look_up(self, question: str, before: str, info: dict, timeout: int = 60, what: str = "",
+                said: str = "") -> "web_search.Found":
+        """Answers from the web. What she knows of the user and the screenshot stay out of it.
+        what: her own words for what to look up, after generate_interactive_reply."""
+        get = self.config_mgr.get
+        name = get("pet_name", "哈Gemi")
+        persona = get_system_prompt(name, get("catchphrases", None), get("custom_system_prompt", "") or "",
+                                    persona_style=get("persona_style", "元气毒舌 (默认)"))
+        asked = f"【系统人设与角色准则】\n{persona}\n\n{web_search.prompt(question, before, what=what, said=said)}"
+        self.logger.info("上网搜索：" + (f"「{without_secrets(what)}」，" if what else "") + "不带截图和记忆。")
+        answer, searched = self.antigravity_helper.search(asked, self.model or DEFAULT_AGY_MODEL, timeout, self._quick())
+        found = web_search.read(answer, searched)
+        self._count_search(asked, answer)
+        if found.note:
+            self.fresh.learn(found.note)
+        scene, title = info.get("scene", "general"), info.get("title", "")
+        if not what:
+            self.context_memory.record_user_comment(scene, title, question)
+        if found.text:
+            self.context_memory.record_critique(scene, title, found.text, pet_name=name)
+        return found
 
     def _quick(self) -> bool:
         return bool(self.config_mgr.get("antigravity_quick", True))

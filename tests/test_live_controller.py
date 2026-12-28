@@ -551,7 +551,7 @@ class Hooks(unittest.TestCase):
         c.config_mgr.get.side_effect = lambda k, d=None: {"ai_idle_think_enabled": True}.get(k, cm.DEFAULT_CONFIG.get(k, d))
         c.live.running = running
         c.companion.reply.return_value = c.companion.order.return_value = c.companion.quiet.return_value = False
-        c._game_hwnd = 0
+        c._game_hwnd, c.web, c.hands = 0, None, None
         return c
 
     def test_the_usual_comments_pause(self):
