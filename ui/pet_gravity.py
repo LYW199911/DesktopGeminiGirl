@@ -15,6 +15,8 @@ import time
 from PyQt6.QtCore import QPoint
 from PyQt6.QtWidgets import QApplication
 
+from ui import screens
+
 MODES = ("normal", "anti")
 MODE_TITLES = {"normal": "正常重力（松手会落回地面）", "anti": "反重力（拖到哪里就站在哪里）"}
 JET_KEYS = ("jetpack_start", "jetpack_fly", "jetpack_end")
@@ -23,6 +25,9 @@ FALL_G, FALL_MAX = 2600.0, 1900.0   # px/s^2, px/s
 DOZE_G, DOZE_MAX = 420.0, 170.0     # asleep she sinks like a feather
 SNAP = 12                           # this close to the ground counts as standing on it
 LAND_SEC = 0.28
+THROW_SLOW, THROW_FAST = 180.0, 420.0       # px/s of the hand: below it she was put down, from there on thrown
+THROW_X, THROW_UP = 1000.0, 750.0           # px/s: no throw is faster than this
+HOP_OVER = 6                                # px above the ground line, coming up from below it
 
 
 class GravityMixin:
@@ -32,6 +37,7 @@ class GravityMixin:
         self._fall_v = 0.0
         self._fall_y = 0.0
         self._fall_from = 0
+        self._throw = None              # (from x, how far sideways, for how long, since how long) she flies
         self._jet_free = False          # this flight was asked for: the settings' flying switch does not matter
         self._land_t = 0.0
         self._gravity_seen = self.gravity_mode()
@@ -72,13 +78,45 @@ class GravityMixin:
             self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
 
     # ---- in the air ----
-    def _start_fall(self):
+    def _start_fall(self, vx: float = 0.0, vy: float = 0.0):
+        """vx, vy: how fast (px/s) she was moving when the hand let go of her."""
         self._air = "fall"
-        self._fall_v = 0.0
         self._fall_y = float(self.y())
         self._fall_from = self.y()
+        self._throw = None
+        g = DOZE_G if self._is_sleeping_anim else FALL_G
+        ground, top = self._ground_y(), self._throw_top()
+        if abs(vx) > 1.0 and self.y() > ground - 40:
+            vy = min(vy, -0.25 * abs(vx))       # along the ground: a little hop
+        up = min(max(0.0, -vy), math.sqrt(2 * g * max(0.0, self.y() - top)))
+        if self.y() > ground:                   # let go below the ground line: she hops up onto it
+            up = max(up, math.sqrt(2 * g * (self.y() - ground + HOP_OVER)))
+        self._fall_v = -up if up else max(0.0, vy)
+        if abs(vx) > 1.0:
+            # Sideways she is slowed down until she lands, and stays on this screen
+            v, rest = self._fall_v, max(0.0, ground - self.y() + up * up / (2 * g))
+            secs = up / g + math.sqrt(2 * rest / g) if up else (math.sqrt(v * v + 2 * g * rest) - v) / g
+            left, right = self._throw_room()
+            to = max(left, min(right, self.x() + vx * secs / 2))
+            if secs > 0.05 and abs(to - self.x()) > 1:
+                self._throw = [float(self.x()), to - self.x(), secs, 0.0]
         if not self._is_sleeping_anim:
             self.set_action("dangling")
+
+    def _throw_room(self):
+        """How far left and right she may be thrown: all of her stays on the screen she is on."""
+        l, _, w, _ = self._here(screens.now()).avail
+        pad = int(200 * self.scale_factor)      # (that much of the frame is empty at each side)
+        return min(self.x(), l - pad), max(self.x(), l + w - self.width() + pad)
+
+    def _throw_top(self) -> float:
+        return self._here(screens.now()).avail[1] - 22 * self.scale_factor
+
+    def _thrown(self):
+        """What the hand gives her on the way: nothing if it moved slowly, and never too much."""
+        vx, vy = self._drag_v
+        k = max(0.0, min(1.0, (math.hypot(vx, vy) - THROW_SLOW) / (THROW_FAST - THROW_SLOW)))
+        return k * THROW_X * math.tanh(vx / THROW_X), k * THROW_UP * math.tanh(vy / THROW_UP)
 
     def _start_hover(self, free: bool = False):
         """Stay up here: on the jetpack, or with anti-gravity simply standing."""
@@ -122,6 +160,9 @@ class GravityMixin:
             return True
         gap = self._ground_y() - self.y()
         anti = self.gravity_mode() == "anti"
+        if gap < -SNAP and not anti:
+            self._start_fall()                  # (below the ground line: up onto it)
+            return True
         if (abs(gap) if anti else gap) <= SNAP:
             if gap and not (anti and self._move_locked):
                 self.move(self.x(), self.y() + gap)
@@ -139,9 +180,18 @@ class GravityMixin:
         return True
 
     def _put_down(self):
-        """The mouse let go of her."""
+        """She was let go of, or stopped on her way."""
         if not self._settle():
             self.set_action("idle")
+
+    def _let_go(self):
+        """The mouse let go of her: she goes on as she was moving, and down."""
+        if self._air is None and self.gravity_mode() == "normal":
+            vx, vy = self._thrown()
+            if (vx, vy) != (0.0, 0.0) or abs(self._ground_y() - self.y()) > 2:
+                self._start_fall(vx, vy)
+                return
+        self._put_down()
 
     def _step_gravity(self, fly_on: bool):
         now = time.perf_counter()
@@ -174,14 +224,21 @@ class GravityMixin:
         g, top = (DOZE_G, DOZE_MAX) if self._is_sleeping_anim else (FALL_G, FALL_MAX)
         self._fall_v = min(top, self._fall_v + g * dt)
         self._fall_y += self._fall_v * dt
+        self._fall_from = min(self._fall_from, self._fall_y)
+        x = self.x()
+        if self._throw is not None:
+            x0, far, secs, t = self._throw
+            self._throw[3] = t = t + dt
+            u = min(1.0, t / secs)
+            x = int(round(x0 + far * u * (2.0 - u)))
         ground = self._ground_y()
-        if self._fall_y < ground:
-            self.move(self.x(), int(self._fall_y))
+        if self._fall_y < ground or self._fall_v < 0.0:
+            self.move(x, int(round(self._fall_y)))
             self._bubble_follow()
             return
-        self.move(self.x(), ground)
+        self.move(x, ground)
         self._bubble_follow()
-        self._air = None
+        self._air = self._throw = None
         self.config_mgr.save({"pet_pos_x": self.x(), "pet_pos_y": self.y()})
         if self._is_sleeping_anim:
             return

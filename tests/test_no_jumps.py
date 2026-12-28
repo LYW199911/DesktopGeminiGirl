@@ -116,7 +116,6 @@ class NoJumps(unittest.TestCase):
         self.mouse(p, QEvent.Type.MouseButtonPress, x, y)
         x = self.edge.right() - 20 if side == "right" else self.edge.left() + 20
         self.mouse(p, QEvent.Type.MouseMove, x, y)
-        p.velocity_x = 0.0
         self.steps(p, 20)
         self.shots = self.shots[-1:]
         self.mouse(p, QEvent.Type.MouseButtonRelease, x, y)
@@ -168,7 +167,6 @@ class NoJumps(unittest.TestCase):
                 self.mouse(p, QEvent.Type.MouseMove, x + step, y)
                 self.assertEqual(p.current_action_key, "dangling")
                 self.assertAlmostEqual(self.body(p), at + step, delta=1.5)
-                p.velocity_x = 0.0
                 self.steps(p, 25)
                 self.assertAlmostEqual(self.body(p), at + step, delta=1.5)
                 self.assertLess(self.worst(), 0.35)

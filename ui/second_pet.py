@@ -73,7 +73,6 @@ class SecondConfig:
 class SecondPet(DynamicDesktopPetWidget):
     _picture = None                 # QImage, if she wears the user's picture
     _drawn = None                   # (size, that picture in the size of the screen)
-    _odd = False
     _hop = None                     # (from x, y, to x, how many hops, since when)
 
     def __init__(self, config_mgr):
@@ -169,9 +168,9 @@ class SecondPet(DynamicDesktopPetWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         tf = QTransform()
         tf.translate(self.width() / 2, self._soles() - up)
-        tf.rotate(self.tilt_angle + turned)
+        tf.rotate(turned)
         tf.scale(wider * (1 + 0.06 * squash), higher * (1 - 0.10 * squash))
-        p.setTransform(tf)
+        p.setTransform(tf * self._swing())
         p.drawPixmap(QRectF(-w / 2, -h, w, h), self._drawn[1], QRectF(self._drawn[1].rect()))
         p.resetTransform()
         if self._is_sleeping_anim:
@@ -185,11 +184,10 @@ class SecondPet(DynamicDesktopPetWidget):
         self._paint_overlays(p)
         p.end()
 
-    def update(self, *where):
-        """While she only stands or sits there, 30 pictures a second are enough: half the work."""
-        self._odd = not self._odd
-        if self._odd or self.is_dragging or self._nav_state or self._air or self._hop or self.particles:
-            super().update(*where)
+    def _standing_still(self) -> bool:
+        """For her also while she speaks or makes a gesture: 30 pictures a second, unless she moves about."""
+        return not (self.is_dragging or self._nav_state or self._air or self._hop or self.particles
+                    or self._held_k > 0.0 or self._slide_now() != 0.0)
 
     # ---- what is different from the main pet ----
     def _on_right_long_press(self):

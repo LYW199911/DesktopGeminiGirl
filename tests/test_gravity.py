@@ -138,6 +138,7 @@ class Gravity(unittest.TestCase):
             self.mouse(p, QEvent.Type.MouseMove, x + dx * i // 10, y + dy * i // 10)
             self.steps(p, 1)
             self.assertEqual(p.current_action_key, "dangling")
+        self.steps(p, 6)                                        # held still, then let go: she is not thrown
         self.mouse(p, QEvent.Type.MouseButtonRelease, x + dx, y + dy)
 
     def test_dropped_falls_to_the_taskbar(self):

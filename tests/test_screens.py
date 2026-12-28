@@ -310,6 +310,20 @@ class OnScreens(unittest.TestCase):
         self.drop(p, 3300, 500)
         self.assertEqual((self.on(p), p._aloft()), ("B", True))
 
+    def test_thrown_she_stays_on_the_screen_she_was_let_go_on(self):
+        p = self.pet()
+        for x, y, name in ((2000, 400, "A"), (2700, 500, "B"), (-300, 100, "C"), (900, -300, "Up")):
+            for v in ((3000, -2000), (-3000, -2000), (4000, 0), (0, 3000)):
+                with self.subTest(at=name, v=v):
+                    self.put(p, name)
+                    p.move(x - p.width() // 2, y - p.height() // 2)
+                    here = self.on(p)
+                    p._drag_v = v
+                    p._let_go()
+                    n = self.steps(p, 400, lambda: p._air is None, lambda: self.assertEqual(self.on(p), here))
+                    self.assertLess(n, 400)
+                    self.assertEqual(p.y(), p._ground_y())
+
     def test_the_second_pet_comes_over_from_another_screen(self):
         from ui.second_pet import SecondPet
         main = self.pet(walk_enabled=True)
