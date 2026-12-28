@@ -1,4 +1,5 @@
 import threading
+from brain.plain_orders import type_order
 from PyQt6.QtCore import QTimer
 from perception.simplified import simplified
 from perception.window_tracker import get_foreground_window_info
@@ -196,7 +197,8 @@ class VoiceInputMixin:
             self.logger.error(f"语音识别失败: {text}")
             return
 
-        self.logger.info(f"语音识别结果: {text}")
+        # What she is to write down for the user is a message to somebody else: not for the log
+        self.logger.info("语音识别结果: （要她代为输入的话，不记）" if type_order(text) else f"语音识别结果: {text}")
         self._show_voice_status(f"听到啦：{text}")
         context = self._voice_context
         self._voice_context = None

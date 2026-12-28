@@ -58,6 +58,7 @@ from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import click_through, code_idea_dialog
 from ui import companion
+from ui.helping_hands import HelpingHands
 from ui.web_answers import WebAnswers
 from ui.live_watch import LiveWatch, live_of
 from ui.second_pet import SecondPetKeeper
@@ -173,6 +174,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         # Reminders, focus sessions and the weekly summary, all without an AI
         self.companion = companion.Companion(self)
         self.web = WebAnswers(self)
+        self.hands = HelpingHands(self)
 
         # Bind pet signals
         self._bind_pet_signals(self.pet)
@@ -1202,6 +1204,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return
         user_comment = desktop_want.heard(user_comment)
         if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
+            return
+        hands = getattr(self, "hands", None)
+        if hands and hands.takes(user_comment, context):
+            self.click_consent.cancel()
             return
         if live_of(self) and self.live.say(user_comment):
             return
