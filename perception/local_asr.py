@@ -1,9 +1,10 @@
 import io
-import os
+import re
 import wave
 import base64
-import tempfile
-import requests
+import threading
+
+from perception import voice_model
 
 
 def pcm_to_wav_bytes(pcm_data: bytes, sample_rate: int = 16000, channels: int = 1) -> bytes:
@@ -17,6 +18,18 @@ def pcm_to_wav_bytes(pcm_data: bytes, sample_rate: int = 16000, channels: int = 
     return buf.getvalue()
 
 
+def _spoken(pcm_data: bytes) -> bytes:
+    """16 kHz sound from the first voice in it to the last, b"" without any."""
+    try:
+        import numpy as np
+        from perception.voice_finder import span
+        found = span(np.frombuffer(pcm_data, dtype=np.int16))
+    except Exception as e:                      # onnxruntime is missing: take it as it is
+        print(f"[LocalASR] no speech detector: {type(e).__name__}: {e}", flush=True)
+        return pcm_data
+    return pcm_data[found[0] * 2:found[1] * 2] if found else b""
+
+
 def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gemini-3.8-flash", language: str = "zh") -> str:
     """
     Use Gemini native multimodal audio understanding to transcribe speech directly.
@@ -24,6 +37,9 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
     """
     if not api_key:
         raise RuntimeError("使用 Gemini 原生语音识别需要先配置 Gemini API Key。")
+
+    if not _spoken(pcm_data):          # asked to write down silence, Gemini makes something up
+        return ""
 
     # Ensure we use an active Gemini Flash model that supports native audio on AI Studio
     m_low = (model or "").lower()
@@ -33,10 +49,12 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
     wav_bytes = pcm_to_wav_bytes(pcm_data)
     audio_b64 = base64.b64encode(wav_bytes).decode("utf-8")
 
+    # The key goes into the header only: an address stands in error messages, and those in the log
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": api_key
     }
+    from brain.gemini_client import _gemini_config, _post_gemini
     payload = {
         "contents": [{
             "role": "user",
@@ -52,17 +70,15 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
                             + ("中文一律写成简体。" if language == "zh" else "")
                 }
             ]
-        }],
-        "generationConfig": {
-            "temperature": 0.1,
-            "maxOutputTokens": 200
-        }
+        }]
     }
 
     resp = None
     for candidate_model in (model, "gemini-flash-latest"):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent?key={api_key}"
-        resp = requests.post(url, json=payload, headers=headers, timeout=20)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent"
+        # Hardly any thinking, and room for it: it counts as output, and a tight limit cut sentences off
+        payload["generationConfig"] = _gemini_config(candidate_model, 0.1)
+        resp = _post_gemini(url, payload, headers=headers, timeout=20)
         if resp.status_code != 404:
             break
     if resp.status_code != 200:
@@ -77,36 +93,46 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
     return ""
 
 
-_WHISPER_MODEL = None
-# What it has "heard" before: makes it write simplified characters, and 提醒 instead of words that sound like it
-_CHINESE = {"language": "zh", "initial_prompt": "以下是普通话的句子，用简体中文。五分钟后提醒我喝水。明天早上八点叫我起床。把声音输出切到显示器。"}
+# SenseVoiceSmall, on the processor. It writes down people talking in the background, too.
+_MODEL = None
+_MODEL_LANGUAGE = ""            # what _MODEL listens for
+_LOADING = threading.Lock()
+
+
+def _load(language: str):
+    import sherpa_onnx  # type: ignore
+    return sherpa_onnx.OfflineRecognizer.from_sense_voice(model=voice_model.path("model.int8.onnx"), tokens=voice_model.path("tokens.txt"), num_threads=4,
+                                                          language=language, use_itn=True)       # with punctuation
+
+
+def _model(language: str):
+    """The model, loaded once for each choice of language."""
+    global _MODEL, _MODEL_LANGUAGE
+    with _LOADING:
+        if _MODEL is None or _MODEL_LANGUAGE != language:
+            _MODEL = None
+            _MODEL, _MODEL_LANGUAGE = _load(language), language
+        return _MODEL
 
 
 def transcribe_pcm_local(pcm_data: bytes, language: str = "zh") -> str:
-    """
-    Offline local ASR (inspired by Coopanion):
-    Passes 16kHz float32 PCM directly to faster-whisper (bypassing PyAV av.open
-    and temp WAV files) and caches the loaded model for fast subsequent runs.
-    """
-    global _WHISPER_MODEL
+    """Speech recognition on this computer, of 16 kHz sound."""
     try:
         import numpy as np
-        from faster_whisper import WhisperModel  # type: ignore
+        import sherpa_onnx  # type: ignore  # noqa: F401
     except ImportError:
         raise RuntimeError(
-            "未检测到本地离线语音库 (faster-whisper)。\n"
-            "请在虚拟环境中运行: pip install faster-whisper\n"
-            "或者在设置中心将语音识别切换为「Gemini 原生听写 (免配置)」。"
+            "本机识别缺少语音库。\n"
+            "请运行: pip install sherpa-onnx onnxruntime\n"
+            "或者在设置里把语音识别换成「Gemini 听写」。"
         )
-
-    if _WHISPER_MODEL is None:
-        _WHISPER_MODEL = WhisperModel("base", device="cpu", compute_type="int8")
-
-    audio_np = np.frombuffer(pcm_data, dtype=np.int16).astype(np.float32) / 32768.0
-    if audio_np.size == 0:
+    if not voice_model.ready():
+        raise RuntimeError("还没下载语音模型，请在设置的「对她说话」里点「下载」。")
+    model, pcm_data = _model("zh" if language == "zh" else "auto"), _spoken(pcm_data)
+    if not pcm_data:                            # it writes 我 for silence
         return ""
-
-    # Left to guess, it takes short Chinese sentences for Japanese now and then
-    segments, _ = _WHISPER_MODEL.transcribe(audio_np, beam_size=3, vad_filter=True, **(_CHINESE if language == "zh" else {}))
-    return "".join(seg.text for seg in segments).strip()
-
+    stream = model.create_stream()
+    stream.accept_waveform(16000, np.frombuffer(pcm_data, dtype=np.int16).astype(np.float32) / 32768.0)
+    model.decode_stream(stream)
+    text = stream.result.text.strip()
+    return text if re.search(r"\w", text) else ""

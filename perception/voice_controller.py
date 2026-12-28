@@ -17,10 +17,15 @@ def _language(cfg) -> str:
 def _recogniser(cfg):
     way, language = str(cfg.get("asr_provider", "tencent") or "").strip(), _language(cfg)
     if way == "local_asr":
+        from perception import voice_model
         from perception.local_asr import transcribe_pcm_local
+        if not voice_model.ready():
+            return None
         return lambda pcm: transcribe_pcm_local(pcm, language)
     if way == "gemini_audio":
-        key, model = str(cfg.get("api_key", "") or "").strip(), str(cfg.get("model", "") or "").strip()
+        key = str(cfg.get("api_key", "") or "").strip()
+        # Another provider's model is unknown to the Gemini API: asking for it only costs time
+        model = str(cfg.get("model", "") or "").strip() if cfg.get("api_provider", "gemini") == "gemini" else ""
         if not key:
             return None
         from perception.local_asr import transcribe_pcm_gemini_audio
@@ -85,6 +90,12 @@ class VoiceInputMixin:
         if asr_provider == "tencent":
             if not self.config_mgr.get("tencent_secret_id", "").strip() or not self.config_mgr.get("tencent_secret_key", "").strip():
                 self._show_voice_status(f"请先在设置中心填写腾讯云 SecretId 和 SecretKey（或切换为 Gemini 原生/本地语音识别），再按 {hk_label} 录音喵~")
+                self.show_settings()
+                return
+        elif asr_provider == "local_asr":
+            from perception import voice_model
+            if not voice_model.ready():
+                self._show_voice_status("我的耳朵还没装好，请在设置的「对她说话」里下载语音模型喵~")
                 self.show_settings()
                 return
         elif asr_provider == "gemini_audio":
@@ -163,25 +174,11 @@ class VoiceInputMixin:
         else:
             self._show_voice_status("录音结束，正在连接腾讯云识别…")
 
-        language = _language(self.config_mgr)
-        secret_id = self.config_mgr.get("tencent_secret_id", "").strip()
-        secret_key = self.config_mgr.get("tencent_secret_key", "").strip()
-        api_key = self.config_mgr.get("api_key", "").strip()
-        model = self.config_mgr.get("model", "gemini-3.8-flash").strip()
+        hear = recogniser(self.config_mgr)
 
         def recognize():
             try:
-                if asr_provider == "gemini_audio":
-                    from perception.local_asr import transcribe_pcm_gemini_audio
-                    text = transcribe_pcm_gemini_audio(pcm_data, api_key=api_key, model=model, language=language)
-                elif asr_provider == "local_asr":
-                    from perception.local_asr import transcribe_pcm_local
-                    text = transcribe_pcm_local(pcm_data, language)
-                else:
-                    from perception.tencent_asr import transcribe_pcm
-                    text = transcribe_pcm(pcm_data, secret_id, secret_key)
-                if language == "zh":
-                    text = simplified(text)
+                text = hear(pcm_data) if hear else ""
                 if not text:
                     self.voice_result_ready.emit(False, "没有听清你说了什么，再试一次吧~")
                 else:

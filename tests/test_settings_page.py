@@ -54,6 +54,67 @@ class Page(unittest.TestCase):
         self.addCleanup(w.deleteLater)
         return w
 
+    def test_the_speech_model(self):
+        """Fetched by a click, seen when it is there, and only offered for the recognition on this computer."""
+        import time
+        from perception import voice_model
+        with mock.patch.object(voice_model, "ready", return_value=False) as ready:
+            w = self.window(asr_provider="local_asr")
+            row = w.voice_model
+            self.assertEqual((row.row.isHidden(), row.btn_download.isHidden(), row.btn_page.isHidden()), (False, False, False))
+
+            def end():
+                until = time.time() + 5
+                while row._stop and time.time() < until:
+                    self.app.processEvents()
+                self.assertIsNone(row._stop)
+
+            def until_stopped(progress, stop):
+                progress(50_000_000)
+                stop.wait(5)
+                raise voice_model.Stopped
+            with mock.patch.object(voice_model, "download", side_effect=until_stopped):
+                row.btn_download.click()
+                self.assertEqual(row.btn_download.text(), "取消")
+                row.btn_download.click()
+                end()
+            self.assertIn("取消", row.row.hint.text())
+            with mock.patch.object(voice_model, "download", side_effect=OSError("x")):
+                row.btn_download.click()
+                end()
+            self.assertIn("没下载成功", row.row.hint.text())
+            self.assertTrue(row.btn_download.isEnabled())
+            with mock.patch.object(voice_model, "download", side_effect=lambda *_: setattr(ready, "return_value", True)):
+                row.btn_download.click()
+                end()
+            self.assertEqual((row.btn_download.isHidden(), row.btn_page.isHidden(), row.btn_folder.isHidden()), (True, True, False))
+            w._pick(w.combo_asr_provider, "gemini_audio")
+            self.assertTrue(row.row.isHidden())
+
+    def test_what_is_not_installed_is_offered(self):
+        """A button to its own page, until it is there."""
+        from brain import lm_studio
+        from brain.gemini_client import AntigravityEngineHelper as Helper
+        from ui.settings_window import AGY_PAGE, SettingsWindow
+        from ui.lm_studio_rows import DOWNLOAD
+        with mock.patch.object(Helper, "_find_agy_binary", return_value=None) as agy, mock.patch.object(lm_studio, "find", return_value="") as lms, \
+                mock.patch.object(lm_studio, "state", return_value=lm_studio.State(False)), mock.patch.object(SettingsWindow, "_open_url") as opened:
+            w = self.window(api_provider="antigravity")
+            self.assertFalse(w.row_agy_path.isHidden())
+            w.row_agy_path.findChildren(type(w.btn_show_key))[0].click()
+            opened.assert_called_with(AGY_PAGE)
+            agy.return_value = "C:/agy.exe"
+            w._look_for_installed()
+            self.assertTrue(w.row_agy_path.isHidden())
+            w = self.window(api_provider="openai_compatible", custom_api_url="http://localhost:1234/v1", model="m")
+            shown = lambda: [not b.isHidden() for b in (w.lms.btn_get, w.lms.btn_load, w.lms.btn_unload)]
+            self.assertEqual(shown(), [True, False, False])
+            w.lms.btn_get.click()
+            opened.assert_called_with(DOWNLOAD)
+            lms.return_value = "lms"
+            w._look_for_installed()
+            self.assertEqual(shown(), [False, True, True])
+
     def test_nothing_pops_up_while_the_window_is_built(self):
         """A widget shown before it has its place in the window is a little window of its own on the screen."""
         from PyQt6.QtCore import QEvent, QObject

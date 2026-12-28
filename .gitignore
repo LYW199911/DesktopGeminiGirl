@@ -50,3 +50,6 @@ live_watch.json*
 timers.json*
 code_backups/
 my_profile_report.md
+
+# Downloaded in the settings (perception/voice_model.py)
+models/

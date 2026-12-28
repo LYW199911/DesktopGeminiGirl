@@ -300,6 +300,9 @@ DesktopGeminiGirl/
 │   ├── live_eyes.py            # 陪看：前台窗口画面与私密窗口检查
 │   ├── live_ears.py            # 陪看：麦克风里主人说话的检测
 │   ├── system_audio.py         # 陪看：电脑正在播放的声音 (Windows WASAPI)
+│   ├── local_asr.py            # 本机语音识别 (SenseVoice) 与 Gemini 听写
+│   ├── voice_model.py          # 下载本机语音识别的模型
+│   ├── voice_finder.py         # 判断录音里有没有人说话
 │   ├── tencent_asr.py          # 腾讯云一句话语音识别
 │   └── hotkey_listener.py      # 全局键盘快捷键监听 (支持 Win/Mac 跨平台修饰键)
 ├── tts/                        # 语音播报模块
@@ -333,7 +336,7 @@ DesktopGeminiGirl/
 ## 隐私与安全性
 
 - **本地保存**：配置、记忆、立绘和音频缓存都保存在你的电脑上；
-- **截图和聊天内容**：只发送给你选择的 AI 服务商，用来生成回复；语音合成和语音识别会把对应的文字或录音发给所选的语音服务；
+- **截图和聊天内容**：只发送给你选择的 AI 服务商，用来生成回复；语音合成和语音识别会把对应的文字或录音发给所选的语音服务。语音识别选「本机识别」时录音不出电脑，要先在设置中心「对她说话」里下载约 240 MB 的模型；
 - **陪看模式**：只有你点了「开始陪看」才会发送，期间屏幕上一直有提示。发送的是最前面窗口的画面、电脑播放的声音（可关）和你说的话（可关），都只发给 Google。密码、网银、邮箱、无痕窗口和你在「我的标签」里屏蔽的窗口在前面时，画面和电脑的声音都不发；
 - **代码公开**：全部源代码都在本仓库，没有遥测或统计服务器。
 
@@ -341,6 +344,7 @@ DesktopGeminiGirl/
 
 ## 鸣谢与版权致谢 (Credits & Acknowledgments)
 
+- **本机语音识别**：模型是阿里 FunAudioLLM 的 [SenseVoiceSmall](https://github.com/FunAudioLLM/SenseVoice)，运行库是 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)，判断有没有人说话用的是 [Silero VAD](https://github.com/snakers4/silero-vad)。
 - **开源生态与动作资源致谢**：
   - **[hunmer/aboutme-pets](https://github.com/hunmer/aboutme-pets)**：提供了 100 款 120 帧连贯 WebP 动作序列图集与高质量配套音频，为动态版动作呈现提供了核心资产支持；
   - **[KCFindstr/hagemi-pet-agy](https://github.com/KCFindstr/hagemi-pet-agy)**：探索了基于 Google Antigravity 原生 Sidecar 桌面萌宠与转录会话感知联动的优秀方案；

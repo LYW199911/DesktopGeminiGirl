@@ -19,6 +19,7 @@ from version import VERSION
 from .hidpi import PictureLabel
 from .img_utils import remove_white_background
 from .lm_studio_rows import LmStudioRows
+from .voice_model_row import VoiceModelRow
 from .companion_page import CompanionPage
 from .memory_dialog import EVERYTHING_CONSENT
 from .relation_card import RelationCard
@@ -86,6 +87,9 @@ class _NoWheelFilter(QObject):
                 parent = parent.parent()
             return True
         return super().eventFilter(obj, event)
+
+
+AGY_PAGE = "https://antigravity.google/docs/getting-started/?tab=cli"        # its command line tool is installed on its own
 
 
 class SettingsWindow(QMainWindow):
@@ -231,8 +235,9 @@ class SettingsWindow(QMainWindow):
         self.row_key = c.row("API Key", self.input_key, self.btn_show_key, hint="只保存在这台电脑上。")
         self.input_agy_path = QLineEdit()
         self.input_agy_path.setPlaceholderText("agy.exe 的位置")
-        self.row_agy_path = c.row("Antigravity 命令行", self.input_agy_path, button("选择…", self._browse_agy_cli),
-                                  hint="没有自动找到 agy，请指给我看。")
+        self.row_agy_path = c.row("Antigravity 命令行", button("去官网下载", lambda: self._open_url(AGY_PAGE), AGY_PAGE),
+                                  self.input_agy_path, button("选择…", self._browse_agy_cli),
+                                  hint="没找到 agy。按官网的步骤装好再回到这里；已经装了就指给我看。")
 
         self.combo_model = Combo()
         self.combo_model.setEditable(True)
@@ -244,7 +249,7 @@ class SettingsWindow(QMainWindow):
         self.btn_refresh_models = button("刷新", lambda: self._refresh_models_async(silent=False), "拉取这个账号现在能用的模型")
         c.row("模型", self.combo_model, self.btn_refresh_models, hint="列表里没有的，直接输入名字。")
         self.lms = LmStudioRows(c, lambda: self.input_api_url.text().strip(), lambda: self.combo_model.currentText().strip(),
-                                lambda: str(self.config_mgr.get("model", "") or ""), self)
+                                lambda: str(self.config_mgr.get("model", "") or ""), self._open_url, self)
         self.chk_agy_quick = Switch()
         self.row_agy_quick = c.row("回话更快", self.chk_agy_quick, hint="说话前少想一点，大约快一倍，也更省额度。模型名带 -low / -high 时以它为准。")
         c.row("试一下能不能用", button("测试连接", self._test_api_connection))
@@ -454,10 +459,11 @@ class SettingsWindow(QMainWindow):
         lay.addWidget(c)
 
         c = Card("对她说话")
-        self.combo_asr_provider = Combo(("本机识别（faster-whisper）", "local_asr"), ("Gemini 听写（用你的 Gemini Key）", "gemini_audio"),
+        self.combo_asr_provider = Combo(("本机识别（SenseVoice）", "local_asr"), ("Gemini 听写（用你的 Gemini Key）", "gemini_audio"),
                                         ("腾讯云一句话识别", "tencent"))
         self.combo_asr_provider.currentIndexChanged.connect(lambda _: self._sync_asr())
-        c.row("语音识别", self.combo_asr_provider)
+        c.row("语音识别", self.combo_asr_provider, hint="本机识别不占显存，声音不出电脑，要先下载模型。")
+        self.voice_model = VoiceModelRow(c, self._open_url, self)
         self.combo_asr_language = Combo(("只认中文，写成简体", "zh"), ("自动判断（会说英文时选）", "auto"))
         c.row("识别语言", self.combo_asr_language, hint="自动判断时，短句子有时会被当成日文或写成繁体。")
         self.key_voice_hotkey = QKeySequenceEdit()
@@ -589,6 +595,7 @@ class SettingsWindow(QMainWindow):
         self.row_code.setVisible(on and bool(self.config_mgr.get("code_ideas_enabled", False)))
 
     def _sync_asr(self):
+        self.voice_model.set_visible(self.combo_asr_provider.currentData() == "local_asr")
         for r in self.rows_tencent:
             r.setVisible(self.combo_asr_provider.currentData() == "tencent")
 
@@ -906,6 +913,7 @@ class SettingsWindow(QMainWindow):
         self._refresh_log_display()
         self._sync_agy_models()
         self.lms.look()
+        self.voice_model.look()
 
     # ==========================
     # Voice services on this computer
@@ -1408,6 +1416,20 @@ class SettingsWindow(QMainWindow):
         if text in PERSONA_PRESETS:
             p = PERSONA_PRESETS[text]
             self.row_persona.set_hint(relationship.about(p["desc"], self.config_mgr.get))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._look_for_installed()
+
+    def _look_for_installed(self):
+        """Back from the browser: is there now what was missing?"""
+        if not self.row_agy_path.isHidden():
+            from brain.gemini_client import AntigravityEngineHelper
+            if AntigravityEngineHelper(config_mgr=self.config_mgr)._find_agy_binary(self.input_agy_path.text().strip()):
+                self._on_provider_changed()
+        if not self.lms.btn_get.isHidden():
+            self.lms.look()
 
     def _sync_agy_models(self):
         """Gets agy's own model list the first time its page is on the screen, not at every start of the pet."""

@@ -9,18 +9,22 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from brain import lm_studio
 from .settings_kit import Card, Switch, button
 
+DOWNLOAD = "https://lmstudio.ai/download"
 GOOD, BAD = "#7ee2a8", "#ff9c9c"
 
 
 class LmStudioRows(QObject):
     _told = pyqtSignal(str, str, bool)          # hint, its colour, whether a click is done
 
-    def __init__(self, card: Card, url: Callable[[], str], model: Callable[[], str], saved_model: Callable[[], str], parent=None):
+    def __init__(self, card: Card, url: Callable[[], str], model: Callable[[], str], saved_model: Callable[[], str],
+                 open_url: Callable[[str], None], parent=None):
         super().__init__(parent)
         self.url, self.model, self.saved_model = url, model, saved_model
         self.busy = False
         self.btn_load, self.btn_unload = button("启动并加载", self.load), button("卸载", self.unload)
-        self.row = card.row("LM Studio", self.btn_load, self.btn_unload)
+        self.btn_get = button("去官网下载", lambda: open_url(DOWNLOAD), DOWNLOAD)
+        self.row = card.row("LM Studio", self.btn_get, self.btn_load, self.btn_unload)
+        self._offer()
         self.chk_auto = Switch()
         self.row_auto = card.row("开桌宠时自动加载", self.chk_auto, hint="模型会一直占着显存，打游戏前可以点「卸载」。")
         self._told.connect(self._show)
@@ -29,9 +33,20 @@ class LmStudioRows(QObject):
         self.row.setVisible(on)
         self.row_auto.setVisible(on)
 
+    def _offer(self) -> bool:
+        """Its own page instead of the buttons while it is not on this computer."""
+        here = bool(lm_studio.find())
+        self.btn_get.setVisible(not here)
+        self.btn_load.setVisible(here)
+        self.btn_unload.setVisible(here)
+        return here
+
     def look(self):
         """What it is doing now."""
         if self.busy or self.row.isHidden():
+            return
+        if not self._offer():
+            self.row.set_hint("这台电脑上还没有。装好后先打开它一次，再回到这里。")
             return
         url, model = self.url(), self.model()
 

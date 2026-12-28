@@ -1,4 +1,4 @@
-"""Traditional characters to simplified ones, one for one: Whisper writes either, and everything here that listens
+"""Traditional characters to simplified ones, one for one: a recogniser may write either, and everything here that listens
 for words (timers, volume, quick replies, ...) knows the simplified ones."""
 import re
 
