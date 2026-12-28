@@ -969,7 +969,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.logger.info(f"自动观察暂停：{reason}。")
 
     def _on_focus_arrived(self, sub_rect):
-        if self.click_consent.pending() or self._is_analyzing or self._voice_recording or self._voice_transcribing:
+        if self.click_consent.pending() or self._is_analyzing or self._voice_recording or self._voice_transcribing or companion.keeps_quiet(self):
             self._pending_focus_ctx = None
             return
         ctx = self._pending_focus_ctx
@@ -1512,7 +1512,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     def _on_idle_thought_ready(self, raw_text: str):
         self._idle_thinking = False
-        if not raw_text.strip() or self._is_sleeping or self._is_analyzing:
+        if not raw_text.strip() or self._is_sleeping or self._is_analyzing or companion.keeps_quiet(self):
             return
         if raw_text.startswith("[relieved] 喵呜"):
             return                                  # an error/busy line, not her own idea

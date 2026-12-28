@@ -22,6 +22,7 @@ from brain.reminders import BUTTONS, TITLES, Moment, Reminders, first_time, in_q
 from perception.agent_watch import DONE, AgentWatch
 from perception.fullscreen import is_fullscreen
 from perception.window_tracker import get_foreground_window_info
+from .self_orders import SelfOrders
 
 
 class Companion(QObject):
@@ -43,6 +44,7 @@ class Companion(QObject):
         self.get = owner.config_mgr.get
         self.reminders = Reminders(self.get)
         self.focus = Focus(self.reminders.lines)
+        self.herself = SelfOrders(self)         # 「安静一会儿」, 「去睡觉」
         self._asked = ("", 0.0, None)           # her line with buttons, when, and whose question it is
         self._weekly = None                     # the window, once it was opened
         self._book = None                       # timers.Book, read when first needed
@@ -102,7 +104,7 @@ class Companion(QObject):
         elif self._agent_news and not (taken or said or scene == "game" or is_fullscreen(info)):
             (line, _at, more), self._agent_news = self._agent_news, None
             self.say(line, more=more)
-        elif not busy and self.reminders.may_speak(now):
+        elif not (busy or self.herself.quiet()) and self.reminders.may_speak(now):
             self._announce_week(now)
 
     # ------------------------------------------------------------------ her words
@@ -132,11 +134,11 @@ class Companion(QObject):
         return self._book
 
     def order(self, text: str) -> bool:
-        """「20分钟后叫我关火」 and the like; False: the words are about something else."""
+        """「20分钟后叫我关火」, 「安静一会儿」 and the like; False: the words are about something else."""
         now = time.time()
         o = timers.read(text, now)
         if o is None:
-            return False
+            return self.herself.takes(text)
         pick = self.reminders.lines.pick
         if o.kind == "set":
             return self._keep(o.timer)
@@ -292,8 +294,8 @@ class Companion(QObject):
             self.music.switch(False)
 
     def quiet(self) -> bool:
-        """No remarks of her own now: a focus session, or her question is still on the screen."""
-        return self.focus.phase == "focus" or bool(self._asked[0]) and time.time() - self._asked[1] < self.BUTTONS_MS / 1000
+        """No remarks of her own now: she was told so, a focus session, or her question is still on the screen."""
+        return self.herself.quiet() or self.focus.phase == "focus" or bool(self._asked[0]) and time.time() - self._asked[1] < self.BUTTONS_MS / 1000
 
     # ------------------------------------------------------------------ focus sessions
     def start_focus(self, minutes: int):
@@ -394,12 +396,13 @@ class Companion(QObject):
         sub = menu.addMenu("专注模式")
         sub.setStyleSheet(menu.styleSheet() + "QMenu::item:disabled { color: #8f88a3; background: transparent; }")
 
-        def add(title, slot=None):
+        def add(title, slot=None, to=sub):
             a = QAction(title, pet)
             a.setEnabled(slot is not None)
             if slot:
                 a.triggered.connect(lambda _checked=False: slot())
-            sub.addAction(a)
+            to.addAction(a)
+        self.herself.add_menu(lambda title, slot: add(title, slot, menu))
         left = self.focus.left(time.time())
         if self.focus.phase:
             resting = self.focus.phase == "break"
