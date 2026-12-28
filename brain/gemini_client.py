@@ -108,8 +108,8 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import SECRET_ITEM, UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, quick_reply, relationship, speech_style, timers, web_search
-from .emotions import EMOTIONS
+from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, pet_duo, quick_reply, relationship, speech_style, timers, web_search
+from .emotions import EMOTIONS, split_emotion
 from .agy_session import AgySession, Unsupported, list_models
 
 def is_valid_gemini_key(key: str) -> bool:
@@ -379,7 +379,7 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|SEARCH|CARRY_WINDOW)\b", re.I)
+                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|SEARCH|BUDDY|BACK|CARRY_WINDOW)\b", re.I)
                 lines = [l for l in out.splitlines()
                          if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
@@ -880,6 +880,67 @@ class GeminiCritiqueEngine:
         keep = (get("custom_system_prompt", "") or "", self._bond_prompt()) + keep
         return relationship.reword(sys_prompt, get, keep), relationship.reword(user_prompt, get, keep)
 
+    # ---- the second pet (brain/pet_duo.py) ----
+    partner = None                              # pet_duo.Partner while there is one
+
+    def _partner_prompt(self, comment: str = "") -> str:
+        return self.partner.prompt(comment) if self.partner and not self.at_home() else ""
+
+    def _with_partner(self, text: str, comment: str = "") -> str:
+        """A model on this computer is asked for the other pet's words by themselves, like for the quick replies."""
+        p, line = self.partner, re.sub(r"\[[^\]]*\]|【[^】]*】", "", text or "").strip()
+        if not p or not line or not self.at_home() or not p.due(comment):
+            return text
+        happened = f"{p.a}刚对主人说：{line}\n抓住她说的某一点接一句，可以反驳她、替主人说话。"
+        return f"{text} {self._small_line(p.b, pet_duo.about(self.config_mgr, p.a), p.a, happened, line)}".strip()
+
+    def _small_line(self, me: str, about: str, other: str, happened: str, *keep: str) -> str:
+        """「[BUDDY: …]」 with what one of the two says to it, from a model on this computer; "" without an answer."""
+        said = self._ask_small(*self._addressed(pet_duo.ask_line(me, about, other), happened, *keep), 1.0)
+        emotion, words = split_emotion(pet_duo.split(said.strip().split("\n")[0])[0])
+        return f"[BUDDY: {emotion}|{words}]" if words else ""
+
+    def _words(self, sys_prompt: str, user_prompt: str) -> str:
+        """A short text without a picture; "" if the AI could not be reached. Not for the GUI thread."""
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return ""
+        name = self.config_mgr.get("pet_name", "哈Gemi")
+        if self.provider == "antigravity":
+            text = self._call_antigravity(sys_prompt, user_prompt, None, name, quick=self._quick())
+        else:
+            text = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai}.get(
+                self.provider, self._call_gemini_native)(sys_prompt, user_prompt, None, name)
+        return "" if speech_style.is_failure(text) or (text or "").startswith("[curious] 喵？") else text or ""
+
+    def second_reply(self, comment: str) -> str:
+        """The second pet answers the user: 「[emotion] words」, perhaps with what the main one adds; "" without an answer."""
+        p, cfg = self.partner, self.config_mgr
+        before = [h.get("text", "") for h in self.context_memory.history[-6:] if time.time() - float(h.get("time", 0) or 0) < 1800]
+        kind = p.overhears(comment)
+        to = {"secret": f"悄悄对{p.b}说，{p.a}没听见", "caught": f"悄悄对{p.b}说，被{p.a}听见了"}.get(kind, f"对{p.b}说")
+        self.context_memory.record_user_comment("general", "", f"（{to}）{comment}")
+        user = "\n".join((["刚才的对话："] + before + [""] if before else []) + [f"主人对你说：{comment}"])
+        small = self.at_home()
+        ask = pet_duo.ask_answer(cfg, p.a, pet_duo.main_about(cfg), p.b, {"caught": "secret", "secret": "secret"}.get(kind, "") if small else kind)
+        text = self._words(*self._addressed(ask, user, comment, str(cfg.get("second_pet_character_text", "") or "")))
+        if small and text and kind in ("caught", "gossip"):
+            what = "以为你听不见，其实你全听见了" if kind == "caught" else "话里提到了你"
+            text += " " + self._small_line(p.a, pet_duo.main_about(cfg), p.b, f"主人对{p.b}说：{comment}\n{what}。你插一句嘴。", comment)
+        return text
+
+    def pet_talk(self, title: str, day: str = "", b_first: bool = True) -> tuple:
+        """A short talk between the two (pet_duo.read_talk); () without an answer."""
+        p, cfg = self.partner, self.config_mgr
+        ask = pet_duo.ask_talk(cfg, p.a, pet_duo.main_about(cfg), p.b, b_first)
+        said = [h.get("text", "") for h in self.context_memory.history[-4:]]
+        user = "\n".join(x for x in (f"现在是{day}。" if day else "", f"主人开着的窗口：{title}。可以聊它，也可以不聊。" if title else "",
+                                     "最近说过的话（别重复）：" + " / ".join(said) if said else "", "写吧。") if x)
+        _verbatim.on = True                     # several lines, each with a feeling
+        try:
+            return pet_duo.read_talk(self._words(*self._addressed(ask, user, title, str(cfg.get("second_pet_character_text", "") or ""))))
+        finally:
+            _verbatim.on = False
+
     def _reply_prompt(self) -> str:
         on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
         return quick_reply.PROMPT if on and not self.at_home() else ""
@@ -1029,6 +1090,7 @@ class GeminiCritiqueEngine:
         extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), keep=taught)]
         extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
         extra.append(self._reply_prompt())
+        extra.append(self._partner_prompt())
         extra.append(watching)
         if opened:
             extra.append(desktop_want.OPENED_PROMPT.format(what=opened))
@@ -1071,7 +1133,7 @@ class GeminiCritiqueEngine:
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return self._with_replies(text)
+        return self._with_replies(self._with_partner(text))
 
     def generate_interactive_reply(
         self,
@@ -1121,6 +1183,7 @@ class GeminiCritiqueEngine:
             extra="\n".join(x for x in (
                 speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False, keep=taught),
                 self._reply_prompt(),
+                self._partner_prompt(user_comment),
                 self._watching_prompt(window_title),
                 desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
                 desktop_want.desktop_prompt(desktop, want),
@@ -1161,7 +1224,7 @@ class GeminiCritiqueEngine:
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        text = self._with_replies(text, user_comment)
+        text = self._with_replies(self._with_partner(text, user_comment), user_comment)
         return f"{text} [SEARCH: {look_up}]" if look_up else text
 
     def can_search(self) -> bool:

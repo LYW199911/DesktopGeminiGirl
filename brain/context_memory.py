@@ -68,6 +68,15 @@ class ContextMemoryManager:
 
         self.save()
 
+    def record_second(self, text: str, pet_name: str, second: bool = True):
+        """What the second pet said, or (second=False) the main one to her, to where the talk is just now.
+        `who`: it is not one of the main pet's lines."""
+        last = self.history[-1] if self.history else {}
+        self.record_critique(last.get("scene", "general"), last.get("title", ""), text, pet_name=pet_name)
+        if self.history and second:
+            self.history[-1]["who"] = "second"
+            self.save()
+
     def record_user_comment(self, scene: str, window_title: str, user_comment: str):
         if not user_comment or not user_comment.strip():
             return

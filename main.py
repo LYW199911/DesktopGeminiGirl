@@ -42,7 +42,7 @@ from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want, lm_studio, relationship, timers, web_search
+from brain import code_ideas, desktop_want, lm_studio, pet_duo, relationship, timers, web_search
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -1211,6 +1211,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             return
         if live_of(self) and self.live.say(user_comment):
             return
+        second = getattr(self, "second_pet", None)
+        if second and second.takes_reply(user_comment):
+            self.rate_limiter.user_engaged()
+            return
         if self._is_analyzing and not self._auto_task:
             self.logger.info("她还在想上一句，这条回复先跳过。")
             return
@@ -1340,6 +1344,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._set_pet_thinking(False)
         emotion, clean_text = split_emotion(raw_text)
         clean_text, replies = parse_replies(clean_text)
+        clean_text, other = pet_duo.split(clean_text)
         clean_text, intent = parse_intent(clean_text)
         if intent and intent.get("do") == "push" and "SYS" in clean_text:
             intent.pop("do")                    # she arranges the window through Windows this time
@@ -1385,6 +1390,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self._keep_out_of_pictures(False)
         if not live_of(self):                   # one voice at a time
             self.speaker.speak_async(clean_text)
+        if other:
+            self.second_pet.answers(other[:1] if buttons else other, clean_text, replies)
 
     def _keep_out_of_pictures(self, on: bool):
         """Her bubble, and the window that opens its text again, are blacked out in the pictures the AI gets."""

@@ -561,6 +561,8 @@ class HagemiRig:
 
         # --- state ---
         self.t = 0.0
+        self.pace, self.depth = 1.0, 1.0        # of breathing and swaying when nothing happens; two pets differ in it
+        self.phase = 0.0                        # s she is ahead in it
         self._carry_k = 0.0            # smoothed `carried`, 0..1
         self._push_step_k = 0.0        # smoothed "taking steps while pushing", 0..1
         self.gx = self.gy = 0.0        # smoothed iris gaze
@@ -981,7 +983,7 @@ class HagemiRig:
             p["expr"] = "yawn" if yawn > 0.3 else ("asleep" if drop > 0.5 else None)
             self._sleep_carry(p, drop)
         elif a == "sleep_loop":
-            br = math.sin(t * 2 * math.pi / 4.2)
+            br = math.sin((t * self.pace + self.phase) * 2 * math.pi / 4.2)
             p["closed"] = 1.0
             p["tilt"] = 9.0 + 1.5 * br
             p["gaze"] = (0.0, -0.9)
@@ -1466,7 +1468,7 @@ class HagemiRig:
                     self._double_blink = False
                     self._next_blink = 0.07
                 else:
-                    self._next_blink = random.uniform(2.2, 5.5)
+                    self._next_blink = random.uniform(2.2, 5.5) / self.pace
             else:
                 # Shuts fast, stays shut for a moment, opens a little slower
                 self.blink = 1.0 - _ease(p / 0.35) if p < 0.35 else _ease((p - 0.48) / 0.52)
@@ -1532,8 +1534,9 @@ class HagemiRig:
                 self.expression = None
 
         # Breath and idle sway.
-        self.breath = 0.5 + 0.5 * math.sin(t * (2 * math.pi / 3.6) - math.pi / 2)
-        self.sway = math.sin(t * (2 * math.pi / 6.0))
+        t = self.t * self.pace + self.phase
+        self.breath = 0.5 + 0.5 * self.depth * math.sin(t * (2 * math.pi / 3.6) - math.pi / 2)
+        self.sway = self.depth * math.sin(t * (2 * math.pi / 6.0))
         # idle sway, plus a slight tilt toward where she is looking (screen space)
         roll_target = 2.2 * self.sway + HEAD_TILT * self.hx + pz["tilt"] * (-1.0 if self.facing_left else 1.0)
         if self._pat_t >= 0:
@@ -1555,7 +1558,7 @@ class HagemiRig:
         # Springs: hair lags the head roll; tail sways on its own.
         self.hair.step(-self.roll.x * 0.55 + 0.6 * math.sin(t * 1.3), dt)
         self.bangs.step(-self.roll.x * 0.25, dt)
-        self._tail_ph += dt * (2 * math.pi / 2.8) * pz["tail_freq"]
+        self._tail_ph += dt * (2 * math.pi / 2.8) * pz["tail_freq"] * self.pace
         self.tail.step(pz["tail_amp"] * (7.0 * math.sin(self._tail_ph) + 3.0 * math.sin(t * 1.1 + 0.6)), dt)
         ear_base = pat_amt * 14.0 + pz["ear"]
         walks = pz["side"] and pz.get("sit") is None        # (seated she is seen from the side as well)

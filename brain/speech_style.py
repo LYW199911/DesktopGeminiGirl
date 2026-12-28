@@ -53,7 +53,7 @@ def pet_lines(history: List[Dict], limit: int = 6, now: Optional[float] = None) 
     out = []
     for h in reversed(history or []):
         text = str(h.get("text", ""))
-        if text.startswith(USER_PREFIX) or now - float(h.get("time", 0) or 0) > RECENT_SECONDS:
+        if text.startswith(USER_PREFIX) or h.get("who") or now - float(h.get("time", 0) or 0) > RECENT_SECONDS:
             continue
         out.append(text.split(": ", 1)[1] if ": " in text else text)
         if len(out) >= limit:

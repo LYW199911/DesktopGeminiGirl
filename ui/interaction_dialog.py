@@ -40,7 +40,7 @@ class InteractionDialog(QWidget):
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(0, 0, 0, 0)
 
-        title_lbl = QLabel("与哈Gemi吐槽互动", self.card)
+        title_lbl = self.title_label = QLabel("与哈Gemi吐槽互动", self.card)
         t_font = QFont()
         t_font.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         t_font.setPointSize(10)
@@ -93,7 +93,7 @@ class InteractionDialog(QWidget):
         quote_layout.setContentsMargins(6, 4, 6, 4)
         quote_layout.setSpacing(2)
 
-        quote_title = QLabel("哈Gemi刚才说:", self.quote_frame)
+        quote_title = self.quote_title = QLabel("哈Gemi刚才说:", self.quote_frame)
         q_font = QFont()
         q_font.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         q_font.setPointSize(8)
@@ -164,6 +164,12 @@ class InteractionDialog(QWidget):
 
         # Shortcut: Esc to close
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.close)
+
+    def set_name(self, name: str):
+        """Another pet than the main one is spoken to."""
+        self.title_label.setText(f"和{name}说话")
+        self.quote_title.setText(f"{name}刚才说:")
+        self.input_reply.setPlaceholderText(f"跟{name}说点什么...(Enter发送)")
 
     def open_for_critique(self, critique_text: str, pet_pos: QPoint):
         if not critique_text or not critique_text.strip():

@@ -551,6 +551,7 @@ class Settings(unittest.TestCase):
 
     def test_what_is_loaded_is_saved(self):
         for values in ({}, {"second_pet_enabled": True, "second_pet_name": "小白", "second_pet_look": "picture", "second_pet_picture": "x.png"},
+                       {"second_pet_character": "custom", "second_pet_character_text": "老学究", "second_pet_talk": "rare", "second_pet_size": 70},
                        {"second_pet_palette": {"hair": "#123456"}}, {"second_pet_palette": {}}, {"second_pet_name": ""}):
             card, before = self.card(**values)
             self.assertEqual(card.values(), before)
@@ -558,12 +559,17 @@ class Settings(unittest.TestCase):
 
     def test_only_what_matters_is_shown(self):
         card, _ = self.card()
-        rows = card.rows_on + [card.row_color, card.row_picture]
+        rows = [card.row_color, card.row_picture, card.row_about]
+        self.assertTrue(all(r.isHidden() for r in card.rows_on))
         self.assertTrue(all(r.isHidden() for r in rows))
         card.chk_on.setChecked(True)
-        self.assertEqual([r.isHidden() for r in rows], [False, False, False, True])
+        self.assertFalse(any(r.isHidden() for r in card.rows_on))
+        self.assertEqual([r.isHidden() for r in rows], [False, True, True])
+        card.combo_character.setCurrentIndex(card.combo_character.findData("custom"))
+        self.assertFalse(card.row_about.isHidden())
+        card.combo_character.setCurrentIndex(0)
         card.combo_look.setCurrentIndex(1)
-        self.assertEqual([r.isHidden() for r in rows], [False, False, True, False])
+        self.assertEqual([r.isHidden() for r in rows], [True, False, True])
 
     def test_a_picture_is_copied_small_and_without_its_white(self):
         from ui.second_pet_settings import take_picture

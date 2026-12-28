@@ -1,6 +1,6 @@
 """What two pets on one desktop do together: greet, chat, sit side by side, make room for each other.
 
-Rules and lines of its own: no AI, no quota and no Qt. ui/second_pet.py tells `Together.step` a few times a
+Rules and lines of its own: no AI, no quota and no Qt; `script` may hold a talk somebody else has written. ui/second_pet.py tells `Together.step` a few times a
 second where both are and does what it answers, a list of:
     ("say", who, text, gesture or "", seconds)      who: "a" the main pet, "b" the second one
     ("hush",)       the talk was broken off: its bubble goes away
@@ -31,6 +31,7 @@ GO_FOR = 60.0                   # b gives up if she is not there by then
 GO_AGAIN = 5.0
 SPOT_FOR = 1.2                  # so long on the same spot before b makes room
 CALM = 6.0                      # after the main pet was busy
+SCRIPT_AHEAD = 45.0             # so long before an idea a talk is written for it
 DISTURBED = (90.0, 240.0)       # something is full screen, or nobody is there: later
 
 # (when, lines); a line: (who, text, gesture of ui.dynamic_pet_widget.GESTURE_KEYS or "")
@@ -110,10 +111,16 @@ class Together:
         self._line_at = 0.0
         self._sit_talk_at: Optional[float] = None
         self._told = deque(maxlen=9)
+        self.script: Optional[Tuple[tuple, float]] = None       # (lines of a talk like those in TALKS, good until when)
+        self.lively = 1.0                   # x the time until the next idea
 
     @property
     def talking(self) -> bool:
         return bool(self._lines) or self.now() < self._line_at
+
+    def wants_script(self) -> bool:
+        """They will have something to talk about before long."""
+        return self.script is None and not self.talking and self._idea_at - self.now() < SCRIPT_AHEAD and self.now() + SCRIPT_AHEAD >= self._talk_at
 
     def step(self, a: Seen, b: Seen, quiet: bool = False, fixed: bool = False, can_go: bool = True) -> list:
         """quiet: the main pet is busy or asleep, or they are not to do anything. fixed: b must not leave her
@@ -166,7 +173,7 @@ class Together:
             if self.disturbs():
                 self._idea_at = t + self.rng.uniform(*DISTURBED)
                 return []
-            self._idea_at = t + self.rng.uniform(*NEXT_IDEA)
+            self._idea_at = t + self.lively * self.rng.uniform(*NEXT_IDEA)
             self._plan, self._go_at = ("sit" if self.rng.random() < 0.45 else "chat", t + GO_FOR), t
             return self._carry_out(t, d, a, b, can_go)
         return []
@@ -193,6 +200,10 @@ class Together:
     # ---- a talk ----
     def _pick(self, when: str):
         """One they have not had lately; now and then one for the time of day."""
+        if self.script and when in ("chat", "sit"):
+            (lines, until), self.script = self.script, None
+            if self.now() < until:
+                return lines
         kinds = {when}
         part = day_part(self.hour())
         if part and when in ("meet", "chat") and self.rng.random() < 0.35:
