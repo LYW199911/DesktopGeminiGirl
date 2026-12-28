@@ -110,6 +110,10 @@ HEADWEAR_TITLES = {"": "不戴", "headphones": "猫耳耳机", "nightcap": "星�
 # Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
 FLOOR_SITS = {"floor": 0.4, "floor_laptop": 0.35, "floor_hug": 0.25}
 JET_SPEED = 3.4              # px per tick she flies at
+FADE_SEC = 0.25              # from the live drawing to a frame pack (curled-up sleep, coding) and back
+SLIDE_SEC, SLIDE_SPEED = 0.3, 700.0     # a step of her picture is spread over this long, a wide one over longer (px/s)
+# How far beside the middle of the frame the frame packs show her body: first, held and last pose of peeking
+PACK_PEEK_X = {"peek_enter": 200.0, "peek": 250.0, "peek_exit": 212.0}
 RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
                "walk", "walk_slow", "ninja_run", "sleep_enter", "sleep_loop", "sleep_wake",
                "push_start", "push_loop", "push_end", "sit_enter", "sit_loop", "sit_exit",
@@ -217,6 +221,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._is_peeking = False
         self._is_sleeping_anim = False
         self._sleep_curled = False         # this nap uses the pre-rendered curled-up sleep
+        self._fade = None                  # (picture before the change, where her body was in it, first shown at)
+        self._slide = (0.0, 0.0, 1.0)      # (px her picture is off its place, since, for how long), see _hold_picture
         self._sit_state = None             # sitting on a window edge (see trigger_window_sit)
         self._sit_nav = None               # heading to a window edge to sit there
         self._sit_hook = 0                 # WinEvent hook that moves her with the window she sits on
@@ -773,6 +779,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._express(key)
             key = "jetpack_fly" if self._air == "hover" else "dangling"
         if key in self.actions and self.current_action_key != key:
+            hiding = key in PACK_PEEK_X or self.current_action_key in PACK_PEEK_X
+            was_at = self._body_off()
+            if not (self._rig_active() and self._rig_handles(key)):
+                self._keep_picture()
             if key not in SLEEP_KEYS:
                 self._sleep_curled = False
             self._ensure_action_loaded(key)
@@ -781,6 +791,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self.frame_accumulator = 0.0
             if self._rig is not None:
                 self._rig.set_action(key if self._rig_handles(key) else "idle")
+                if hiding:
+                    self._rig.step(0.0)         # her new place in the frame counts from this picture on
+            if hiding:
+                self._hold_picture(was_at - self._body_off())
             self._apply_size()
             self.update()
 
@@ -788,6 +802,49 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 self.eviction_timer.start(8000)
             else:
                 self.eviction_timer.stop()
+
+    # ---- no jumps in the picture ----
+    def _body_off(self) -> float:
+        """How far right of the window's middle her body is drawn (behind an edge it is beside it)."""
+        if self._rig_active():
+            x = self._rig.pose["dx"] * RIG_TO_LOGICAL
+        else:
+            x = PACK_PEEK_X.get(self.current_action_key, 0.0)
+        return (-x if self._facing_left else x) * self.scale_factor
+
+    def _slide_now(self) -> float:
+        px, since, sec = self._slide
+        u = min(1.0, max(0.0, (time.perf_counter() - since) / sec))
+        return px * (1.0 - u * u * (3.0 - 2.0 * u))
+
+    def _hold_picture(self, px: float):
+        """Her place on the screen has just changed by -px: the picture stays where it was and glides over."""
+        px += self._slide_now()
+        self._slide = (px, time.perf_counter(), max(SLIDE_SEC, abs(px) / SLIDE_SPEED))
+
+    def _move_under(self, x: int):
+        """Move the window along beneath her, without her."""
+        self._hold_picture(self.x() - x)
+        self.move(x, self.y())
+        self._rig_last_pos = None           # (no wind in her hair from this)
+        self.__dict__.pop("_rig_x_hist", None)
+
+    def _keep_picture(self):
+        """What follows is drawn from another source or the other way round: fade over to it from what is shown now."""
+        if self._rig is None or not self._sprite_enabled or self.current_action_key not in self.actions:
+            return                          # (with the frame packs alone every action is a pack)
+        self._fade = (self._layer(self._paint_now), self._body_off() + self._slide_now(), None)
+
+    def _layer(self, paint) -> QPixmap:
+        dpr = self.devicePixelRatioF() or 1.0
+        pic = QPixmap(math.ceil(self.width() * dpr), math.ceil(self.height() * dpr))
+        pic.setDevicePixelRatio(dpr)
+        pic.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pic)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        paint(p)
+        p.end()
+        return pic
 
     def enter_sleep_animation(self):
         """Play 3-stage sleep sequence: sleep_enter -> sleep_loop."""
@@ -809,7 +866,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         # the rig's standing doze; the choice holds until she has woken up.
         self._sleep_curled = (self._rig is not None and self.idle_style == "live2d_rt"
                               and all(k in self.actions for k in SLEEP_KEYS) and random.random() < 0.5)
-        self.tilt_angle = 0.0
+        if self._rig is None:
+            self.tilt_angle = 0.0               # (else she straightens up while she falls asleep)
         self.target_tilt = 0.0
         self.scale_x_ease = 1.0
         self.scale_y_ease = 1.0
@@ -838,28 +896,25 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._nav_focus_rect = None
         self._carry_state = None
         self._peek_restore_x = self.x()
+        to_left = side == "left"
+        target_x = None
         if edge_x is not None:
             # Window-edge peek: window is on the opposite side of edge_x
-            if side == "left":
-                self._facing_left = False
-                target_x = int(edge_x) - self.width() + 15
-            else:
-                self._facing_left = True
-                target_x = int(edge_x) - 15
-            self.move(target_x, self.y())
+            target_x = int(edge_x) - self.width() + 15 if to_left else int(edge_x) - 15
+            to_left = not to_left
         else:
             screen_obj = self.screen() or QApplication.primaryScreen()
             if screen_obj:
                 geom = screen_obj.availableGeometry()
-                if side == "left":
-                    self._facing_left = True
-                    target_x = geom.x() - 15
-                else:
-                    self._facing_left = False
-                    target_x = geom.x() + geom.width() - self.width() + 15
-                self.move(target_x, self.y())
+                target_x = geom.x() - 15 if to_left else geom.x() + geom.width() - self.width() + 15
+        if target_x is not None:
+            if to_left != self._facing_left or edge_x is not None:
+                self._keep_picture()        # she is mirrored, or a window's edge cuts her off
+            self._facing_left = to_left
+            self._move_under(target_x)
         self._is_peeking = True
-        self.tilt_angle = 0.0
+        if self._rig is None:
+            self.tilt_angle = 0.0
         self.target_tilt = 0.0
         self.scale_x_ease = 1.0
         self.scale_y_ease = 1.0
@@ -888,7 +943,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             # Idle frame has ~206px transparent side margin, so allow transparent margin outside screen while keeping body inside
             pad_margin = int(round(215 * self.scale_factor)) + 15
             aligned_x = max(geom.x() - pad_margin, min(geom.x() + geom.width() - self.width() + pad_margin, aligned_x))
-        self.move(aligned_x, self.y())
+        self._move_under(aligned_x)
         if not self._flush_action_queue():
             self.set_action("idle")
 
@@ -1115,6 +1170,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self.eviction_timer.stop()
             self.bubble.hide()
             self.hide()
+            self._fade, self._slide = None, (0.0, 0.0, 1.0)
             for act in self.actions.values():
                 act["frames"] = None
             import gc
@@ -1710,7 +1766,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             if self._is_peeking or self._sit_state is not None or self._is_moving_nav() or self._move_locked:
                 return False
             side = self._hiding_side()
-            if side is None:
+            if side is None or not self._near_edge(side):
                 return False
             self.enter_peek_mode(side, duration_ms=60000)
         elif do == "push":
@@ -1719,6 +1775,13 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         else:
             return False
         return True
+
+    def _near_edge(self, side: str) -> bool:
+        """She can slip behind that edge from here. (She walks there first; with walking and flying switched
+        off she may be far away, and does not leap across the screen for it.)"""
+        g = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        x = self.x() + self.width() / 2
+        return (x - g.x() if side == "left" else g.x() + g.width() - x) <= 0.8 * self.width()
 
     def move_to_focus(self, target_x: int, target_y: int, focus_rect=None, fly: bool = False,
                       free: bool = False):
@@ -2016,6 +2079,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     if act["loop"]:
                         self.current_frame = 0
                     else:
+                        self.current_frame = count - 1      # (what is shown until the next action, and fades out)
                         if self.current_action_key == "push_start":
                             if self._carry_state and self._carry_state.get("mode") == "push":
                                 self._carry_state["stage"] = "loop"
@@ -2038,7 +2102,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                             return
                         elif self.current_action_key == "sleep_wake":
                             self._is_sleeping_anim = False
-                            self._sleep_curled = False
                             if not self._flush_action_queue():
                                 self.set_action("idle")
                             return
@@ -2076,7 +2139,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self.scale_y_ease = 1.0
             self.scale_x_ease = 1.0
             self.target_tilt = 0.0
-            self.tilt_angle = 0.0
+            self.tilt_angle = 0.0 if self._rig is None or abs(self.tilt_angle) < 0.05 else self.tilt_angle * 0.78
         elif not self.is_dragging and (self._rig_active() or (self.current_action_key == "idle" and "CropX" in self.actions.get("idle", {}).get("meta", {}))):
             # Live2D idle already breathes/sways inside the frames; don't stretch the whole sprite on top
             self.scale_y_ease = 1.0
@@ -2200,9 +2263,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     if getattr(self, "_is_peeking", False):
                         self._is_peeking = False
                         self._peek_timer.stop()
-                        # Keep dangling character centered right under mouse / edge instead of jumping inward
-                        drag_offset_x = int(round((570.0 - 319.5) * self.scale_factor))
-                        shift_x = -drag_offset_x if self._facing_left else drag_offset_x
+                        # The window goes to where her body is drawn, so she stays under the mouse
+                        shift_x = int(round(self._body_off()))
+                        self._keep_picture()        # (the part of her behind the edge comes back into sight)
+                        self._move_under(self.x() + shift_x)
                         self._drag_pos = QPoint(self._drag_pos.x() - shift_x, self._drag_pos.y())
                         self.set_action("dangling")
             self.velocity_x = (curr_pos.x() - self.last_global_pos.x())
@@ -2472,21 +2536,54 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         act = self.actions.get(self.current_action_key)
         if not act:
             return
-        use_rig = self._rig_active()
-        if not use_rig and not act["frames"]:
-            self._ensure_action_loaded(self.current_action_key)
-            if not act["frames"]:
-                return
-
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self._paint_now(painter)
+        self._paint_overlays(painter)
+
+    def _paint_now(self, painter):
+        """Her, or two pictures of her fading over."""
+        if self._fade is not None:
+            old, was_at, since = self._fade
+            now = time.perf_counter()
+            if since is None:                       # it begins when it is seen: loading a pack takes a while
+                since = now
+                self._fade = (old, was_at, since)
+            u = (now - since) / FADE_SEC
+            if u < 1.0:
+                k = max(0.0, u * u * (3.0 - 2.0 * u))
+
+                def share(p):                       # (Plus with an opacity would not add up to a solid picture)
+                    self._paint_her(p)
+                    p.setClipping(False)
+                    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+                    p.fillRect(QRectF(0, 0, self.width() + 1, self.height() + 1), QColor(0, 0, 0, round(255 * k)))
+                new = self._layer(share)
+                painter.save()
+                painter.setOpacity(1.0 - round(255 * k) / 255)     # the old one goes along with her body
+                painter.drawPixmap(QPointF(self._body_off() + self._slide_now() - was_at, 0.0), old)
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)    # (together solid)
+                painter.setOpacity(1.0)
+                painter.drawPixmap(QPointF(0.0, 0.0), new)
+                painter.restore()
+                return
+            self._fade = None
+        self._paint_her(painter)
+
+    def _paint_her(self, painter):
+        act = self.actions[self.current_action_key]
+        use_rig = self._rig_active()
+        if use_rig and self.current_action_key.startswith("peek"):
+            # Peeking: the body slides past the frame edge (the screen / window edge)
+            wide = 15 + 640.0 * self.scale_factor
+            painter.setClipRect(QRectF(self.width() - wide if self._facing_left else 0.0, 0, wide, self.height()))
 
         cx = self.width() / 2.0
         cy = self.height() - 15.0
 
         transform = QTransform()
-        transform.translate(cx + self._gaze_offset_x, cy + self._gaze_offset_y)
+        transform.translate(cx + self._slide_now() + self._gaze_offset_x, cy + self._gaze_offset_y)
         transform.rotate(self.tilt_angle)
         flip_x = -1.0 if self._facing_left else 1.0
         transform.scale(flip_x * self.scale_x_ease, self.scale_y_ease)
@@ -2494,9 +2591,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         painter.setTransform(transform)
 
         if use_rig:
-            if self.current_action_key.startswith("peek"):
-                # Peeking: the body slides past the frame edge (the screen / window edge)
-                painter.setClipRect(QRectF(0, 0, 15 + 640.0 * self.scale_factor, self.height()))
             rig_tf = self._rig_transform()
             self._rig.prepare(RIG_TO_LOGICAL * self.scale_factor * (self.devicePixelRatioF() or 1.0), wait=False)
             # The mirror below and the rig's left/right eye colours must come from the same flag:
@@ -2504,18 +2598,20 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._rig.facing_left = self._facing_left
             self._rig.paint(painter, rig_tf * transform)
             painter.resetTransform()
-            self._paint_overlays(painter)
             return
 
+        if not act["frames"]:
+            self._ensure_action_loaded(self.current_action_key)
+            if not act["frames"]:
+                painter.resetTransform()
+                return
         crop_x, crop_y, crop_w, crop_h = act["crop"]
         sf = self.scale_factor
         frames = act["frames"]
         frames.fit(crop_w * sf * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
         frames.paint(painter, self.current_frame, QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf))
         self._paint_gaze(painter, act)
-
         painter.resetTransform()
-        self._paint_overlays(painter)
 
     def _paint_overlays(self, painter):
         for p in self.particles:

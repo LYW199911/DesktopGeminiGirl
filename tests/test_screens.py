@@ -332,6 +332,31 @@ class OnScreens(unittest.TestCase):
         self.assertTrue(1.0 < apart < 1.7, apart)
         self.assertEqual((p.y(), p.config_mgr._main.get("pet_pos_x")), (p._ground_y(), None))
 
+    def test_hiding_and_coming_out_on_any_screen_without_a_jump(self):
+        p = self.pet()
+        for name, side in (("C", "left"), ("B", "right"), ("A", "right"), ("Up", "left")):
+            for left in (False, True):
+                with self.subTest(screen=name, side=side, facing_left=left):
+                    g = next(s for s in screens.now() if s.name == name).avail
+                    w = p.width()
+                    self.put(p, name, -w // 2 + 60 if side == "left" else g[2] - w // 2 - 60, 40 if name == "A" else 0)
+                    p._facing_left = left
+                    self.steps(p, 30)
+                    seen = [p.x() + w / 2]
+
+                    def look():
+                        seen.append(p.x() + p.width() / 2 + p._body_off() + p._slide_now())
+                    p.enter_peek_mode(side)
+                    look()
+                    self.steps(p, 400, lambda: p.current_action_key == "peek", look)
+                    p._exit_peek_mode()
+                    look()
+                    self.steps(p, 400, lambda: p.current_action_key == "idle", look)
+                    self.steps(p, 30, each=look)
+                    self.assertLess(max(abs(b - a) for a, b in zip(seen, seen[1:])), 8)
+                    self.assertAlmostEqual(seen[-1], p.x() + p.width() / 2, delta=0.5)
+                    self.assertEqual(self.on(p), name)
+
     def test_no_hiding_between_two_screens(self):
         p = self.pet()
         right = 2560 + 1920
