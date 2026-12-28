@@ -149,18 +149,26 @@ def lash(side, old, iris, drawing):
     return np.dstack([colour, a * 255])
 
 
-def clean_highlight(rgb, cx, cy, reach):
-    """The round highlight within `reach` px of (cx, cy) in plain white, at its own place and size."""
+def clean_highlight(rgb, cx, cy, reach, shift=(0, 0)):
+    """The round highlight within `reach` px of (cx, cy) in plain white, at its own size, moved by `shift`."""
     yy, xx = np.mgrid[0:rgb.shape[0], 0:rgb.shape[1]]
     pale = (rgb.min(-1) > 145) & (np.hypot(xx - cx, yy - cy) < reach)
     if pale.sum() < 20:
         return rgb
     x, y, r = xx[pale].mean(), yy[pale].mean(), np.sqrt(pale.sum() / np.pi)
+    if shift != (0, 0):
+        spot = np.hypot(xx - x, yy - y) < r + 3                 # the colours around it close over the old place
+        under = spread(rgb, ~spot & (np.hypot(xx - x, yy - y) < r + 9) & (rgb.max(-1) > 90))
+        k = filtered(spot.astype(float), ImageFilter.GaussianBlur(0.8))[..., None]
+        soft = np.dstack([filtered(under[..., c] / 255, ImageFilter.GaussianBlur(1.5)) * 255 for c in range(3)])
+        rgb = rgb * (1 - k) + soft * k
+        x, y = x + shift[0], y + shift[1]
     k = np.clip(r + 1.2 - np.hypot(xx - x, yy - y), 0, 1)[..., None]
     return rgb * (1 - k) + np.array([255.0, 253, 254]) * k
 
 
 HIGHLIGHT = {"R": (359, 417), "L": (501, 411)}
+CLEAR_OF_LASH = {"R": (0, 0), "L": (4, 4)}                # mirrored, the gold iris sits under the other lash
 GUILTY = {"R": (371, 420), "L": (519, 412)}              # the same in the eyes that look away
 
 
@@ -178,7 +186,7 @@ def iris(side, old, lashes, drawing):
     smear = (q >= 0.76) & (yy < cy + 6) & (rgb.min(-1) > 88)
     smear = ((filtered(smear.astype(float), ImageFilter.MaxFilter(3)) > 0.5) & (q >= 0.76)) | (q >= 0.95)
     rgb = np.where(smear[..., None], spread(rgb, ~smear & ((q < 0.86) | (rgb.max(-1) < 150)), 10), rgb)
-    rgb = clean_highlight(rgb, *HIGHLIGHT[side], 10)
+    rgb = clean_highlight(rgb, *HIGHLIGHT[side], 10, CLEAR_OF_LASH[side])
     return np.dstack([rgb, np.clip((1 - q) * min(rx, ry) + 0.5, 0, 1) * 255])
 
 
@@ -272,6 +280,8 @@ def main():
         pid = f"eye_{side}_squeeze"                                     # bits of hair cut out with the lashes
         px = np.array(git_image(f"{PACKS}/hagemi_gesture/parts/{pid}.png"))
         hair = (px[..., 3] > 0) & (px[..., 2].astype(int) > px[..., 0].astype(int) + 12)
+        if side == "R":                                                 # and the pale strands beside them
+            hair[:9] |= (px[:9, :, 3] > 0) & (px[:9, :, :3].min(-1) > 60)
         if hair.any():
             px[hair] = 0
             save(Image.fromarray(px, "RGBA"), "hagemi_gesture", pid)
