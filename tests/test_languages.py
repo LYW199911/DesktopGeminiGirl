@@ -133,6 +133,7 @@ class Windows(unittest.TestCase):
                 mock.patch.object(cm, "CYBER_WHALE_CONFIG", os.path.join(d, "no")), mock.patch.dict(cfg.config, clear=True), \
                 mock.patch.object(cm.ConfigManager, "set_autostart"), mock.patch.object(SettingsWindow, "_refresh_models_async"), \
                 mock.patch.object(SettingsWindow, "_look_up_price"), mock.patch("antigravity_watch.set_enabled"), \
+                mock.patch("perception.other_pets.programs", return_value=[]), \
                 mock.patch("ui.settings_window.QMessageBox"):
             cfg.config.update(json.loads(json.dumps(cm.DEFAULT_CONFIG)))
             cfg.save()

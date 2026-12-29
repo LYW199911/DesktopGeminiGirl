@@ -1003,4 +1003,15 @@ TEXT = {
     "每天": "Daily",
     "最常用的软件": "Most used apps",
     "只把几个总时长发给你选的 AI，不发窗口标题和软件名。": "Only the total durations are sent to your chosen AI—no window titles or app names are sent.",
+    # ui/companion_page.py (touch)
+    "摸她会有反应": "Reacts to touch",
+    "点她，或者用鼠标来回摸她，不同的地方反应不一样。不用 AI，不花额度。": "Click or pet her back and forth—different spots get different reactions. No AI, no quota used.",
+    # ui/neighbour.py
+    "别家的桌宠": "Other desktop pets",
+    "和它们打招呼": "Say hi to them",
+    "桌面上有别的软件的桌宠时，她会打招呼、走过去说说话，站到一起了会让开。只有她这边在动，对方不会回应；不用 AI。": "When another program's desktop pet is on screen, she waves, walks over to chat, and steps aside if they overlap. Only she reacts; no AI used.",
+    "哪一个是桌宠": "Which window is the pet",
+    "认不出来时，先把那只桌宠打开，再到这里选它。": "If she doesn't recognize it, open that pet first and pick it here.",
+    "自动认": "Auto-detect",
+    "{pick}（没开着）": "{pick} (not open)",
 }

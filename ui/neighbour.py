@@ -13,6 +13,7 @@ from PyQt6.QtCore import QObject, QPoint, QRect, QTimer
 from brain.activity_log import last_input_idle_seconds
 from brain.neighbour import Neighbour
 from brain.pet_chat import Seen
+from lang import tr
 from perception import other_pets
 from ui import companion, screens
 from ui.settings_kit import Card, Combo, Switch
@@ -200,9 +201,9 @@ class NeighbourCard(Card):
             print(f"[neighbour] cannot list the windows: {e}")
             there = []
         if pick and pick not in dict(there):
-            there.append((pick, f"{pick}（没开着）"))
+            there.append((pick, tr("{pick}（没开着）", pick=pick)))
         self.combo_program.clear()
-        for program, title in [("", "自动认"), *there]:
+        for program, title in [("", tr("自动认")), *there]:
             self.combo_program.addItem(title, program)
         self.combo_program.setCurrentIndex(max(0, self.combo_program.findData(pick)))
 
