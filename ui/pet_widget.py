@@ -42,6 +42,8 @@ WIDE = 1.44         # wider pictures (width : height) than this are made less hi
 class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
+    ask_picture = pyqtSignal()
+    see_picture = pyqtSignal()
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
@@ -429,6 +431,12 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         act_critique = QAction(f"呼叫{pet_name}锐评 (Ctrl+F9)", self)
         act_critique.triggered.connect(self.request_critique.emit)
         menu.addAction(act_critique)
+
+        act_picture = QAction("定住画面问她" + (f" ({key})" if (key := self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")) else ""), self)
+        act_picture.triggered.connect(self.ask_picture.emit)
+        menu.addAction(act_picture)
+        if self.switch_states().get("seen"):
+            menu.addAction("看她标的图").triggered.connect(lambda _checked=False: self.see_picture.emit())
 
         act_reopen = QAction("打开刚才的评论", self)
         act_reopen.triggered.connect(self.reopen_last_bubble)

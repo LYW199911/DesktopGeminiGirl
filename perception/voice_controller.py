@@ -63,6 +63,9 @@ class VoiceInputMixin:
         self.voice_timeout_timer.timeout.connect(self._finish_voice_recording)
 
     def _show_voice_status(self, message: str):
+        picture = getattr(self, "picture", None)
+        if picture and picture.voice_status(message):
+            return
         self.pet.show()
         self.pet.show_critique(message)
 
@@ -87,6 +90,9 @@ class VoiceInputMixin:
         if self._voice_transcribing:
             self._show_voice_status("喵呜，正在识别刚才的语音，请稍等一下~")
             return
+        picture = getattr(self, "picture", None)
+        if picture:
+            picture.takes_voice()               # a picture the user has framed is what the words will be about
         asr_provider = self.config_mgr.get("asr_provider", "tencent").strip()
         if asr_provider == "tencent":
             if not self.config_mgr.get("tencent_secret_id", "").strip() or not self.config_mgr.get("tencent_secret_key", "").strip():
@@ -207,9 +213,12 @@ class VoiceInputMixin:
 
         # What she is to write down for the user is a message to somebody else: not for the log
         self.logger.info("语音识别结果: （要她代为输入的话，不记）" if type_order(text) else f"语音识别结果: {text}")
-        self._show_voice_status(f"听到啦：{text}")
         context = self._voice_context
         self._voice_context = None
+        picture = getattr(self, "picture", None)
+        if picture and picture.heard(text):
+            return
+        self._show_voice_status(f"听到啦：{text}")
         self.handle_user_reply(text, context)
 
     def _cleanup_voice_input(self):

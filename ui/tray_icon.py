@@ -8,6 +8,8 @@ class DesktopPetTray(QSystemTrayIcon):
     open_update_dialog = pyqtSignal()
     toggle_pet_visibility = pyqtSignal()
     toggle_tts = pyqtSignal()
+    ask_picture = pyqtSignal()
+    see_picture = pyqtSignal()
     toggle_sleep_mode = pyqtSignal()
     toggle_click_through = pyqtSignal()
     quit_requested = pyqtSignal()
@@ -60,6 +62,15 @@ class DesktopPetTray(QSystemTrayIcon):
         menu.addAction(act_update)
 
         menu.addSeparator()
+
+        act_picture = QAction("定住画面问她", self)
+        act_picture.triggered.connect(self.ask_picture.emit)
+        menu.addAction(act_picture)
+
+        self.act_seen = QAction("看她标的图", self)
+        self.act_seen.triggered.connect(lambda _checked=False: self.see_picture.emit())
+        self.act_seen.setVisible(False)
+        menu.addAction(self.act_seen)
 
         self.act_vis = QAction("打开/关闭立绘", self)
         self.act_vis.triggered.connect(self.toggle_pet_visibility.emit)

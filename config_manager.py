@@ -38,6 +38,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "lm_studio_autoload": False,       # LM Studio's server and her model at the start of the pet
     "asr_language": "zh",              # "zh": Chinese only, in simplified characters; "auto": whatever is spoken
     "voice_hotkey": "Ctrl+F1",
+    "picture_hotkey": "Ctrl+Alt+S",       # ui/ask_picture.py: hold the screen still and ask about it; "": none
     "capture_mode": "primary",
     "custom_capture_rect": [],
     "wandering_enabled": False,

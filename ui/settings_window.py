@@ -312,6 +312,12 @@ class SettingsWindow(QMainWindow):
         self.combo_capture_mode.currentIndexChanged.connect(lambda _: self._show_region())
         c.row("她能看到", self.combo_capture_mode, hint="登录、密码、银行、邮箱这类窗口她不看，截图里也会涂掉。")
         self.row_region = c.row("框选的区域", button("重新框选…", self._open_region_selector))
+        self.key_picture = QKeySequenceEdit()
+        self.key_picture.setMaximumSequenceLength(1)
+        self.key_picture.setClearButtonEnabled(True)
+        c.row("定住画面问她", self.key_picture,
+              button("恢复", lambda: self.key_picture.setKeySequence(QKeySequence("Ctrl+Alt+S")), "恢复成 Ctrl+Alt+S"),
+              hint="按下就定住画面，框一块问她；全屏的游戏或视频里不框也能直接问整屏。发出后马上回到原来的窗口，她标好的图在右键菜单里看。清空就不用快捷键。")
         lay.addWidget(c)
 
         c = Card("在桌面上活动")
@@ -727,6 +733,7 @@ class SettingsWindow(QMainWindow):
         self._pick(self.combo_asr_language, cfg.get("asr_language", "zh"))
         self._sync_asr()
         self.key_voice_hotkey.setKeySequence(QKeySequence(cfg.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"))
+        self.key_picture.setKeySequence(QKeySequence(cfg.get("picture_hotkey", "Ctrl+Alt+S") or ""))
         self.input_tencent_secret_id.setText(cfg.get("tencent_secret_id", ""))
         self.input_tencent_secret_key.setText(cfg.get("tencent_secret_key", ""))
 
@@ -830,6 +837,7 @@ class SettingsWindow(QMainWindow):
             "asr_provider": self.combo_asr_provider.currentData(),
             "asr_language": self.combo_asr_language.currentData(),
             "voice_hotkey": self.key_voice_hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText) or "Ctrl+F1",
+            "picture_hotkey": self.key_picture.keySequence().toString(QKeySequence.SequenceFormat.PortableText),
             "tencent_secret_id": self.input_tencent_secret_id.text().strip(),
             "tencent_secret_key": self.input_tencent_secret_key.text().strip(),
 

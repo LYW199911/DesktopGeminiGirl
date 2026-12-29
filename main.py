@@ -58,6 +58,7 @@ from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import click_through, code_idea_dialog
 from ui import companion
+from ui.ask_picture import AskPicture
 from ui.helping_hands import HelpingHands
 from ui.web_answers import WebAnswers
 from ui.live_watch import LiveWatch, live_of
@@ -178,6 +179,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.companion = companion.Companion(self)
         self.web = WebAnswers(self)
         self.hands = HelpingHands(self)
+        self.picture = AskPicture(self)         # the screen held still, and what the user asks about it
 
         # Bind pet signals
         self._bind_pet_signals(self.pet)
@@ -189,6 +191,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.tray.toggle_tts.connect(self.toggle_tts)
         self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
         self.tray.toggle_click_through.connect(self.toggle_click_through)
+        self.tray.ask_picture.connect(self.picture.from_menu)
+        self.tray.see_picture.connect(self.picture.show_last)
         self.tray.quit_requested.connect(self.quit)
 
         # Settings window signals
@@ -202,7 +206,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             on_toggle_mute=self.toggle_tts,
             on_switch_outfit=self._cycle_next_outfit,
             on_toggle_voice_input=self.voice_toggle_requested.emit,
-            voice_hotkey=self.config_mgr.get("voice_hotkey", "Ctrl+F1")
+            voice_hotkey=self.config_mgr.get("voice_hotkey", "Ctrl+F1"),
+            on_ask_picture=self.picture.key,
+            picture_hotkey=self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S"),
+            on_refused=self.picture.refused.emit
         )
         self.hotkeys.start()
 
@@ -259,10 +266,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
         companion.attach(self, pet)
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
-        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode), "live": bool(live_of(self)),
+        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode), "live": bool(live_of(self)), "seen": self.picture.last is not None,
                                      "stopped": self.desktop_actor.stopped}
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
+        pet.ask_picture.connect(self.picture.from_menu)
+        pet.see_picture.connect(self.picture.show_last)
         pet.user_replied.connect(self.handle_user_reply)
         pet.interaction_dialog.opened.connect(self.engine.expect_reply)
         pet.bubble.reply_bar.hovered.connect(self.engine.expect_reply)
@@ -872,6 +881,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.config_mgr.save({"move_restore": list(before)})
         if hasattr(self, "hotkeys"):
             self.hotkeys.update_voice_hotkey(cfg.get("voice_hotkey", "Ctrl+F1"))
+            self.hotkeys.update_picture_hotkey(cfg.get("picture_hotkey", "Ctrl+Alt+S"))
 
     # Scenes she may comment on by herself (a critique asked for always works)
     SCENE_SWITCHES = {
@@ -1236,6 +1246,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         user_comment = desktop_want.heard(user_comment)
         if self._danmu_said_yes(user_comment) or self._answered_about_code(user_comment) or companion.takes_reply(self, user_comment):
             return
+        if getattr(self, "picture", None) and self.picture.takes_reply(user_comment):
+            return
         hands = getattr(self, "hands", None)
         if hands and hands.takes(user_comment, context):
             return
@@ -1244,6 +1256,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
         second = getattr(self, "second_pet", None)
         if second and second.takes_reply(user_comment):
             self.rate_limiter.user_engaged()
+            return
+        picture = getattr(self, "picture", None)
+        if picture and picture.asking():
+            picture.also(user_comment)
             return
         before = self._unanswered if self._is_analyzing else ""      # she answers that as well, in one go
         if before and self._reviewing == self._analyze_seq:
@@ -1654,8 +1670,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
                                else "本喵又能被摸到啦喵~", duration_ms=9000 if on else 4000)
 
     def _watch_fullscreen_game(self):
-        if not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
-            return
+        if getattr(self, "picture", None) and self.picture.busy or not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
+            return                              # (her own window is in front of the game, or it is just coming back)
         game = 0
         if self.config_mgr.get("fullscreen_step_back", False):
             try:
@@ -1683,6 +1699,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.pet.set_sprite_enabled(True)
             if self._is_sleeping:
                 self.pet.enter_sleep_animation()
+        if not game and getattr(self, "picture", None):
+            self.picture.tell_late()
 
     def toggle_visibility(self):
         if self._game_hwnd:                     # called back from the tray: she stays for this game
@@ -1700,6 +1718,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if not self.settings_win.may_close():
             return
         self.logger.info("退出哈Gemi")
+        self.picture.stop()
         self._cleanup_voice_input()
         self.live.stop("退出程序", say=False, wait=True)
         self.engine.antigravity_helper.session.close()

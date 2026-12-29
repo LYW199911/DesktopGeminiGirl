@@ -34,6 +34,9 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
 _verbatim = threading.local()       # .on: this thread asks for code, which must come back as it was written
 
 
+_must_see = threading.local()       # .on: this thread asks about a picture; an answer without having seen it is worth nothing
+
+
 def is_local_url(url: str) -> bool:
     """A model server on this computer (Ollama, LM Studio, …): most of them know no key."""
     from urllib.parse import urlsplit
@@ -108,7 +111,7 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import SECRET_ITEM, UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, pet_duo, quick_reply, relationship, speech_style, timers, web_search
+from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, pet_duo, picture_talk, quick_reply, relationship, speech_style, timers, web_search
 from .emotions import EMOTIONS, split_emotion
 from .agy_session import AgySession, Unsupported, list_models
 
@@ -1022,6 +1025,35 @@ class GeminiCritiqueEngine:
         spot = desktop_want.parse_tags(text)[1].get("point")
         return spot[:2] if spot else None
 
+    PICTURE_TITLE = "主人框给她看的图"           # what the talk about them is remembered under
+
+    def ask_about_picture(self, image_b64: str, size: Tuple[int, int], question: str = "", turns=(),
+                          wanted=lambda: True, whole: bool = False) -> "picture_talk.Answer":
+        """What she says about the still screen, or (not `whole`) the piece framed of it, and her marks on it. One request.
+        turns: picture_talk.Turn, earlier questions about the same picture. Not for the GUI thread."""
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return picture_talk.Answer("[curious] 喵？还没有填 API Key，我没法看图。到设置的「AI 模型」里填上再问我~", (), True)
+        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
+        call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
+                "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
+        prompts = self._addressed(self._persona_prompt(pet_name), picture_talk.prompt(size, question, turns, whole), question,
+                                  *(w for t in turns for w in (t.question, t.said)))
+        how = {"quick": self._quick()} if self.provider == "antigravity" else {}       # (as expect_reply has got it ready)
+        _must_see.on = True
+        try:
+            text = call(*prompts, image_b64, pet_name, **how)
+        finally:
+            _must_see.on = False
+        if speech_style.is_failure(text):
+            return picture_talk.Answer(text, (), True)
+        answer = picture_talk.read(text)
+        if not answer.text and not answer.marks:
+            return picture_talk.Answer(self._nothing_said("回答里没有话也没有标记"), (), True)
+        if not answer.failed and wanted():          # the words alone: neither the picture nor the marks are kept
+            self.context_memory.record_user_comment("general", self.PICTURE_TITLE, question or "（定住屏幕给她看，没说话）")
+            self.context_memory.record_critique("general", self.PICTURE_TITLE, split_emotion(answer.text)[1], pet_name=pet_name)
+        return answer
+
     def suggest_code(self, folder: str, title: str = "", words: str = "", avoid=()):
         """What she would change in the user's code: (code_ideas.Idea or None, why not).
         Not for the GUI thread."""
@@ -1515,11 +1547,12 @@ class GeminiCritiqueEngine:
         local = is_local_url(self.custom_url)
         small = local and not getattr(_verbatim, "on", False)
         if small:                               # a small model may never come to an end by itself
-            payload["max_tokens"] = 300       # (her lines take about 100)
+            payload["max_tokens"] = 700 if getattr(_must_see, "on", False) else 300       # (her lines take about 100)
             payload["reasoning_effort"] = "none"        # thinking aloud would use all of that up before she says a word
 
         try:
-            resp = chat_api.post(endpoint, payload, headers, (10, self.timeout), local=local, words=user_prompt if image_b64 else None)
+            resp = chat_api.post(endpoint, payload, headers, (10, self.timeout), local=local,
+                                 words=user_prompt if image_b64 and not getattr(_must_see, "on", False) else None)
             if resp.status_code == 200:
                 result = resp.json()
                 choices = result.get("choices", [])
@@ -1542,6 +1575,8 @@ class GeminiCritiqueEngine:
                 print(f"[OpenAIEngine] {why}", flush=True)
                 if getattr(self, "logger", None):
                     self.logger.error(why.replace("\n\n", " "))
+                if getattr(_must_see, "on", False) and chat_api.cannot_see(resp.text):
+                    return picture_talk.CANNOT_SEE
                 return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "openai_compatible")

@@ -102,6 +102,12 @@ def post(endpoint: str, payload: dict, headers: dict, timeout, local: bool = Fal
     return r
 
 
+def cannot_see(error: str) -> bool:
+    """Whether a server refused because its model takes no pictures (there is no common code for that)."""
+    low = (error or "").lower()
+    return bool(re.search(r"image|vision|multi-?modal|mmproj", low)) and not re.search(r"too (?:large|big|long)|exceed|image size|resolution|decode", low)
+
+
 def trouble(status: int, text: str, url: str = "", key: str = "", model: str = "") -> str:
     """The error in full, and what to do about it where that is known."""
     try:

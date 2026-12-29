@@ -174,6 +174,8 @@ class FloatingParticle:
 class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
+    ask_picture = pyqtSignal()
+    see_picture = pyqtSignal()
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
@@ -2378,6 +2380,11 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
         companion.add_menu(menu, self)
         play_menu = menu.addMenu("互动")
+        act_picture = QAction("定住画面问她" + (f" ({key})" if (key := self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")) else ""), self)
+        act_picture.triggered.connect(self.ask_picture.emit)
+        play_menu.addAction(act_picture)
+        if self.switch_states().get("seen"):
+            play_menu.addAction("看她标的图").triggered.connect(lambda _checked=False: self.see_picture.emit())
         if self._rig_handles("wave"):
             pose_menu = play_menu.addMenu("摆个动作")
             for k in GESTURE_KEYS:

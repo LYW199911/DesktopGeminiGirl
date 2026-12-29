@@ -552,6 +552,7 @@ class Hooks(unittest.TestCase):
         c.live.running = running
         c.companion.reply.return_value = c.companion.order.return_value = c.companion.quiet.return_value = False
         c._game_hwnd, c.web, c.hands = 0, None, None
+        c.picture.takes_reply.return_value = c.picture.asking.return_value = False
         return c
 
     def test_the_usual_comments_pause(self):
