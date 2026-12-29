@@ -24,6 +24,7 @@ from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
 from ui.touch import Touch, by_height
+from ui.window_side import WindowSideMixin
 from ui.pet_gravity import GravityMixin, JET_KEYS
 from ui.pet_travel import TravelMixin
 from ui.screens import nearest, now, of, saved_screen, spot, window_box, windows_here
@@ -173,7 +174,7 @@ class FloatingParticle:
         painter.drawPixmap(int(self.x) - side // 4, int(self.y) - side * 2 // 3, pic)
         painter.setOpacity(1.0)
 
-class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
+class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, TravelMixin, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     ask_picture = pyqtSignal()
@@ -732,7 +733,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 self._rig.set_action(key if self._rig_handles(key) else "idle")
                 if hiding:
                     self._rig.step(0.0)         # her new place in the frame counts from this picture on
-            if hiding:
+            if hiding and not (key == "peek" and self._side is not None):      # (goes on where it was; a glide would open a gap)
                 self._hold_picture(was_at - self._body_off())
             self._apply_size()
             self.update()
@@ -749,7 +750,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             x = self._rig.pose["dx"] * RIG_TO_LOGICAL
         else:
             x = PACK_PEEK_X.get(self.current_action_key, 0.0)
-        return (-x if self._facing_left else x) * self.scale_factor
+        return (-x if self._facing_left else x) * self.scale_factor + self._shift_now()
 
     def _slide_now(self) -> float:
         px, since, sec = self._slide
@@ -870,6 +871,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._nav_target = None
         self._nav_focus_rect = None
         self._carry_state = None
+        self._let_side_go()
+        self._peek_shift = 0
         self._peek_restore_x = self.x()
         to_left = side == "left"
         target_x = None
@@ -911,7 +914,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._peek_timer.stop()
         # Align idle center (319.5) to peek_exit final pose center (532.0) so she stays in place with zero teleport
         offset_x = int(round((532.0 - 319.5) * self.scale_factor))
-        aligned_x = self.x() - offset_x if self._facing_left else self.x() + offset_x
+        aligned_x = self.x() + self._shift_now() + (-offset_x if self._facing_left else offset_x)
         screen_obj = self.screen() or QApplication.primaryScreen()
         if screen_obj:
             geom = screen_obj.availableGeometry()
@@ -1147,6 +1150,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._carry_state = None
             self._is_peeking = False
             self._peek_timer.stop()
+            self._leave_edges()
             self.particles.clear()              # nothing moves them on from here
             self._action_queue.clear()
             self.physics_timer.stop()
@@ -1810,6 +1814,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
         self._feel_hand()
         self.touch.tick()
+        self._step_side()
         self._step_gravity(fly_on)
 
         if self._sit_state is not None and not self.is_dragging:
@@ -2280,6 +2285,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                         self.set_action("dangling")
             self.last_global_pos = curr_pos
             self.move(curr_pos - self._drag_pos)
+            self._show_bar()
 
             # Move bubble alongside in real time
             if self.bubble.isVisible():
@@ -2300,6 +2306,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         elif event.button() == Qt.MouseButton.LeftButton:
             clicked = self.touch.on and not getattr(self, "_moved_while_pressed", False)
             self.is_dragging = False
+            self._show_bar()                    # (gone)
             if self._rig is not None:
                 self._rig.carried = False
             if getattr(self, "_is_sleeping_anim", False):
@@ -2323,45 +2330,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 event.accept()
                 return
             self._press_rig_idle = False
-            screen_obj = self.screen() or QApplication.primaryScreen()
-            snapped_to_window = False
-            if screen_obj and bool(self.config_mgr.get("dev_desktop_agent_enabled", False)) and bool(self.config_mgr.get("window_interaction_enabled", False)):
-                try:
-                    from perception.window_interaction import get_interactable_window, find_window_snap_target
-                    geom = screen_obj.availableGeometry()
-                    win_info = get_interactable_window(geom)
-                    if win_info:                    # her own place is in Qt's coordinates
-                        box = window_box(win_info["rect"], screen_obj)
-                        real, win_info = win_info["rect"], {**win_info, "rect": dict(zip(("left", "top", "width", "height"), map(round, box)))}
-                    snap = find_window_snap_target(
-                        self.x(), self.y(), self.width(), self.height(),
-                        geom.x(), geom.y(), geom.width(), geom.height(),
-                        win_info, scale_factor=self.scale_factor,
-                    )
-                    if snap:
-                        kind, sx, sy, winfo = snap
-                        if kind == "top_perch":
-                            self.move(sx, sy)
-                            self._air = None
-                            self._perched_hwnd = int(winfo.get("hwnd") or 0)
-                            self._perched_win_offset = self._perch_offset(real)
-                            self.set_action("idle")
-                            snapped_to_window = True
-                        elif kind in ("peek_win_left", "peek_win_right") and self.actions.get("peek"):
-                            self.enter_peek_mode("left" if kind == "peek_win_left" else "right", edge_x=sx)
-                            snapped_to_window = True
-                except Exception:
-                    pass
-            if not snapped_to_window and screen_obj and self.actions.get("peek"):
-                geom = screen_obj.availableGeometry()
-                body_pad = int(round(200 * self.scale_factor))
-                if (self.x() + body_pad) <= geom.x() + 4 and self._can_hide("left"):
-                    self.enter_peek_mode("left")
-                elif (self.x() + self.width() - body_pad) >= geom.x() + geom.width() - 4 and self._can_hide("right"):
-                    self.enter_peek_mode("right")
-                else:
-                    self._let_go()
-            elif not snapped_to_window:
+            hold = self._hold_here(fresh=True)
+            if hold is not None:
+                self._take_hold(hold)
+            else:
                 self._let_go()
             # Save pet desktop coordinates on drag end
             self.config_mgr.save({
@@ -2539,15 +2511,14 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         t.translate(cx, cy)
         t.scale((-1.0 if self._facing_left else 1.0) * self.scale_x_ease, self.scale_y_ease)
         t.translate(-cx, -cy)
-        return t * self._swing() * QTransform.fromTranslate(self._slide_now() + self._gaze_offset_x, self._gaze_offset_y)
+        return t * self._swing() * QTransform.fromTranslate(self._slide_now() + self._shift_now() + self._gaze_offset_x, self._gaze_offset_y)
 
     def _paint_her(self, painter):
         act = self.actions[self.current_action_key]
         use_rig = self._rig_active()
-        if use_rig and self.current_action_key.startswith("peek"):
-            # Peeking: the body slides past the frame edge (the screen / window edge)
-            wide = 15 + 640.0 * self.scale_factor
-            painter.setClipRect(QRectF(self.width() - wide if self._facing_left else 0.0, 0, wide, self.height()))
+        clip = self._peek_clip(use_rig)
+        if clip is not None:                    # Peeking: the body slides past the edge of the screen or window
+            painter.setClipRect(clip)
 
         transform = self._her_transform()
         painter.setTransform(transform)

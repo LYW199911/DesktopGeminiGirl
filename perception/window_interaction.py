@@ -279,6 +279,40 @@ def get_window_frame_rect(hwnd: int) -> Optional[Dict[str, int]]:
     return rect
 
 
+def is_cloaked(hwnd: int) -> bool:
+    """On another virtual desktop, or a hidden store app: it counts as visible, but nobody sees it."""
+    if not IS_WIN or _dwmapi is None:
+        return False
+    v = wintypes.DWORD(0)
+    try:
+        return _dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), _DWMWA_CLOAKED, ctypes.byref(v), ctypes.sizeof(v)) == 0 and v.value != 0
+    except Exception:
+        return False
+
+
+def covered_share(hwnd: int, points) -> float:
+    """Share of these screen points (physical px, just inside `hwnd`) that lie under other visible windows, this app's own aside."""
+    if not IS_WIN or not _user32 or not points:
+        return 0.0
+    left = set(points)
+
+    def _cb(h, _lparam):
+        h = int(h or 0)
+        if h == int(hwnd):
+            return False                       # everything after this is underneath it
+        occ = _occluder_rect(h)
+        if occ is not None:
+            l, t, r, b = occ
+            left.difference_update([p for p in left if l <= p[0] < r and t <= p[1] < b])
+        return bool(left)
+
+    try:
+        _user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(_cb), 0)
+    except Exception:
+        return 0.0
+    return 1.0 - len(left) / len(set(points))
+
+
 def edge_is_uncovered(hwnd: int, x0: int, x1: int, y: int) -> bool:
     """True if no other visible window (except this app's own) lies over the screen points
     (x0..x1, y), which should be just inside `hwnd`. Physical pixels."""
@@ -416,6 +450,7 @@ def find_window_snap_target(
     or left/right side edge (window peek).
     Returns (kind, snap_x, snap_y, win_info) where kind is
     'top_perch', 'peek_win_left', or 'peek_win_right'.
+    win_info may have the "frame" one can see besides its "rect" (see get_window_frame_rect): she hides behind that.
     """
     if not win_info or not win_info.get("rect"):
         return None
@@ -439,6 +474,8 @@ def find_window_snap_target(
             return ("top_perch", snap_x, snap_y, win_info)
 
     # 2. Left/right window edge peek: vertically overlapping window and body near side edge
+    frame = win_info.get("frame") or r
+    wl, wr = frame["left"], frame["left"] + frame["width"]
     body_pad = int(round(200 * scale_factor))
     if (wt - 20) <= pet_cy <= (wb + 10):
         # Left edge of window -> peek leftward out from wl
