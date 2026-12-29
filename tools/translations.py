@@ -36,6 +36,7 @@ TABLES = {
     "ui/screens.py": ["SIDES"],
     "ui/settings_window.py": ["LANGUAGE_HINT", "PERSONA_PRESETS", "SERVICES", "TTS_VOICES", "GEMINI_TTS_VOICES"],
     "ui/tags_tab.py": ["CONSENT", "RETENTION"],
+    "ui/touch.py": ["LINES"],
     "ui/voice_model_row.py": ["MISSING"],
 }
 

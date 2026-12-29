@@ -10,6 +10,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QUrl, QTimer
 from PyQt6.QtGui import QFont, QIcon
 
+from lang import styled, tr
+
 try:
     from update_checker import (
         UpdateChecker, GITHUB_REPO_OWNER, GITHUB_REPO_NAME,
@@ -33,12 +35,12 @@ class UpdateDialog(QDialog):
         self._update_mode = update_mode or "notify_only"
         self.checker = UpdateChecker(current_version=VERSION, parent=self)
 
-        self.setWindowTitle("哈Gemi · 检查更新与公告中心")
+        self.setWindowTitle(tr("哈Gemi · 检查更新与公告中心"))
         self.setMinimumSize(820, 540)
         self.resize(880, 580)
 
         # Style matching Anime Dark Studio theme
-        self.setStyleSheet("""
+        self.setStyleSheet(styled("""
             QDialog {
                 background-color: #1a162b;
                 color: #e4e0f0;
@@ -92,7 +94,7 @@ class UpdateDialog(QDialog):
                 background-color: #ff4e88;
                 border-radius: 5px;
             }
-        """)
+        """))
 
         self._init_ui()
         self._connect_signals()
@@ -110,18 +112,17 @@ class UpdateDialog(QDialog):
         header = QHBoxLayout()
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        title_lbl = QLabel("哈Gemi 版本与更新公告中心")
+        title_lbl = QLabel(tr("哈Gemi 版本与更新公告中心"))
         title_lbl.setStyleSheet("font-size: 17px; font-weight: bold; color: #ff7aa6;")
-        self.lbl_status = QLabel("正在从 GitHub 获取最新版本与公告信息...")
+        self.lbl_status = QLabel(tr("正在从 GitHub 获取最新版本与公告信息..."))
         self.lbl_status.setStyleSheet("color: #a49cb8; font-size: 12px;")
+        self.lbl_status.setWordWrap(True)
         title_box.addWidget(title_lbl)
         title_box.addWidget(self.lbl_status)
-        header.addLayout(title_box)
-
-        header.addStretch()
+        header.addLayout(title_box, 1)
 
         # Version tags
-        self.tag_current = QLabel(f"当前版本: {self.current_version}")
+        self.tag_current = QLabel(tr("当前版本: {version}", version=self.current_version))
         self.tag_current.setStyleSheet("""
             background-color: #2b2342;
             color: #d1c8e8;
@@ -140,7 +141,7 @@ class UpdateDialog(QDialog):
         self.text_browser.setOpenExternalLinks(True)
         self.text_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.text_browser.setLineWrapMode(QTextBrowser.LineWrapMode.WidgetWidth)
-        self.text_browser.setHtml("<p style='color:#a49cb8; text-align:center; padding-top:40px;'>正在连接 GitHub 探测最新版本发布日志，请稍候...</p>")
+        self.text_browser.setHtml("<p style='color:#a49cb8; text-align:center; padding-top:40px;'>" + tr("正在连接 GitHub 探测最新版本发布日志，请稍候...") + "</p>")
         layout.addWidget(self.text_browser)
 
         # 3. Download Progress Bar (Hidden initially)
@@ -154,30 +155,30 @@ class UpdateDialog(QDialog):
         # 4. Bottom Button Row
         btn_bar = QHBoxLayout()
 
-        self.btn_check_again = QPushButton("重新检查", self)
+        self.btn_check_again = QPushButton(tr("重新检查"), self)
         self.btn_check_again.setObjectName("SecondaryBtn")
         self.btn_check_again.clicked.connect(self.check_update)
         btn_bar.addWidget(self.btn_check_again)
 
         btn_bar.addStretch()
 
-        self.btn_open_web = QPushButton("GitHub 发布页", self)
+        self.btn_open_web = QPushButton(tr("GitHub 发布页"), self)
         self.btn_open_web.setObjectName("SecondaryBtn")
         self.btn_open_web.clicked.connect(self._open_github_release)
         btn_bar.addWidget(self.btn_open_web)
 
-        self.btn_download = QPushButton("仅下载安装包", self)
+        self.btn_download = QPushButton(tr("仅下载安装包"), self)
         self.btn_download.setObjectName("SecondaryBtn")
         self.btn_download.clicked.connect(self._start_direct_download)
         self.btn_download.setEnabled(False)
         btn_bar.addWidget(self.btn_download)
 
-        self.btn_auto_update = QPushButton("一键自动安装并重启", self)
+        self.btn_auto_update = QPushButton(tr("一键自动安装并重启"), self)
         self.btn_auto_update.clicked.connect(self._start_auto_update)
         self.btn_auto_update.setEnabled(False)
         btn_bar.addWidget(self.btn_auto_update)
 
-        self.btn_close = QPushButton("关闭", self)
+        self.btn_close = QPushButton(tr("关闭"), self)
         self.btn_close.setObjectName("SecondaryBtn")
         self.btn_close.clicked.connect(self.close)
         btn_bar.addWidget(self.btn_close)
@@ -193,7 +194,7 @@ class UpdateDialog(QDialog):
         self.checker.extract_error.connect(self._on_extract_error)
 
     def check_update(self):
-        self.lbl_status.setText("正在连接 GitHub 检查最新版本与公告...")
+        self.lbl_status.setText(tr("正在连接 GitHub 检查最新版本与公告..."))
         self.btn_check_again.setEnabled(False)
         self.btn_download.setEnabled(False)
         self.btn_auto_update.setEnabled(False)
@@ -202,12 +203,15 @@ class UpdateDialog(QDialog):
     def _on_check_finished(self, data: dict, is_newer: bool, err_msg: str):
         self.btn_check_again.setEnabled(True)
         if err_msg:
-            self.lbl_status.setText(f"检查更新失败: {err_msg}")
+            self.lbl_status.setText(tr("检查更新失败: {why}", why=err_msg))
+            head = tr("无法连接至 GitHub Releases 检查更新")
+            reason = tr("错误原因: {why}", why=err_msg)
+            advice = tr("请检查网络连接或稍后重试，也可以直接访问官方仓库：")
             self.text_browser.setHtml(f"""
                 <div style='padding:20px; color:#ff6b8b;'>
-                    <h3>无法连接至 GitHub Releases 检查更新</h3>
-                    <p>错误原因: {err_msg}</p>
-                    <p>请检查网络连接或稍后重试，也可以直接访问官方仓库：</p>
+                    <h3>{head}</h3>
+                    <p>{reason}</p>
+                    <p>{advice}</p>
                     <p><a href='https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}' style='color:#ff7aa6;'>https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}</a></p>
                 </div>
             """)
@@ -215,42 +219,42 @@ class UpdateDialog(QDialog):
 
         remote_tag = data.get("tag_name") or ""
         release_name = data.get("name") or remote_tag
-        body = data.get("body") or "暂无详细说明。"
+        body = data.get("body") or tr("暂无详细说明。")
         self.release_url = data.get("html_url", f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases")
 
         # Only this machine's own package (platform, and chip on macOS); never another one's
         self.target_asset = pick_platform_asset(data.get("assets", []))
 
         self._is_newer = is_newer
-        target_display = "统一版"
         size_str = f" ({self.target_asset['size']/(1024*1024):.1f}MB)" if self.target_asset and 'size' in self.target_asset else ""
 
         if is_newer and not self.target_asset:
-            self.lbl_status.setText(f"发现新版本: {remote_tag}！不过 {this_machine_label()} 版安装包还在上传中，过几分钟再点「重新检查」就能更新啦喵~")
+            self.lbl_status.setText(tr("发现新版本: {tag}！不过 {machine} 版安装包还在上传中，过几分钟再点「重新检查」就能更新啦喵~", tag=remote_tag, machine=tr(this_machine_label())))
             self.btn_auto_update.setEnabled(False)
             self.btn_download.setEnabled(False)
         elif is_newer:
-            self.lbl_status.setText(f"发现新版本: {remote_tag}！建议及时更新体验新特性~")
+            self.lbl_status.setText(tr("发现新版本: {tag}！建议及时更新体验新特性~", tag=remote_tag))
             self.btn_auto_update.setEnabled(self.target_asset is not None)
             self.btn_download.setEnabled(self.target_asset is not None)
             if self.target_asset:
-                self.btn_auto_update.setText(f"自动升级 {target_display}{size_str}")
-                self.btn_download.setText("仅下载安装包")
+                self.btn_auto_update.setText(tr("自动升级 统一版{size}", size=size_str))
+                self.btn_download.setText(tr("仅下载安装包"))
         else:
-            self.lbl_status.setText(f"当前已是最新版本 ({remote_tag}) 喵！以下为最新公告：")
+            self.lbl_status.setText(tr("当前已是最新版本 ({tag}) 喵！以下为最新公告：", tag=remote_tag))
             self.btn_auto_update.setEnabled(self.target_asset is not None)
             self.btn_download.setEnabled(self.target_asset is not None)
             if self.target_asset:
-                self.btn_auto_update.setText(f"一键重新安装并重启{size_str}")
-                self.btn_download.setText("仅下载安装包")
+                self.btn_auto_update.setText(tr("一键重新安装并重启{size}", size=size_str))
+                self.btn_download.setText(tr("仅下载安装包"))
 
         # Format markdown body to clean HTML
         html_body = self._markdown_to_html(body)
+        published = tr("发布标签: {tag} · 发布时间: {day}", tag=remote_tag, day=data.get("published_at", "")[:10])
         full_html = f"""
         <div style='font-family: sans-serif;'>
             <div style='border-bottom: 1px solid #362d52; padding-bottom: 10px; margin-bottom: 14px;'>
                 <h2 style='color:#ff7aa6; margin:0 0 6px 0;'>{release_name}</h2>
-                <span style='color:#8c82a0; font-size:11px;'>发布标签: {remote_tag} · 发布时间: {data.get("published_at", "")[:10]}</span>
+                <span style='color:#8c82a0; font-size:11px;'>{published}</span>
             </div>
             {html_body}
         </div>
@@ -334,7 +338,7 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(False)
         self.btn_download.setEnabled(False)
         self.btn_check_again.setEnabled(False)
-        self.lbl_status.setText(f"正在下载最新升级包 ({filename})...")
+        self.lbl_status.setText(tr("正在下载最新升级包 ({file})...", file=filename))
 
         self.checker.download_asset_async(download_url, dest_dir, filename)
 
@@ -353,7 +357,7 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(False)
         self.btn_download.setEnabled(False)
         self.btn_check_again.setEnabled(False)
-        self.lbl_status.setText(f"正在下载 {filename} 到下载文件夹，请稍候...")
+        self.lbl_status.setText(tr("正在下载 {file} 到下载文件夹，请稍候...", file=filename))
 
         self.checker.download_asset_async(download_url, dest_dir, filename)
 
@@ -367,12 +371,12 @@ class UpdateDialog(QDialog):
             self.btn_auto_update.setEnabled(True)
             self.btn_download.setEnabled(True)
             self.btn_check_again.setEnabled(True)
-            self.lbl_status.setText(f"下载完成！文件已存放在: {saved_path}")
+            self.lbl_status.setText(tr("下载完成！文件已存放在: {path}", path=saved_path))
 
             reply = QMessageBox.information(
                 self,
-                "下载成功",
-                f"新版本压缩包已成功下载至您的【下载】文件夹！\n文件路径: {saved_path}\n\n是否立即打开所在文件夹查看？",
+                tr("下载成功"),
+                tr("新版本压缩包已成功下载至您的【下载】文件夹！\n文件路径: {path}\n\n是否立即打开所在文件夹查看？", path=saved_path),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes
             )
@@ -384,7 +388,7 @@ class UpdateDialog(QDialog):
             return
 
         # Auto updater workflow
-        self.lbl_status.setText("正在解压新版本并准备覆盖安装，请稍候...")
+        self.lbl_status.setText(tr("正在解压新版本并准备覆盖安装，请稍候..."))
         extract_root = os.path.join(tempfile.gettempdir(), "HaGemi_Extracted")
         self.checker.extract_asset_async(saved_path, extract_root)
 
@@ -392,7 +396,7 @@ class UpdateDialog(QDialog):
         self.btn_auto_update.setEnabled(True)
         self.btn_download.setEnabled(True)
         self.btn_check_again.setEnabled(True)
-        self.lbl_status.setText("安装包已解压准备就绪！")
+        self.lbl_status.setText(tr("安装包已解压准备就绪！"))
 
         if getattr(sys, 'frozen', False):
             dst_dir = os.path.dirname(sys.executable)
@@ -401,8 +405,8 @@ class UpdateDialog(QDialog):
             dst_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             exe_name = "Ha-Gemi.exe"
 
-        action_text = "覆盖升级" if self._is_newer else "重新安装"
-        title = "自动更新覆盖就绪" if self._is_newer else "重新安装覆盖就绪"
+        title = tr("自动更新覆盖就绪") if self._is_newer else tr("重新安装覆盖就绪")
+        kept = tr("（您的个人配置 config.json、记忆文件 memory.json 与 Token 统计目录 token_usage 将被完好保留）")
 
         active_mode = getattr(self, "_active_auto_mode", "notify_only")
         if active_mode == "download_and_install":
@@ -412,13 +416,11 @@ class UpdateDialog(QDialog):
             msg.setWindowTitle(title)
             msg.setIcon(QMessageBox.Icon.Question)
             msg.setText(
-                f"新版本安装包已自动下载并解压就绪！\n\n"
-                f"是否立即{action_text}并重启？\n"
-                "（您的个人配置 config.json、记忆文件 memory.json 与 Token 统计目录 token_usage 将被完好保留）"
+                tr("新版本安装包已自动下载并解压就绪！\n\n是否立即覆盖升级并重启？") + "\n" + kept
             )
-            btn_now = msg.addButton("立即更新", QMessageBox.ButtonRole.AcceptRole)
-            btn_always = msg.addButton("之后都立即更新", QMessageBox.ButtonRole.YesRole)
-            btn_cancel = msg.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            btn_now = msg.addButton(tr("立即更新"), QMessageBox.ButtonRole.AcceptRole)
+            btn_always = msg.addButton(tr("之后都立即更新"), QMessageBox.ButtonRole.YesRole)
+            btn_cancel = msg.addButton(tr("取消"), QMessageBox.ButtonRole.RejectRole)
             msg.setDefaultButton(btn_now)
             msg.exec()
             clicked = msg.clickedButton()
@@ -437,10 +439,9 @@ class UpdateDialog(QDialog):
             reply = QMessageBox.question(
                 self,
                 title,
-                f"安装包已成功下载并解压就绪！\n\n"
-                f"点击【确定】后，哈Gemi 将自动退出并执行{action_text}，完成后会自动重新启动！\n"
-                "（您的个人配置 config.json、记忆文件 memory.json 与 Token 统计目录 token_usage 将被完好保留）\n\n"
-                f"是否立即{action_text}并重启？",
+                (tr("安装包已成功下载并解压就绪！\n\n点击【确定】后，哈Gemi 将自动退出并执行覆盖升级，完成后会自动重新启动！") if self._is_newer else
+                 tr("安装包已成功下载并解压就绪！\n\n点击【确定】后，哈Gemi 将自动退出并执行重新安装，完成后会自动重新启动！"))
+                + "\n" + kept + "\n\n" + (tr("是否立即覆盖升级并重启？") if self._is_newer else tr("是否立即重新安装并重启？")),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes
             )
@@ -452,19 +453,19 @@ class UpdateDialog(QDialog):
                 QApplication.quit()
                 os._exit(0)
             else:
-                QMessageBox.warning(self, "更新失败", "启动自动更新安装程序失败，请尝试手动解压更新。")
+                QMessageBox.warning(self, tr("更新失败"), tr("启动自动更新安装程序失败，请尝试手动解压更新。"))
 
     def _on_extract_error(self, err_msg: str):
         self.btn_auto_update.setEnabled(True)
         self.btn_download.setEnabled(True)
         self.btn_check_again.setEnabled(True)
-        self.lbl_status.setText(f"解压安装包失败: {err_msg}")
-        QMessageBox.warning(self, "解压失败", f"解压新版本压缩包时出错: {err_msg}\n建议前往 GitHub 手动下载。")
+        self.lbl_status.setText(tr("解压安装包失败: {why}", why=err_msg))
+        QMessageBox.warning(self, tr("解压失败"), tr("解压新版本压缩包时出错: {why}\n建议前往 GitHub 手动下载。", why=err_msg))
 
     def _on_download_error(self, err_msg: str):
         self.progress_bar.setVisible(False)
         self.btn_auto_update.setEnabled(True)
         self.btn_download.setEnabled(True)
         self.btn_check_again.setEnabled(True)
-        self.lbl_status.setText(f"下载中断: {err_msg}")
-        QMessageBox.warning(self, "下载失败", f"无法直接下载该资产文件: {err_msg}\n\n建议点击【前往 GitHub 发布页】在浏览器中直接下载。")
+        self.lbl_status.setText(tr("下载中断: {why}", why=err_msg))
+        QMessageBox.warning(self, tr("下载失败"), tr("无法直接下载该资产文件: {why}\n\n建议点击【前往 GitHub 发布页】在浏览器中直接下载。", why=err_msg))

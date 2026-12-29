@@ -112,6 +112,20 @@ class Words(unittest.TestCase):
                 with speaking("en", **{"relationship": "master", "user_address": "", **values}):
                     self.assertEqual(relationship.say("主人早"), said)
 
+    def test_touch_lines(self):
+        """Every character's lines are there in every language, short enough for a bubble, and none is said twice."""
+        from brain import relationship
+        from ui.touch import LINES
+        lines = {t for parts in LINES.values() for kinds in parts.values() for told in kinds for t in told}
+        for code, room in (("en", 60), ("ja", 30)):
+            for kind in ("master", "friend"):
+                with speaking(code, relationship=kind, user_address=""):
+                    said = {t: relationship.say(t) for t in lines}
+                self.assertEqual([t for t, s in said.items() if s == t or len(s) > room], [])
+                self.assertEqual(len(set(said.values())), len(lines))
+                if code == "en":
+                    self.assertEqual([s for s in said.values() if re.search(r"[\u4e00-\u9fff]", s)], [])
+
 
 @unittest.skipIf(QApplication is None, "needs PyQt6")
 class Windows(unittest.TestCase):
@@ -171,6 +185,47 @@ class Windows(unittest.TestCase):
             pet._show_context_menu(pet.pos())
         self.assertIn("Settings", seen)
         self.assertEqual([t for t in seen if re.search(r"[\u4e00-\u9fff]", t)], [])
+
+    def test_feedback(self):
+        """The window is in English; what is sent to the developer keeps its Chinese fields."""
+        from ui.feedback_dialog import KINDS, FeedbackDialog
+        with speaking("en"):
+            d = FeedbackDialog()
+            self.addCleanup(d.deleteLater)
+            self.assertEqual([t for t in self.texts(d) if re.search(r"[\u4e00-\u9fff]", t)], [])
+            d.combo_type.setCurrentIndex(1)
+            self.assertIn(KINDS[1], d._build_report_text()[1])
+            for ok, msg in ((False, "timeout"), (True, lang.tr("反馈已成功一键发送给作者！感谢您的宝贵意见喵~"))):
+                d._on_submit_finished(ok, msg)
+                self.assertNotRegex(d.lbl_status.text(), r"[\u4e00-\u9fff]")
+
+    def test_update(self):
+        """Checking, downloading, unpacking and what can go wrong with each."""
+        from ui import update_dialog as u
+        new = {"tag_name": "v9.9.9", "body": "- One", "published_at": "2026-12-30T00:00:00Z",
+               "assets": [{"name": "Ha-Gemi_v9.9.9_Windows_x64.zip", "size": 5 << 20}]}
+        asked = []
+
+        def ask(_parent, title, text, *_):
+            asked.extend((title, text))
+            return u.QMessageBox.StandardButton.No
+        with speaking("en"), mock.patch.object(u.UpdateChecker, "check_async"), mock.patch.object(u.UpdateChecker, "extract_asset_async"), \
+                mock.patch.object(u.UpdateChecker, "download_asset_async"), mock.patch.object(u, "launch_auto_installer") as install, \
+                mock.patch.object(u, "pick_platform_asset", lambda assets: (assets or [None])[0]), \
+                mock.patch.object(u.QMessageBox, "information", ask), mock.patch.object(u.QMessageBox, "question", ask), \
+                mock.patch.object(u.QMessageBox, "warning", ask):
+            d = u.UpdateDialog()
+            self.addCleanup(d.deleteLater)
+            for step in (lambda: None, lambda: d._on_check_finished({}, False, "timeout"), lambda: d._on_check_finished({**new, "assets": []}, True, ""),
+                         lambda: d._on_check_finished(new, False, ""), lambda: d._on_extract_ready("x"), lambda: d._on_check_finished(new, True, ""),
+                         lambda: d._on_extract_ready("x"), d._start_direct_download, lambda: d._on_download_finished("a.zip"), d._start_auto_update,
+                         lambda: d._on_download_finished("a.zip"), lambda: d._on_extract_error("broken"), lambda: d._on_download_error("timeout")):
+                step()
+                for t in (*self.texts(d), d.text_browser.toPlainText()):
+                    self.assertNotRegex(t, r"[\u4e00-\u9fff]")
+            install.assert_not_called()
+        self.assertEqual(len(asked), 10)
+        self.assertEqual([t for t in asked if re.search(r"[\u4e00-\u9fff]", t)], [])
 
 
 if __name__ == "__main__":
