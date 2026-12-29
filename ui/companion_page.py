@@ -54,6 +54,7 @@ class CompanionPage:
               hint="叫你时把做到第几步、结果和它问你的话写在气泡里。只在本机读，不念出来，也不记日志；旁边的人看得到气泡。")
         row = c.row("跟着音乐摇摆", self._add("music_sway_enabled", Switch()), hint="电脑放歌时她会跟着节拍晃。声音只在本机算节拍，不保存。要用动态立绘。")
         row.setVisible(sys.platform == "win32")
+        c.row("摸她会有反应", self._add("touch_reactions_enabled", Switch()), hint="点她，或者用鼠标来回摸她，不同的地方反应不一样。不用 AI，不花额度。")
         lay.addWidget(c)
 
         c = Card("每周总结")

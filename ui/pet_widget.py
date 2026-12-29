@@ -14,6 +14,7 @@ from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
 from .pet_travel import StaysInSight
 from .screens import saved_screen
+from .touch import Touch, by_height
 from brain.emotions import known
 from config_manager import ConfigManager
 from app_paths import ASSETS_DIR
@@ -111,6 +112,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         self._anim_timer.timeout.connect(self._step_hover)
         self._anim_timer.start(80)
         self._sprite_enabled = True
+        self.touch, self._pressed_at, self._touched = Touch(self), None, None
+        self.setMouseTracking(True)             # (stroked without a button held)
 
         self._is_voice_listening = False
         self._right_long_pressed = False
@@ -195,6 +198,27 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
             print(f"[DesktopPet] Emotion triggered avatar switch: [{emotion}] -> {filename}", flush=True)
             self._load_avatar(full_path)
 
+    # ---- touched by the mouse (ui/touch.py): another of her pictures for a moment ----
+    def touch_voice(self) -> str:
+        return "main"
+
+    def touch_part(self, pos) -> str:
+        return by_height(pos.y(), 7.0, self.height() - 7.0)
+
+    def may_be_stroked(self) -> bool:
+        return self._sprite_enabled and not self.switch_states().get("live")
+
+    def touch_react(self, part: str, how: str, dx: float, dy: float):
+        if how == "end":
+            return
+        if self._touched is None:
+            before = self.avatar_path
+            self.set_emotion("shy" if part == "head" else "shocked")
+            if self.avatar_path == before:
+                return
+            self._touched = 0.0, self.current_filename, before
+        self._touched = time.perf_counter() + 2.0, *self._touched[1:]
+
     def switch_states(self) -> dict:
         """What the menu ticks; the controller replaces this with the live states."""
         return {"tts": self.config_mgr.get("enable_tts", True), "auto": self.config_mgr.get("auto_mode", True)}
@@ -250,6 +274,11 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         self._hover_offset += 0.35 * self._hover_direction
         if abs(self._hover_offset) >= 2.5:
             self._hover_direction *= -1
+        self.touch.tick()
+        if self._touched and time.perf_counter() > self._touched[0]:
+            (_, shown, before), self._touched = self._touched, None
+            if self.current_filename == shown:  # (else she has changed it herself since)
+                self._load_avatar(before)
 
         # Static edition stays stationary (gentle breathing hover only; wandering is exclusive to Dynamic Edition)
         self._facing_left = False
@@ -356,6 +385,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._pressed_at = event.globalPosition().toPoint()
+            self.touch.end()
             event.accept()
         elif event.button() == Qt.MouseButton.MiddleButton:
             self.cycle_next_outfit()
@@ -369,6 +400,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         if event.buttons() == Qt.MouseButton.LeftButton:
             new_pos = event.globalPosition().toPoint() - self._drag_pos
             self.move(new_pos)
+            if self._pressed_at is not None and (event.globalPosition().toPoint() - self._pressed_at).manhattanLength() > 6:
+                self._pressed_at = None         # carried, not clicked
             if self.bubble.isVisible():
                 self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
                 if sys.platform != "darwin":
@@ -378,6 +411,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
                 dh = self.interaction_dialog.height()
                 self.interaction_dialog.move(new_pos.x() - dw + 45, new_pos.y() - dh - 10)
             event.accept()
+        elif event.buttons() == Qt.MouseButton.NoButton:
+            self.touch.moved(event.position(), event.globalPosition())
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -385,6 +420,9 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
                 "pet_pos_x": self.x(),
                 "pet_pos_y": self.y()
             })
+            if self._pressed_at is not None and self.touch.on:
+                self.touch.click(event.position())
+            self._pressed_at = None
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton:
             self._right_press_timer.stop()
@@ -397,6 +435,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self.touch.forget()                 # no words about the first click
             self.request_critique.emit()
             event.accept()
 

@@ -22,6 +22,7 @@ from ui.hidpi import FramePack
 from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
+from ui.touch import Touch, by_height
 from ui.pet_gravity import GravityMixin, JET_KEYS, MODE_TITLES
 from ui.pet_travel import TravelMixin
 from ui.screens import nearest, now, of, saved_screen, spot, window_box, windows_here
@@ -283,7 +284,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
         # 60 FPS Physics State
         self._move_locked = bool(self.config_mgr.get("move_locked", False))
-        self.is_dragging = False
+        self.is_dragging = self._double_click = False
         self._drag_pos = QPoint()
         self.last_global_pos = QPoint()
         self._drag_v = (0.0, 0.0)               # how fast the mouse carries her, px/s
@@ -302,6 +303,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self.time_counter = 0.0
 
         self.face_capture = FaceCapture(self)
+        self.touch = Touch(self)
+        self.setMouseTracking(True)             # (stroked without a button held)
 
         # Sub-widgets: Compact Bubble & Interaction Dialog
         self.bubble = DynamicSpeechBubble()
@@ -597,14 +600,40 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         rig.fly_v = (0.6, 0.0) if rig.fly_carry else self._fly_v if self._nav_state == "jetpack_fly" else (0.0, 0.0)
         rig.step(dt)
 
+    def _rig_point(self, widget_pos) -> QPointF:
+        """Where that is on the rig's canvas, as she is drawn now."""
+        inv, ok = (self._rig_transform() * self._her_transform()).inverted()
+        return inv.map(QPointF(widget_pos)) if ok else QPointF(-1.0, -1.0)
+
     def _rig_hit_head(self, widget_pos) -> bool:
-        if self._rig is None:
-            return False
-        x = widget_pos.x()
-        if self._facing_left:
-            x = self.width() - x
-        inv, ok = self._rig_transform().inverted()
-        return ok and inv.map(QPointF(x, widget_pos.y())).y() < RIG_HEAD_BOTTOM_Y
+        return self._rig is not None and self._rig_point(widget_pos).y() < RIG_HEAD_BOTTOM_Y
+
+    # ---- touched by the mouse (ui/touch.py) ----
+    def touch_voice(self) -> str:
+        """Whose lines she says (touch.LINES)."""
+        return "main"
+
+    def touch_part(self, widget_pos) -> str:
+        if self._rig_active() and hasattr(self._rig, "part_at"):
+            at = self._rig_point(widget_pos)
+            return self._rig.part_at(at.x(), at.y())
+        return by_height(widget_pos.y(), self._soles() - 301.0 * self.scale_factor, self._soles())
+
+    def may_be_stroked(self) -> bool:
+        return not (self.is_dragging or self._is_sleeping_anim or self._is_peeking or self._nav_state or self._carry_state
+                    or self._air == "fall" or not self._sprite_enabled or self.face_capture.on or self.switch_states().get("live"))
+
+    def touch_react(self, part: str, how: str, dx: float, dy: float):
+        """dx, dy: how far the mouse has gone, in Qt's pixels. False: she takes no notice."""
+        self._wander_pause_ticks = max(self._wander_pause_ticks, 240)       # she does not walk off meanwhile
+        if self._rig_active():
+            if hasattr(self._rig, "touch"):
+                k = 1.0 / (RIG_TO_LOGICAL * self.scale_factor)
+                return self._rig.touch(part, how, -dx * k if self._facing_left else dx * k, dy * k)
+            elif how == "click" and part == "head":
+                self._rig.pat()
+        elif self.current_action_key == "idle" and how != "end":        # drawings: one of the actions they have
+            self.set_action("happy" if part == "head" or how == "stroke" else "shocked")
 
     def _evict_unused_actions(self):
         """Unload non-idle action pixmaps to free hundreds of megabytes of RAM."""
@@ -1775,6 +1804,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         win_carry_on = dev_on and bool(self.config_mgr.get("window_carry_enabled", False))
 
         self._feel_hand()
+        self.touch.tick()
         self._step_gravity(fly_on)
 
         if self._sit_state is not None and not self.is_dragging:
@@ -2135,6 +2165,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._still_key = None
             return False
         r = self._rig
+        if self.touch.stroking or r is not None and hasattr(r, "touching") and r.touching():
+            self._still_key = None
+            return False
         key = (self.current_action_key, self._facing_left, self.pos(), self.scale_factor,
                *((r.mood, r.expression, r.headwear, r.scarf, r.sit_style, r.talk_level, r.carried) if r is not None else ()))
         if key != self._still_key or r is not None and (r.face is not None or r.pat_amt > 0.01 or r._turn_u < 1.0):
@@ -2181,6 +2214,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._press_global_pos = event.globalPosition().toPoint()
+            self.touch.end()
             self._moved_while_pressed = False
             self.is_dragging = True
             if self._nav_state == "jetpack_fly" and self.gravity_mode() == "normal":
@@ -2251,9 +2285,15 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 dh = self.interaction_dialog.height()
                 self.interaction_dialog.move(self.x() - dw + 45, self.y() - dh - 10)
             event.accept()
+        elif event.buttons() == Qt.MouseButton.NoButton:
+            self.touch.moved(event.position(), event.globalPosition())
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and self._double_click:
+            self._double_click = False          # the second time: she was not picked up
+            event.accept()
+        elif event.button() == Qt.MouseButton.LeftButton:
+            clicked = self.touch.on and not getattr(self, "_moved_while_pressed", False)
             self.is_dragging = False
             if self._rig is not None:
                 self._rig.carried = False
@@ -2271,7 +2311,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 return
             if getattr(self, "_press_rig_idle", False) and not getattr(self, "_moved_while_pressed", False):
                 self._press_rig_idle = False
-                if self._rig is not None and self._rig_hit_head(event.position()):
+                if clicked:
+                    self.touch.click(event.position())
+                elif self._rig is not None and self._rig_hit_head(event.position()):
                     self._rig.pat()
                 event.accept()
                 return
@@ -2321,6 +2363,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 "pet_pos_x": self.x(),
                 "pet_pos_y": self.y()
             })
+            if clicked and not self._is_peeking:
+                self.touch.click(event.position())
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton:
             self._right_press_timer.stop()
@@ -2332,7 +2376,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             event.accept()
 
     def mouseDoubleClickEvent(self, event):
-        self.trigger_happy_reaction(event.position().x(), event.position().y())
+        self._double_click = event.button() == Qt.MouseButton.LeftButton
+        if not (self._double_click and self.touch.on and not self._is_sleeping_anim and not self._is_peeking
+                and self.touch.double(event.position())):
+            self.trigger_happy_reaction(event.position().x(), event.position().y())
         event.accept()
 
     def wheelEvent(self, event):
@@ -2544,6 +2591,15 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._fade = None
         self._paint_her(painter)
 
+    def _her_transform(self) -> QTransform:
+        """Mirrored, tilted and moved, as she is drawn now."""
+        cx, cy = self.width() / 2.0, self.height() - 15.0
+        t = QTransform()
+        t.translate(cx, cy)
+        t.scale((-1.0 if self._facing_left else 1.0) * self.scale_x_ease, self.scale_y_ease)
+        t.translate(-cx, -cy)
+        return t * self._swing() * QTransform.fromTranslate(self._slide_now() + self._gaze_offset_x, self._gaze_offset_y)
+
     def _paint_her(self, painter):
         act = self.actions[self.current_action_key]
         use_rig = self._rig_active()
@@ -2552,15 +2608,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             wide = 15 + 640.0 * self.scale_factor
             painter.setClipRect(QRectF(self.width() - wide if self._facing_left else 0.0, 0, wide, self.height()))
 
-        cx = self.width() / 2.0
-        cy = self.height() - 15.0
-
-        transform = QTransform()
-        transform.translate(cx, cy)
-        flip_x = -1.0 if self._facing_left else 1.0
-        transform.scale(flip_x * self.scale_x_ease, self.scale_y_ease)
-        transform.translate(-cx, -cy)
-        transform = transform * self._swing() * QTransform.fromTranslate(self._slide_now() + self._gaze_offset_x, self._gaze_offset_y)
+        transform = self._her_transform()
         painter.setTransform(transform)
 
         if use_rig:

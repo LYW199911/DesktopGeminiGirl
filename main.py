@@ -56,7 +56,7 @@ from ui.screen_pointer_overlay import ScreenPointerOverlay
 from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
-from ui import click_through, code_idea_dialog
+from ui import click_through, code_idea_dialog, touch
 from ui import companion
 from ui.ask_picture import AskPicture
 from ui.helping_hands import HelpingHands
@@ -303,6 +303,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             pet.voice_input_stop.connect(self._finish_voice_recording)
         if hasattr(pet, "dev_action_requested"):
             pet.dev_action_requested.connect(self._handle_dev_action)
+        touch.listen(self, pet)
         if hasattr(pet, "wake_from_sleep"):
             pet.wake_from_sleep.connect(lambda: self.set_sleep_mode(False) if self._is_sleeping else None)
 

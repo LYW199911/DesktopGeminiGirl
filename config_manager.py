@@ -85,6 +85,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "enable_bubble": True,
     "quick_replies_enabled": True,     # a few answers to click under her line
     "enable_pet_sprite": True,
+    "touch_reactions_enabled": True,   # ui/touch.py: clicked or stroked somewhere she reacts, and says something now and then
     "tts_engine": "edge_tts",
     "tts_voice": "zh-CN-XiaoyiNeural",
     "tts_rate": "+10%",

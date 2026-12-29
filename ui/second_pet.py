@@ -28,7 +28,7 @@ from brain.pet_chat import Seen, Together, day_part, reading_time
 from brain.pet_duo import NAME
 from brain.user_profile import without_secrets
 from perception.window_tracker import front_window_info
-from ui import companion, screens
+from ui import companion, screens, touch
 from ui.dynamic_pet_widget import DynamicDesktopPetWidget
 
 PICTURES = os.path.join(USER_DATA_DIR, "second_pet")       # the user's own pictures for her
@@ -134,6 +134,14 @@ class SecondPet(DynamicDesktopPetWidget):
             body = QRect(self.x() + (self.width() - wide) // 2, head.y(), wide, round(self._soles()) - top)
         return head, body
 
+    def touch_voice(self) -> str:
+        return str(self.config_mgr.get("second_pet_character", "") or pet_duo.DEFAULT_CHARACTER)
+
+    def touch_part(self, widget_pos) -> str:
+        if self._picture is None:
+            return super().touch_part(widget_pos)
+        return touch.by_height(widget_pos.y(), self._soles() - self._picture_size()[1], self._soles())
+
     def _pose(self):
         """(up, turned by, wider, higher) for the picture, from what she is doing."""
         t, key, sf = self.time_counter * self.pace + self.phase, self.current_action_key, self.scale_factor
@@ -186,7 +194,7 @@ class SecondPet(DynamicDesktopPetWidget):
 
     def _standing_still(self) -> bool:
         """For her also while she speaks or makes a gesture: 30 pictures a second, unless she moves about."""
-        return not (self.is_dragging or self._nav_state or self._air or self._hop or self.particles
+        return not (self.is_dragging or self._nav_state or self._air or self._hop or self.particles or self.touch.stroking
                     or self._held_k > 0.0 or self._slide_now() != 0.0)
 
     # ---- what is different from the main pet ----
@@ -388,6 +396,7 @@ class SecondPetKeeper(QObject):
         p = self.pet = SecondPet(self.cfg)
         p.company = lambda: self._body(self.c.pet)
         p.speech = lambda: self._words_of(self.c.pet)
+        touch.listen(self.c, p)
         p.open_settings.connect(self.c.show_settings)
         p.quit_app.connect(self.c.quit)
         p.user_replied.connect(self._written_to_her)
