@@ -265,6 +265,17 @@ GLANCE_HEAD = 0.3                      # share of the glance her head turns (0.7
 # lands. They follow how fast she rises or falls (canvas px/s); the little bounces of other actions are too slow.
 AIR_FROM, AIR_FULL = 95.0, 340.0
 AIR_MAX = 1.15
+# Being touched (part_at, touch). What she does with her whole body, and how long it takes (s); see _reaction.
+# Only while she stands there doing nothing: otherwise just her face, ears, tail and hair answer.
+REACTIONS = {"squint": 0.55, "puff": 1.9, "ear_shake": 1.0, "wave": 2.0, "tap": 1.5, "cheer": 1.7, "tickle": 1.3,
+             "squirm": 1.9, "stomp": 1.1, "tuck": 1.0, "tail_look": 1.3, "tail_off": 1.8, "glance": 1.0,
+             "no": 1.8, "no_more": 2.4, "no_angry": 3.2}
+NO = ("no", "no_more", "no_angry")     # hands off: she only moves away and refuses, more firmly each time
+TOUCH_AGAIN = 4.0                      # s within which another click counts as "again"
+NO_AGAIN = 10.0                        # s she remembers that she said no
+STROKE_GAP = 0.35                      # s without a stroke after which the hand has stopped
+TAIL_ENOUGH = 4.0                      # s of stroking her tail puts up with
+TOUCH_IGNORED = ("sleep_enter", "sleep_loop", "sleep_wake", "dangling")
 CALM_ACTIONS = ("idle", "sit_loop", "sleep_loop", "thinking", "peek")      # see lively()
 
 
@@ -302,6 +313,45 @@ class _Air(Spring):
 
     def at(self) -> float:
         return AIR_MAX * math.tanh(self.x / AIR_MAX) if self.x else 0.0
+
+
+def _region(pid: str, x: float, y: float):
+    """What a drawing is of at a point of it (canvas px as drawn): a name of HagemiRig.part_at, or None to look
+    at what is below it (things she wears or holds)."""
+    side, pid = pid.startswith("S:") or ":S:" in pid, pid.replace("G:", "").replace("S:", "")
+    if pid.startswith(("P:", "J:pack", "J:strap", "O:scarf", "sweat", "tears")):
+        return None
+    if pid.startswith("O:"):
+        return "head"
+    if pid.startswith(("tail", "whale_tail")):
+        return "tail"
+    if pid.startswith(("head_fin_", "ear_")):
+        return "ear_R" if pid.endswith(("_R", "_far")) else "ear_L"
+    if pid.startswith("back_hair"):
+        return "head" if y < 300.0 else "hair"
+    if pid.startswith(("bangs", "hair_bangs")):
+        if y < 335.0:
+            return "head"
+        return "face" if y < 510.0 and (430.0 < x < 640.0 if side else 290.0 < x < 575.0) else "hair"
+    if pid.startswith(("ahoge", "hair_clip")):
+        return "head"
+    if pid.startswith("hair_"):
+        return "hair"
+    if side and pid == "face_base" and y > 535.0:
+        return "keep_off"                      # (this drawing has her neck as well)
+    if pid.startswith(("face", "eye", "brow", "mouth", "cheeks", "blush", "J:goggles")):
+        return "face"
+    if pid == "body_hug":
+        return "leg" if x > 555.0 and y > 1000.0 else "hand" if 440.0 < x < 650.0 and 870.0 < y < 1000.0 else "keep_off"
+    if pid == "body_laptop":
+        if x > 600.0 and y < 1040.0:
+            return ""                          # the laptop
+        return "leg" if x > 620.0 else "hand" if y > 880.0 and x < 650.0 and y < 1035.0 - max(0.0, 480.0 - x) * 0.3 else "keep_off"
+    if pid.startswith(("skirt", "torso", "neck", "collar", "body", "charm")):
+        return "belly" if 645.0 < y < 710.0 and 368.0 < x < 500.0 and not pid.startswith("charm") else "keep_off"
+    if pid.startswith(("leg", "thigh", "shin", "foot")):
+        return "leg" if y > 940.0 else "keep_off"
+    return "hand"                              # arms, hands and the drawn gestures
 
 
 def _about(px: float, py: float, rot: float = 0.0, sx: float = 1.0, sy: float = 1.0) -> QTransform:
@@ -644,6 +694,24 @@ class HagemiRig:
         # in a jump: light things, the long hair, the end of the tail
         self.air, self.air_hair, self.air_tail = _Air(210.0, 10.0), _Air(130.0, 8.0), _Air(110.0, 7.0)
         self._hop_was = 0.0
+        # being touched
+        self._drawn = []               # [(texture key, transform)] of the last picture, from the back to the front
+        self._drawn_base = None
+        self._masks = {}               # texture key -> (what is opaque in it, small; width, height)
+        self._hand_at = 1.0            # -1 / 1: which side of what she is touched on (canvas)
+        self._touched = False          # something of all this is still going on
+        self._react = None             # [key of REACTIONS, s into it, side of the hand, turn (0, 1, ...)]
+        self._react_pose = [0.0] * 6   # what it adds, eased: lean, tilt, dx, squash, lift of the legs
+        self._clicks = {}              # part -> [how often in a row, self.t of the last time]
+        self._no = [0, -99.0]          # the same for "hands off"
+        self._stroke = None            # [part, s since the last stroke, s in all, way since the last frame (px), speed]
+        self._ear_flick = {"L": -1.0, "R": -1.0}   # s into two quick twitches of one ear
+        self._ear_fold = {"L": 0.0, "R": 0.0}      # 0..1 pressed down by the hand
+        self._wink = {"L": 0.0, "R": 0.0}          # s an eye stays shut
+        self._touch_blush = 0.0
+        self._touch_heart = 0.0
+        self._tail_sore = 0.0          # s for which her tail stays out of reach
+        self.sweep = {"L": _Air(60.0, 5.0), "R": _Air(60.0, 5.0)}      # long hair pushed aside (deg)
         self.leg_l_angle = 0.0   # hip rotation (deg), driven by actions such as dangling / walking
         self.leg_r_angle = 0.0
         self.blush_level = 0.0
@@ -1336,6 +1404,354 @@ class HagemiRig:
     def pat(self):
         self._pat_t = 0.0
 
+    # ------------------------------------------------------------------ touch
+    def part_at(self, x: float, y: float) -> str:
+        """What of her is at a point of the canvas (mirroring already undone), as she was last drawn: ear_L, ear_R, head,
+        face, hair, hand, belly, tail, leg, keep_off, or "" beside her. L and R are sides of the drawing."""
+        if self._drawn_base is None:
+            return ""
+        at = self._drawn_base.map(QPointF(x, y))
+        found = self._hit(at)
+        if not found:                          # the gaps between strands of hair are no gaps to a hand
+            r = 9.0 * math.hypot(self._drawn_base.m11(), self._drawn_base.m12())
+            for dx, dy in ((-r, 0.0), (r, 0.0), (0.0, -r), (0.0, r)):
+                found = self._hit(QPointF(at.x() + dx, at.y() + dy))
+                if found:
+                    break
+        return found
+
+    def _hit(self, at: QPointF) -> str:
+        for pid, tf in reversed(self._drawn):
+            det = tf.m11() * tf.m22() - tf.m12() * tf.m21()
+            if not det:
+                continue
+            dx, dy = at.x() - tf.dx(), at.y() - tf.dy()        # (affine: quicker than inverting each)
+            lx, ly = (dx * tf.m22() - dy * tf.m21()) / det, (dy * tf.m11() - dx * tf.m12()) / det
+            b = self._part_rect(pid)
+            u, v = lx - b.x(), ly - b.y()
+            if not (0.0 <= u < b.width() and 0.0 <= v < b.height()):
+                continue
+            part = _region(pid, lx, ly)
+            if part is None or not self._opaque(pid, u / b.width(), v / b.height()):
+                continue
+            self._hand_at = 1.0 if lx > (545.0 if pid.startswith(("S:", "G:S:")) else 432.0) else -1.0
+            return part
+        return ""
+
+    def _opaque(self, pid: str, u: float, v: float) -> bool:
+        m = self._masks.get(pid)
+        if m is None:
+            pix = self._pix.get(pid)
+            if pix is None or pix.isNull():
+                return False
+            b = self._part_rect(pid)
+            img = pix.toImage().scaled(max(1, round(b.width() / 3.0)), max(1, round(b.height() / 3.0)), Qt.AspectRatioMode.IgnoreAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation).convertToFormat(QImage.Format.Format_Alpha8)
+            w, h, line = img.width(), img.height(), img.bytesPerLine()
+            data = img.constBits().asstring(img.sizeInBytes())
+            m = self._masks[pid] = (b"".join(data[i * line:i * line + w] for i in range(h)), w, h)
+        data, w, h = m
+        return data[min(h - 1, int(v * h)) * w + min(w - 1, int(u * w))] > 70
+
+    def touch(self, part: str, how: str, dx: float = 0.0, dy: float = 0.0) -> bool:
+        """She is touched at `part` (see part_at, to be asked just before): how = "click", "stroke" (again and again, dx, dy: the way of the
+        hand since the last time in canvas px) or "end". Returns whether she takes any notice."""
+        if how == "end":
+            self._stroke = None
+            return True
+        if not part or self.action in TOUCH_IGNORED or self.carried:
+            return False
+        free = self.action == "idle" and self._view == "front" and self.face is None
+        if not free and part in ("hand", "belly", "leg") and self.action not in ("sit_loop", "idle"):
+            return False
+        self._touched = True
+        if part == "keep_off":
+            self._stroke = None                # stroking is no more than one touch
+            self._refuse(how)
+            return True
+        r = self._react
+        if r and r[0] in NO and r[1] < 0.75 * REACTIONS[r[0]]:
+            self._stroke = None                # she does not want to be touched at all just now
+        elif how == "click":
+            self._clicked(part, free)
+        else:
+            st = self._stroke
+            if st is None or st[0] != part:
+                st = self._stroke = [part, 0.0, 0.0, 0.0, 0.0]
+            st[1] = 0.0
+            st[3] += dx if abs(dx) > abs(dy) * 0.3 else math.copysign(abs(dy) * 0.5, dx or 1.0)
+        return True
+
+    def touching(self) -> bool:
+        """She is still busy with being touched."""
+        return self._touched or self._pat_t >= 0
+
+    def _refuse(self, how: str):
+        r = self._react
+        if r and r[0] in NO and r[1] < (0.7 if how == "click" else 1.0) * REACTIONS[r[0]]:
+            return
+        n = self._no[0] + 1 if self.t - self._no[1] < NO_AGAIN else 1
+        self._no = [min(3, n), self.t]
+        self._start(NO[min(3, n) - 1], n)
+
+    def _start(self, name: str, turn: int = 0):
+        r = self._react
+        if r and r[0] in NO and name not in NO:
+            return                             # first she is done with saying no
+        if r and r[0] == name and r[1] < 0.6 * REACTIONS[name]:
+            return
+        self._react = [name, 0.0, self._hand_at, turn]
+
+    def _clicked(self, part: str, free: bool):
+        n, last = self._clicks.get(part, (0, -99.0))
+        n = n + 1 if self.t - last < TOUCH_AGAIN else 1
+        self._clicks[part] = [n, self.t]
+        s, rng = self._hand_at, self._rng
+        if part in ("ear_L", "ear_R"):
+            self._ear_flick[part[-1]] = 0.0
+            if n % 3 == 0:                     # enough: both of them, and she shakes her head
+                self._ear_flick = {"L": 0.0, "R": 0.0}
+                self._start("ear_shake", n)
+            elif n % 3 == 2:
+                self._wink[part[-1]] = 0.3
+        elif part == "head":
+            self.pat()
+            self.roll.v += rng.uniform(18.0, 30.0) * (1.0 if n % 2 else -1.0)
+            if n >= 3:
+                self._touch_heart = 1.0
+        elif part == "face":
+            if n >= 3:
+                self._start("puff", n)
+            else:
+                self._wink["L" if s > 0 else "R"] = 0.35
+                self._start("squint", n)
+        elif part == "hair":
+            push = rng.uniform(55.0, 80.0) * -s * (1.0 if n % 2 else -0.8)
+            self.sweep["L" if s > 0 else "R"].v += push
+            self.sweep["R" if s > 0 else "L"].v += 0.3 * push
+            self.ahoge.v += 0.6 * push
+            self._start("glance", n)
+        elif part == "tail":
+            self.tail.v += rng.uniform(95.0, 125.0) * (1.0 if n % 2 else -1.0)
+            self.tail3.v -= rng.uniform(110.0, 150.0) * (1.0 if n % 2 else -1.0)      # the tip curls the other way
+            if n >= 4:
+                self._tail_sore = 2.5
+                self._start("tail_off", n)
+            else:
+                self._start("tail_look", n)
+        elif not free:
+            self._start("glance", n)
+        elif part == "hand":
+            self._start(("wave", "tap", "cheer")[(n - 1) % 3], n)
+        elif part == "belly":
+            self._start("squirm" if n % 3 == 0 else "tickle", n)
+        elif part == "leg":
+            self._start("stomp" if n % 2 else "tuck", n)
+
+    def _reaction(self, name: str, u: float, s: float, n: int, free: bool, pz: dict):
+        """Pose of a reaction at u seconds. s: side the hand is on (canvas). Returns what is eased (see _react_pose)."""
+        length = REACTIONS[name]
+        env = _ease(u / 0.15) * _ease((length - u) / 0.35)
+        on = 0.03 < u < length - 0.25
+        lean = tilt = dx = squash = lift_l = lift_r = 0.0
+        expr = gaze = gesture = None
+        other = 1.0 if n % 2 else -1.0         # not the same way each time
+        if name == "squint":                   # poked in the cheek: her head gives way
+            tilt = -5.0 * s * math.exp(-5.0 * u)
+            gaze = (0.55 * s, -0.15) if u > 0.12 else None
+        elif name == "puff":
+            tilt = (-3.0 * s + 1.5 * math.sin(u * 7.0)) * env
+            expr, gaze = "puffed", (0.5 * s, 0.0) if u < 1.0 else (-0.5 * s, 0.1)
+        elif name == "ear_shake":
+            tilt = 7.0 * math.sin(u * 19.0) * _ease((length - 0.15 - u) / 0.6) * _ease(u / 0.1)
+            pz["closed"] = max(pz["closed"], 0.9 * _ease(u / 0.1) * _ease((0.7 - u) / 0.2))
+        elif name == "glance":
+            gaze = (0.6 * s, 0.25)
+        elif name == "wave":
+            gesture, expr = "wave", "happy" if 0.25 < u < 1.5 else None
+            tilt = 4.0 * env
+        elif name == "tap":                    # touches back
+            jab = max(0.0, math.sin((u - 0.25) * 9.0)) ** 2 * env if u > 0.25 else 0.0
+            gesture, lean, squash = "poke", -1.5 * jab, 0.012 * jab
+            gaze, expr = (-0.5, -0.2), "glad"
+        elif name == "cheer":
+            gesture, expr = "cheer", "happy"
+            squash = -0.02 * env * abs(math.sin(u * 7.0))
+        elif name in ("tickle", "squirm"):     # ticklish: she curls up and laughs; at last she slips away
+            k = math.exp(-1.3 * u)
+            squash = (0.045 + 0.012 * math.sin(u * 23.0)) * env
+            lean = (-3.0 * s + 2.2 * math.sin(u * 17.0) * k) * env
+            tilt = (4.0 * other + 2.5 * math.sin(u * 15.0) * k) * env
+            expr = "happy"
+            if name == "squirm":
+                dx = -34.0 * s * _ease(u / 0.3) * _ease((length - u) / 0.6)
+                if u > 0.9:
+                    expr, gaze = "puffed", (0.6 * s, 0.0)
+        elif name == "stomp":
+            foot = 24.0 * (max(0.0, math.sin(min(u, 0.75) / 0.375 * math.pi)))
+            lift_l, lift_r = (foot, 0.0) if s > 0 else (0.0, foot)
+            squash = 0.018 * env if 0.3 < u < 0.42 or 0.68 < u < 0.8 else 0.0
+            expr, gaze = "puffed", (0.3 * s, -0.7)
+        elif name == "tuck":
+            foot = 30.0 * env
+            lift_l, lift_r = (foot, 0.0) if s > 0 else (0.0, foot)
+            lean, gaze, expr = -2.5 * s * env, (0.4 * s, -0.7), "surprised"
+        elif name == "tail_look":
+            gaze = (0.75, -0.45) if self._view == "front" else (-0.45, -0.2)      # (towards her tail)
+            tilt = 2.5 * env
+        elif name == "tail_off":
+            gaze = (0.6, -0.3) if u < 0.8 else (-0.5, 0.1)
+            expr = "surprised" if u < 0.45 else "puffed"
+            pz["ears"] = "flat"
+        elif name in NO:
+            # Hands off: a step aside and a turned head; then feet and hips; then she will not even look
+            hard = NO.index(name)
+            expr, gaze = "puffed", (-0.75 * s, 0.15 if hard else -0.05)
+            dx = -(34.0 + 8.0 * hard) * s * _ease(u / 0.22) * _ease((length - u) / 0.5)
+            lean, tilt = -2.5 * s * env, -3.0 * s * env
+            step = max(0.0, math.sin(min(u, 0.3) / 0.3 * math.pi))
+            lift_l, lift_r = (0.0, 16.0 * step) if s > 0 else (16.0 * step, 0.0)
+            pz["ears"] = "flat" if on else pz["ears"]
+            if hard:
+                gesture = "hips"
+                lift_l += 24.0 * max(0.0, math.sin((u - 0.5) / 0.3 * math.pi)) if 0.5 < u < 0.8 else 0.0
+                tilt += 2.5 * math.sin(u * 11.0) * env            # a shake of the head
+            if hard == 2 and on:
+                pz["puff"] = True
+            if hard and not pz["fx"]:
+                pz["fx"] = [("fx_anger", FRONT_SIGN[0], FRONT_SIGN[1], env, 1.15 * (0.8 + 0.2 * env))]
+        if on and pz["expr"] is None and self.face is None and expr:
+            pz["expr"] = expr
+        if on and gaze and self.face is None and (free or self.action in ("sit_loop", "idle")):
+            pz["gaze"], pz["gaze_c"] = None, gaze
+        if not free:
+            return [0.0, 0.5 * tilt if self.action in ("sit_loop", "idle") else 0.0, 0.0, 0.0, 0.0, 0.0]
+        if gesture and u < length - GESTURE_OUT - 0.05:
+            pz["gesture"] = gesture
+        return [lean, tilt, dx, squash, lift_l, lift_r]
+
+    def _add_touch(self, pz: dict, dt: float) -> dict:
+        """What touching her adds to the pose of this frame. Returns what goes to the springs further down."""
+        out = {"L": 0.0, "R": 0.0, "roll": 0.0, "tail": 0.0}
+        if self.action in TOUCH_IGNORED or self.carried:
+            self._react = self._stroke = None
+        free = self.action == "idle" and self._view == "front" and self.face is None
+        calm = self.action in ("idle", "sit_loop") and self.face is None
+        blush = heart = 0.0
+        fold = {"L": 0.0, "R": 0.0}
+        want = [0.0] * 6
+        r = self._react
+        if r is not None:
+            r[1] += dt
+            if r[1] >= REACTIONS[r[0]]:
+                self._react = r = None
+            else:
+                want = self._reaction(r[0], r[1], r[2], r[3], free, pz)
+        st = self._stroke
+        if st is not None:
+            part, s = st[0], self._hand_at
+            st[1] += dt
+            st[4] = _smooth(st[4], st[3] / dt if dt > 0.0 else 0.0, 9.0, dt)
+            st[3] = 0.0
+            if st[1] > STROKE_GAP:
+                self._stroke = None
+            else:
+                st[2] += dt
+                way = math.tanh(st[4] / 700.0)             # -1..1: how briskly, and which way
+                content = 0.0
+                if part == "head":
+                    self._pat_t = min(self._pat_t, 0.5) if self._pat_t >= 0 else 0.0       # held at its height
+                    out["roll"] = 7.0 * way
+                    if st[2] > 1.5:
+                        self._no[0] = 0                    # she lets herself be won over
+                    heart = 1.0 if st[2] > 1.4 and self.action in ("idle", "sit_loop") else 0.0
+                elif part in ("ear_L", "ear_R"):
+                    fold[part[-1]] = 1.0
+                    content = 0.55 * _ease((st[2] - 0.3) / 0.5)
+                    blush = 0.5
+                    if st[2] > 0.8 and not pz["ears"]:
+                        pz["ears"] = "flat"
+                    out["roll"] = 3.0 * s
+                elif part == "face":
+                    content, blush = 0.4 * _ease(st[2] / 0.4), 0.8
+                    out["roll"] = 4.0 * s + 2.0 * way
+                elif part == "hair":
+                    near, far = ("L", "R") if s > 0 else ("R", "L")
+                    self.sweep[near].v -= 260.0 * way * dt * 3.0
+                    self.sweep[far].v -= 90.0 * way * dt * 3.0
+                    blush = 0.65
+                    if st[2] > 0.5 and calm and pz["gaze"] is None and r is None:
+                        pz["gaze_c"] = (-0.5 * s, -0.35)          # a little shy
+                elif part == "tail":
+                    if self._tail_sore > 0.0 or st[2] > TAIL_ENOUGH:
+                        if self._tail_sore <= 0.0:
+                            self._start("tail_off")
+                        self._tail_sore = 3.0
+                    else:
+                        content, blush = 0.35 * _ease(st[2] / 0.6), 0.4
+                        pz["tail_amp"], pz["tail_freq"] = pz["tail_amp"] + 0.9, pz["tail_freq"] * 0.8
+                elif part == "hand" and free:
+                    blush = 0.5
+                    if r is None:
+                        pz["gaze_c"] = (0.5 * s, -0.7)
+                        a, e, w = pz["arm"]["L" if s > 0 else "R"]
+                        pz["arm"]["L" if s > 0 else "R"] = (a + 8.0 + 5.0 * way, e, w - 10.0 * way)
+                elif part == "belly" and free and r is None:
+                    n = self._clicks.get(part, (0, 0.0))[0] + 1
+                    self._clicks[part] = [n, self.t]
+                    self._start("squirm" if n % 3 == 0 else "tickle", n)
+                elif part == "leg" and free and r is None:
+                    self._start("tuck")
+                if content and pz["expr"] is None and self.face is None:
+                    pz["closed"] = max(pz["closed"], content)
+        # The tail out of reach
+        self._tail_sore = max(0.0, self._tail_sore - dt)
+        if self._tail_sore > 0.0:
+            pz["puff"] = True
+            out["tail"] = -20.0
+            pz["tail_freq"] = pz["tail_freq"] * 1.6
+        # Ears: pressed down, or two quick twitches
+        for s_ in "LR":
+            self._ear_fold[s_] = _smooth(self._ear_fold[s_], fold[s_], 12.0, dt)
+            if self._ear_fold[s_] < 0.003 and not fold[s_]:
+                self._ear_fold[s_] = 0.0
+            f = self._ear_flick[s_]
+            kick = 0.0
+            if f >= 0.0:
+                f = self._ear_flick[s_] = f + dt if f + dt < 0.5 else -1.0
+                kick = 24.0 * math.sin(math.pi * f / 0.22) if 0.0 < f < 0.22 else 16.0 * math.sin(math.pi * (f - 0.24) / 0.2) if 0.24 < f < 0.44 else 0.0
+            out[s_] = kick + 22.0 * self._ear_fold[s_]
+            self._wink[s_] = max(0.0, self._wink[s_] - dt)
+        if self._view == "side" and max(self._wink.values()) > 0.0:
+            pz["closed"] = max(pz["closed"], 0.85)
+        # Eased, so that nothing jumps when one thing follows another
+        for i, w in enumerate(want):
+            v = _smooth(self._react_pose[i], w, 13.0 if i == 2 else 22.0, dt)
+            self._react_pose[i] = 0.0 if w == 0.0 and abs(v) < (0.0003 if i == 3 else 0.01) else v
+        lean, tilt, dx, squash, ll, lr = self._react_pose
+        pz["lean"] += lean
+        pz["dx"] += dx
+        pz["squash"] += squash
+        pz["tilt"] += tilt
+        if ll or lr:
+            pz["lift"] = (pz["lift"][0] + ll, pz["lift"][1] + lr)
+        self._touch_blush = _smooth(self._touch_blush, blush, 6.0, dt)
+        self._touch_heart = _smooth(self._touch_heart, heart, 5.0, dt)
+        if self._touch_heart > 0.02 and not pz["fx"]:
+            k = _ease(self._touch_heart)
+            pz["fx"] = [("fx_heart", FRONT_SIGN[0], FRONT_SIGN[1] + 6.0 * math.sin(self.t * 2.2), k, (0.75 + 0.07 * math.sin(self.t * 5.0)) * (0.6 + 0.4 * k))]
+        if not blush and self._touch_blush < 0.01:
+            self._touch_blush = 0.0
+        if not heart and self._touch_heart < 0.01:
+            self._touch_heart = 0.0
+        for sp in self.sweep.values():
+            sp.step(0.0, dt)
+        self._touched = bool(self._react or self._stroke or self._tail_sore or self._touch_blush or self._touch_heart
+                             or any(self._react_pose) or any(self._ear_fold.values()) or any(self._wink.values())
+                             or any(f >= 0.0 for f in self._ear_flick.values()) or any(sp.x or sp.v for sp in self.sweep.values())
+                             or abs(self.tail.v) > 60.0)
+        return out
+
     def set_expression(self, name: str | None, seconds: float | None = None):
         """Show a v2 expression (see EXPRESSIONS) for `seconds`, or until cleared with None."""
         self.expression = name if name in EXPRESSIONS else None
@@ -1385,7 +1801,7 @@ class HagemiRig:
     def _look_about(self, dt: float, pz: dict, shown):
         """Where her eyes are on a glance of her own, or None while she makes none."""
         ex = EXPRESSIONS.get(shown, {})
-        free = (self.look_about and self.gaze_target == (0.0, 0.0) and self.action in GLANCE_ACTIONS
+        free = (self.look_about and not self._touched and self.gaze_target == (0.0, 0.0) and self.action in GLANCE_ACTIONS
                 and self.face is None and self.expression is None and pz["gaze"] is None and pz["gaze_c"] is None
                 and self._pat_t < 0 and self._face_talk <= 0.0 and self.talk_level <= 0.0      # (talking, she looks at the user)
                 and not ex.get("eye") and shown not in ("asleep", "drowsy", "sleepy"))
@@ -1434,7 +1850,7 @@ class HagemiRig:
             a not in CALM_ACTIONS or self.carried or self.face or (self.music and a == "idle")
             or self._blend_from is not None or self._turn_u < 1.0 or self._side_settle_t > 0.0
             or self._blink_t >= 0 or self._gaze_gap > 0.03 or self._pat_t >= 0 or self._ear_twitch_t >= 0
-            or self.talk_level > 0.0 or self.mouth > 0.02
+            or self.talk_level > 0.0 or self.mouth > 0.02 or self._touched
             or any(s_.x or s_.v for s_ in (self.air, self.air_hair, self.air_tail))
             or any(abs(s_.v) > lim for s_, lim in ((self.ahoge, 14.0), (self.hair_l, 9.0), (self.tail, 26.0), (self.roll, 9.0)))
             or 0.0 < self._mood_fx[1] < 1.0 or 0.0 < self._arc_k < 1.0
@@ -1456,6 +1872,7 @@ class HagemiRig:
                 pz = _blend_pose(self._blend_from, pz, _ease(self._blend_t / self._blend_dur))
             else:
                 self._blend_from = None
+        by_hand = self._add_touch(pz, dt) if self._touched else None
         self._add_mood(pz, dt)
         self.pose = pz
         # The user's face takes the place of mood and expression, not of an action's own face
@@ -1574,7 +1991,7 @@ class HagemiRig:
             self.hx = _smooth(self.hx, tx * 0.75 + 0.06 * math.sin(t * 0.7), 3.2, dt)
             self.hy = _smooth(self.hy, ty * 0.6 + 0.05 * math.sin(t * 0.9 + 1.0), 3.2, dt)
         for i, s_ in enumerate("LR" if self.facing_left else "RL"):    # her R eye is on the left of the drawing
-            self.eye_open[s_] = _smooth(self.eye_open[s_], face.eyes[i] if face else 1.0, 32.0, dt)
+            self.eye_open[s_] = _smooth(self.eye_open[s_], face.eyes[i] if face else 0.0 if self._wink[s_] else 1.0, 32.0, dt)
 
         self._down = _smooth(self._down, pz["down"], 6.0, dt)
 
@@ -1679,6 +2096,8 @@ class HagemiRig:
         if face:
             roll_target = 0.6 * self.sway + face.roll
             pz["lean"] += 0.18 * self.roll.x * (-1.0 if self.facing_left else 1.0)
+        if by_hand:
+            roll_target += by_hand["roll"] * (-1.0 if self.facing_left else 1.0)
         self.roll.k, self.roll.c = 40.0 + 110.0 * self._face_k, 9.0 + 12.0 * self._face_k      # (keeps up with a real head)
         self.roll.step(roll_target, dt)
 
@@ -1686,13 +2105,14 @@ class HagemiRig:
         self.hair.step(-self.roll.x * 0.55 + 0.6 * math.sin(t * 1.3), dt)
         self.bangs.step(-self.roll.x * 0.25, dt)
         self._tail_ph += dt * (2 * math.pi / 2.8) * pz["tail_freq"] * self.pace
-        self.tail.step(pz["tail_amp"] * (7.0 * math.sin(self._tail_ph) + 3.0 * math.sin(t * 1.1 + 0.6)), dt)
+        tail_to = pz["tail_amp"] * (7.0 * math.sin(self._tail_ph) + 3.0 * math.sin(t * 1.1 + 0.6))
+        self.tail.step(tail_to + by_hand["tail"] if by_hand else tail_to, dt)
         ear_base = pat_amt * 14.0 + pz["ear"]
         walks = pz["side"] and pz.get("sit") is None        # (seated she is seen from the side as well)
         walk_ear_n = 5.5 * math.sin(2.0 * self._walk_ph - 0.55) if walks else 0.0
         walk_ear_f = 4.5 * math.sin(2.0 * self._walk_ph - 0.85) if walks else 0.0
-        self.ear_l.step(ear_base + walk_ear_n + (12.0 * twitch if self._ear_side > 0 else 0.0), dt)
-        self.ear_r.step(-ear_base - walk_ear_f - (12.0 * twitch if self._ear_side < 0 else 0.0), dt)
+        self.ear_l.step(ear_base + walk_ear_n + (12.0 * twitch if self._ear_side > 0 else 0.0) + (by_hand["L"] if by_hand else 0.0), dt)
+        self.ear_r.step(-ear_base - walk_ear_f - (12.0 * twitch if self._ear_side < 0 else 0.0) - (by_hand["R"] if by_hand else 0.0), dt)
         # v2: side locks swing a little out of phase; tail segments follow the root with a lag
         # (whip); the skirt lags the body sway.
         self.hair_l.step(-self.roll.x * 0.45 + 0.9 * math.sin(t * 1.15 + 0.4), dt)
@@ -1736,6 +2156,8 @@ class HagemiRig:
         if opacity <= 0.003:
             return
         pix = self._texture(pid)
+        if opacity > 0.5:
+            self._drawn.append((pid, tf))      # (for part_at)
         painter.setTransform(tf)
         if opacity < 1.0:
             painter.setOpacity(opacity)
@@ -2493,7 +2915,7 @@ class HagemiRig:
         front_mouth = "mouth_%s" % look.get("mouth") if mouth is None else None      # (a pout is the closed line)
         if front_mouth not in self.gest:
             front_mouth = None
-        blush = max(SIDE_BLUSH_BASE, self.pat_amt, self.blush_level, look.get("blush", 0.0))
+        blush = max(SIDE_BLUSH_BASE, self.pat_amt, self.blush_level, self._touch_blush, look.get("blush", 0.0))
         near_rot, far_rot, brow_dy, brow_k = self._brow_side
         shrink = 1.0
         if self._iris_small_k > 0.003 and "iris_R_small" in self.parts:
@@ -2508,7 +2930,7 @@ class HagemiRig:
 
         tf = {
             "tail_1": t1, "tail_2": t2, "tail_3": t3,
-            "back_hair": _about(*j["back_hair"], rot=back_hair_rot) * head,
+            "back_hair": _about(*j["back_hair"], rot=back_hair_rot + 0.5 * (self.sweep["L"].x + self.sweep["R"].x)) * head,
             "ear_far": _about(*j["ear_far"], rot=ear_f_rot) * head,
             "ear_near": _about(*j["ear_near"], rot=ear_n_rot) * head,
             "arm_far": arm_f, "arm_far_lower": fore_f, "hand_far": hand_f,
@@ -2649,6 +3071,7 @@ class HagemiRig:
         if not self._pix:
             return
         self._frame += 1
+        self._drawn, self._drawn_base = [], base
         u = self._turn_u
         if u >= 1.0:
             self._paint_view(painter, base, self._view)
@@ -2836,7 +3259,7 @@ class HagemiRig:
 
         def overlay(pid):
             if pid == "blush":
-                level = max(happy, self.blush_level, expr.get("blush", 0.0))
+                level = max(happy, self.blush_level, self._touch_blush, expr.get("blush", 0.0))
                 if level > 0.01:
                     self._draw(painter, pid, head_layer("face_base"), 0.9 * level)
                 if "cheeks_puffed" in self.gest:
@@ -2939,7 +3362,7 @@ class HagemiRig:
                     out = {"L": -1.0, "R": 1.0}.get(pid[-1], 0.0)
                     rot += pose["fly"] * (out * (1.0 - 4.0 * self._fv[1]) + 2.5 * self._fv[0]
                                           + 0.9 * math.sin(self.t * 8.0 + 2.0 * out))
-                rot += {"L": -3.0, "R": 3.0}.get(pid[-1], 0.0) * air_hair
+                rot += {"L": -3.0, "R": 3.0}.get(pid[-1], 0.0) * air_hair + (self.sweep[pid[-1]].x if pid[-1] in "LR" else 0.0)
                 extra = _about(*piv(pid), rot=rot, sy=1.0 + 0.035 * wind - 0.03 * air_hair)
                 self._draw(painter, pid, head_layer("back_hair", extra))
             elif pid in ("leg_L", "leg_R"):
@@ -2952,7 +3375,7 @@ class HagemiRig:
                                                 sx=(1.0 + 0.006 * breath) * (1.0 + 0.05 * air), sy=1.0 - 0.025 * air) * body)
             elif pid in ("hair_side_L", "hair_side_R"):
                 spring = self.hair_l if pid == "hair_side_L" else self.hair_r
-                self._draw(painter, pid, head_layer("hair_side", _about(*piv(pid), rot=0.8 * spring.x + (-4.0 if pid == "hair_side_L" else 4.0) * air_hair,
+                self._draw(painter, pid, head_layer("hair_side", _about(*piv(pid), rot=0.8 * spring.x + (-4.0 if pid == "hair_side_L" else 4.0) * air_hair + 0.8 * self.sweep[pid[-1]].x,
                                                                               sy=1.0 - 0.025 * air_hair)))
             elif pid in ("hair_bun_L", "hair_bun_R"):
                 self._draw(painter, pid, head_layer("bun"))
