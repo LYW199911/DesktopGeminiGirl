@@ -165,8 +165,19 @@ class Tail:
     """For the bubble widgets: the comic tail, on any of the four sides. TAIL: (margin without it, with it,
     how wide, how far it reaches out of the card, the line's width)."""
     TAIL = (6, 12, 14, 10, 2.0)
+    SIDES = 34                  # what is left and right of the text
     moved_by_hand = False
     _tail_from, _tail_at = "above", None
+
+    def fit(self, text: str) -> Tuple[int, int]:
+        """Takes the size for the next text; call it before the bubble goes to its place. Her last words go first:
+        while they are there, a smaller bubble is refused and stays too high (Qt says "Unable to set geometry")."""
+        self.type_timer.stop()
+        self.label.setText("")
+        w, h = self.calculate_size(text)
+        self.label.setFixedWidth(w - self.SIDES)
+        self.setFixedSize(w, h)
+        return w, h
 
     def set_tail(self, side: str, at: int):
         """side: where the bubble is, seen from her; the tail is on the other side."""

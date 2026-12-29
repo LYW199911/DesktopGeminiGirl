@@ -327,7 +327,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         if sys.platform != "darwin":
             self.raise_()
         self.bubble.set_replies(replies)
-        bw, bh = self.bubble.calculate_size(text)
+        bw, bh = self.bubble.fit(text)
 
         bx, by = self._calc_bubble_pos(bw, bh, new=True)
         self.bubble.move(bx, by)

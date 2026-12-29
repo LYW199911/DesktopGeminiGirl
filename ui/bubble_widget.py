@@ -11,6 +11,7 @@ class SpeechBubble(Tail, QWidget):
     clicked = pyqtSignal()
     quick_reply = pyqtSignal(str)
     TAIL = (10, 16, 18, 12, 2.5)
+    SIDES = 56
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -208,15 +209,8 @@ class SpeechBubble(Tail, QWidget):
         self._full_text = text
         self._current_index = 0
 
-        target_width, target_height = self.calculate_size(text)
-        avail_w = target_width - 56
-
-        # Lock exact dimensions before typewriter typing begins
-        self.label.setFixedWidth(avail_w)
-        self.setFixedSize(target_width, target_height)
-
-        # Clear text immediately so old text is NEVER shown on screen!
-        self.label.setText("")
+        # Old text goes at once, and the exact dimensions are locked before typewriter typing begins
+        self.fit(text)
 
         if sys.platform == "darwin":
             from ui.macos_window import apply_macos_always_on_top

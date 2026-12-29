@@ -222,12 +222,7 @@ class DynamicSpeechBubble(Tail, QWidget):
         self._full_text = text
         self._current_index = 0
 
-        target_width, target_height = self.calculate_size(text)
-        avail_w = target_width - 34
-
-        self.label.setFixedWidth(avail_w)
-        self.setFixedSize(target_width, target_height)
-        self.label.setText("")
+        self.fit(text)
 
         if sys.platform == "darwin":
             from ui.macos_window import apply_macos_always_on_top
