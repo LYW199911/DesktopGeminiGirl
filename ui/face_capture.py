@@ -4,6 +4,7 @@ from __future__ import annotations
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QInputDialog, QLineEdit
 
+from lang import tr
 from perception.face_track import FaceTracker, mobile_data, valid_address
 
 HOW = ("手机和电脑连同一个 Wi-Fi，然后在手机上：\n\n"
@@ -47,23 +48,23 @@ class FaceCapture:
 
     def fill(self, menu):
         """Adds the submenu."""
-        sub = menu.addMenu("面部捕捉（实验功能）")
+        sub = menu.addMenu(tr("面部捕捉（实验功能）"))
 
         def add(title, slot, enabled=True):
             a = QAction(title, sub)
             a.triggered.connect(lambda _checked=False: slot())
             a.setEnabled(enabled)
             sub.addAction(a)
-        add("停止" if self.on else "开始", self.toggle)
-        add("回正（把现在的姿势当作正面）", self.recenter, self.on)
-        mirror = QAction("镜像（像照镜子一样）", sub)
+        add(tr("停止") if self.on else tr("开始"), self.toggle)
+        add(tr("回正（把现在的姿势当作正面）"), self.recenter, self.on)
+        mirror = QAction(tr("镜像（像照镜子一样）"), sub)
         mirror.setCheckable(True)
         mirror.setChecked(bool(self.pet.config_mgr.get("face_capture_mirror", True)))
         mirror.triggered.connect(self.set_mirror)
         sub.addAction(mirror)
-        add("手机的 IP 地址…", self.ask_address)
+        add(tr("手机的 IP 地址…"), self.ask_address)
         sub.addSeparator()
-        add("使用教程…", self.open_guide)
+        add(tr("使用教程…"), self.open_guide)
 
     def open_guide(self):
         from .face_guide import FaceGuide

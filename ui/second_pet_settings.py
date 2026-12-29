@@ -9,6 +9,7 @@ from PyQt6.QtGui import QImage, QImageReader, QPixmap
 from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMessageBox
 
 from brain import pet_duo
+from lang import tr
 from . import second_pet
 from .img_utils import remove_white_background
 from .palette_dialog import PRESETS
@@ -57,7 +58,7 @@ class SecondPetCard(Card):
         self.row("再养一只", self.chk_on, hint="和她作伴，性格不一样：会接她的话、斗嘴、并排坐着。你叫名字，就由被叫到的来回答。内存只多几十 MB。")
         self.input_name = QLineEdit()
         self.input_name.setMaxLength(12)
-        self.input_name.setPlaceholderText(pet_duo.NAME)
+        self.input_name.setPlaceholderText(tr(pet_duo.NAME))
         self.combo_look = Combo(("同款立绘，换个颜色", "rig"), ("自己选一张图片", "picture"))
         self.combo_look.currentIndexChanged.connect(self._fit)
         self.combo_color = Combo(*((name, i) for i, (name, _) in enumerate(PRESETS)), ("自己调的颜色", -1))
@@ -65,7 +66,7 @@ class SecondPetCard(Card):
         self.combo_character.currentIndexChanged.connect(self._fit)
         self.input_about = QLineEdit()
         self.input_about.setMaxLength(pet_duo.ABOUT_CHARS)
-        self.input_about.setPlaceholderText("比如：说话文绉绉的老学究，爱引用古诗，看不惯熬夜")
+        self.input_about.setPlaceholderText(tr("比如：说话文绉绉的老学究，爱引用古诗，看不惯熬夜"))
         self.combo_talk = Combo(*((t[0], key) for key, t in pet_duo.TALK.items()))
         self.lbl_picture = QLabel()
         self.lbl_picture.setFixedHeight(110)
@@ -75,7 +76,7 @@ class SecondPetCard(Card):
                         self.row("她的性格", self.combo_character, hint="呼吸、眨眼、晃动的快慢也跟着性格走。")]
         self.row_about = self.row("写她的性格", self.input_about)
         self.rows_on.append(self.row("她的话", self.combo_talk, hint="接话是和主桌宠的话一起写出来的，几乎不多花额度；她们自己聊天、你单独找她说话时，才会多问一次 AI。"))
-        self.slider_size, row = self.slider("她的大小", second_pet.SMALLEST, second_pet.LARGEST, lambda v: "一样大" if v == 100 else f"{v}%")
+        self.slider_size, row = self.slider("她的大小", second_pet.SMALLEST, second_pet.LARGEST, lambda v: tr("一样大") if v == 100 else f"{v}%")
         self.rows_on += [row, self.row("她的样子", self.combo_look)]
         self.row_color = self.row("颜色", self.combo_color, hint="右键点她，能细调头发、瞳色和衣服。")
         self.row_picture = self.row("图片", self.lbl_picture, button("选择…", self._choose), hint="PNG、JPG、WebP。白色背景可以去掉。")
@@ -114,18 +115,18 @@ class SecondPetCard(Card):
         self._file = name
         pm = QPixmap(os.path.join(second_pet.PICTURES, name)) if name else QPixmap()
         if pm.isNull():
-            self.lbl_picture.setText("还没有选")
+            self.lbl_picture.setText(tr("还没有选"))
         else:
             self.lbl_picture.setPixmap(pm.scaled(260, 100, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
 
     def _choose(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择她的图片", "", "图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("选择她的图片"), "", tr("图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)"))
         if not path:
             return
         yes = QMessageBox.StandardButton.Yes
         name = take_picture(path, lambda: QMessageBox.question(
-            self, "白色背景", "这张图片的背景是白色的，要去掉吗？", yes | QMessageBox.StandardButton.No, yes) == yes)
+            self, tr("白色背景"), tr("这张图片的背景是白色的，要去掉吗？"), yes | QMessageBox.StandardButton.No, yes) == yes)
         if not name:
-            QMessageBox.warning(self, "打不开", "这张图片打不开，换一张试试。")
+            QMessageBox.warning(self, tr("打不开"), tr("这张图片打不开，换一张试试。"))
             return
         self._show(name)

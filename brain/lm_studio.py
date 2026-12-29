@@ -17,6 +17,7 @@ from typing import Iterable, List, NamedTuple, Tuple
 from urllib.parse import urlsplit
 
 import requests
+from lang import sentences, tr
 
 URL = "http://localhost:1234/v1"
 CONTEXT = 8192                  # tokens
@@ -79,7 +80,7 @@ def _run(args: List[str], seconds: float) -> Tuple[bool, str]:
         r = subprocess.run([find(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=seconds, creationflags=_NO_WINDOW)
     except subprocess.TimeoutExpired:
-        return False, "等了太久没有反应"
+        return False, tr("等了太久没有反应")
     except OSError as e:
         return False, str(e)
     text = re.sub(r"\s+", " ", _ANSI.sub("", f"{r.stderr or ''} {r.stdout or ''}")).strip()
@@ -91,10 +92,10 @@ def load(model: str, url: str = URL, instead_of: str = "") -> Tuple[bool, str]:
     instead_of: the model she used so far, which makes room."""
     global _unloaded
     if not _loading.acquire(blocking=False):
-        return False, "还在忙上一次的，稍等一下。"
+        return False, tr("还在忙上一次的，稍等一下。")
     try:
         if not find():
-            return False, "这台电脑上没找到 LM Studio。先安装并打开一次，再来点这里。"
+            return False, tr("这台电脑上没找到 LM Studio。先安装并打开一次，再来点这里。")
         now = state(url)
         if not now.running:
             ok, said = _run(["server", "start", "--port", str(_port(url) or 1234)], 90)
@@ -104,21 +105,21 @@ def load(model: str, url: str = URL, instead_of: str = "") -> Tuple[bool, str]:
                     break
                 time.sleep(1)
             if not now.running:
-                return False, f"LM Studio 的服务没能启动：{said[-200:] or '没有说明原因'}"
+                return False, tr("LM Studio 的服务没能启动：{why}", why=said[-200:] or tr("没有说明原因"))
         if not model:
-            return False, "先选一个模型。"
+            return False, tr("先选一个模型。")
         if model not in now.loaded:
             if model not in now.models:
-                return False, f"LM Studio 里没有「{model}」。点「刷新」，从列表里选一个。"
+                return False, tr("LM Studio 里没有「{model}」。点「刷新」，从列表里选一个。", model=model)
             if instead_of in now.loaded:
                 _run(["unload", instead_of], 60)
             ok, said = _run(["load", model, "--identifier", model, "--context-length", str(CONTEXT), "--parallel", "1", "--yes"], 300)
             if not ok or model not in state(url).loaded:
                 short = re.search(r"memory|resource|guardrail|insufficient|allocat", said, re.I)
-                return False, "显存或内存不够，先关掉游戏，或者换个小一点的模型。" if short else f"没能加载：{said[-200:] or '没有说明原因'}"
+                return False, tr("显存或内存不够，先关掉游戏，或者换个小一点的模型。") if short else tr("没能加载：{why}", why=said[-200:] or tr("没有说明原因"))
         _unloaded = False
         others = [m for m in now.loaded if m not in (model, instead_of)]
-        return True, f"{model} 已经加载好了。" + (f"另外还加载着 {others[0]}，也占着显存。" if others else "")
+        return True, sentences(tr("{model} 已经加载好了。", model=model), tr("另外还加载着 {other}，也占着显存。", other=others[0]) if others else "")
     finally:
         _loading.release()
 
@@ -127,15 +128,15 @@ def unload(models: Iterable[str], url: str = URL) -> Tuple[bool, str]:
     """Gives the graphics memory back; she does not ask for the model until it is loaded again."""
     global _unloaded
     if not _loading.acquire(blocking=False):
-        return False, "还在忙上一次的，稍等一下。"
+        return False, tr("还在忙上一次的，稍等一下。")
     try:
         _unloaded = True
         for model in set(models) & set(state(url).loaded):
             ok, said = _run(["unload", model], 60)
             if not ok:
                 _unloaded = False
-                return False, f"没能卸载：{said[-200:] or '没有说明原因'}"
-        return True, "已卸载，显存腾出来了。再点「启动并加载」之前，她用不了 AI。"
+                return False, tr("没能卸载：{why}", why=said[-200:] or tr("没有说明原因"))
+        return True, tr("已卸载，显存腾出来了。再点「启动并加载」之前，她用不了 AI。")
     finally:
         _loading.release()
 
@@ -156,10 +157,10 @@ def off(model: str, url: str = URL) -> bool:
 def why_not(url: str = URL) -> str:
     """Her line when the model cannot be reached (speech_style.is_failure knows it by its beginning)."""
     if not is_here(url):
-        return "[relieved] 喵呜~本机的模型没开，先把它的程序打开喵！"
+        return tr("[relieved] 喵呜~本机的模型没开，先把它的程序打开喵！")
     if _loading.locked():
-        return "[relieved] 喵呜~本机模型还在加载，等一小会儿再叫本喵喵！"
-    return "[relieved] 喵呜~本机模型没开，去设置中心「AI 模型」里点「启动并加载」喵！"
+        return tr("[relieved] 喵呜~本机模型还在加载，等一小会儿再叫本喵喵！")
+    return tr("[relieved] 喵呜~本机模型没开，去设置中心「AI 模型」里点「启动并加载」喵！")
 
 def load_at_start(config_mgr, logger) -> None:
     """In the background, if the user wants that and she talks through LM Studio."""

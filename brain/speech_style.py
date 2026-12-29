@@ -10,6 +10,8 @@ import re
 import time
 from typing import Dict, List, Optional, Tuple
 
+from lang import anyhow, original
+
 RECENT_SECONDS = 30 * 60      # lines older than this no longer count as "just said"
 OPENER_WINDOW = 4             # an opener may come back after this many other lines
 USER_PREFIX = "主人: "
@@ -35,13 +37,18 @@ ANGLES = (
 
 def is_failure(text: str) -> bool:
     """One of the engine's own lines about a call that went wrong, not something the model said."""
-    return (text or "").startswith("[relieved] 喵呜")
+    return (text or "").startswith(anyhow("[relieved] 喵呜"))
+
+
+def not_set_up(text: str) -> bool:
+    """The same for a key or a project that is still missing."""
+    return (text or "").startswith(anyhow("[curious] 喵？"))
 
 
 def opener_of(text: str) -> str:
     """The interjection a line starts with ("盯——居然…" → "盯"), or ""."""
     m = _OPENER.match(_EMOTION.sub("", text or ""))
-    if not m:
+    if not m or not original() and m.group(1).isascii() and m.group(2).isspace():       # "The cat", "I am"
         return ""
     word = m.group(1)
     return word[0] if len(set(word)) == 1 else word     # 哼哼 = 哼, 哈哈哈 = 哈

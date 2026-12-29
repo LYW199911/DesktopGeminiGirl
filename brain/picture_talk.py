@@ -12,6 +12,8 @@ from typing import List, NamedTuple, Optional, Sequence, Tuple
 
 from PIL import Image
 
+from lang import room
+
 MOST = 6                        # marks in one answer
 LABEL = 14                      # characters of a label
 SMALL, LARGE = 900, 1536        # px of the longer side: less is enlarged (three times at most), more made smaller
@@ -80,7 +82,7 @@ def _mark(kind: str, rest: str) -> Optional[Mark]:
         return None
     label = _GUESS.sub(" ", _NUMBER.sub(" ", rest))
     label = re.sub(r"^label\s*[=:：]", "", label.strip(" ,，;；|:："), flags=re.I)
-    label = re.sub(r"\s+", " ", label).strip(" ,，;；|\"'“”「」")[:LABEL]
+    label = re.sub(r"\s+", " ", label).strip(" ,，;；|\"'“”「」")[:room(LABEL)]
     return Mark(kind, tuple(spots), label, bool(_GUESS.search(rest)))
 
 

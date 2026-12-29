@@ -14,6 +14,7 @@ from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QPixmap, QTransform, Q
 from app_paths import ASSETS_DIR
 from brain.emotions import known
 from config_manager import ConfigManager
+from lang import later, room, styled, tr
 from ui import companion
 from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
@@ -56,25 +57,25 @@ ACTION_DEFS = {
     "sit_loop": {"file": "待机呼吸休闲", "loop": True, "title": "抱腿坐着"},
     "sit_exit": {"file": "待机呼吸休闲", "loop": False, "title": "站起来"},
     # Gestures with drawn arms: real-time rig only as well
-    "wave": {"file": "待机呼吸休闲", "loop": False, "title": "挥挥手"},
-    "hips": {"file": "待机呼吸休闲", "loop": False, "title": "得意叉腰"},
-    "heart": {"file": "待机呼吸休闲", "loop": False, "title": "比心"},
-    "shy": {"file": "待机呼吸休闲", "loop": False, "title": "害羞捂脸"},
-    "point": {"file": "待机呼吸休闲", "loop": False, "title": "指给你看"},
-    "rps": {"file": "待机呼吸休闲", "loop": False, "title": "石头剪刀布"},
-    "poke": {"file": "待机呼吸休闲", "loop": False, "title": "戳戳你"},
-    "hide": {"file": "待机呼吸休闲", "loop": False, "title": "捂眼偷看"},
-    "rub_eye": {"file": "待机呼吸休闲", "loop": False, "title": "揉眼睛"},
-    "sneeze": {"file": "待机呼吸休闲", "loop": False, "title": "打喷嚏"},
-    "cry": {"file": "待机呼吸休闲", "loop": False, "title": "哭哭"},
-    "sign": {"file": "待机呼吸休闲", "loop": False, "title": "举牌子"},
-    "flag": {"file": "待机呼吸休闲", "loop": False, "title": "挥小旗"},
-    "game": {"file": "待机呼吸休闲", "loop": False, "title": "打游戏"},
-    "read": {"file": "待机呼吸休闲", "loop": False, "title": "看书"},
-    "inspect": {"file": "待机呼吸休闲", "loop": False, "title": "放大镜"},
-    "popcorn": {"file": "待机呼吸休闲", "loop": False, "title": "吃爆米花"},
-    "fish": {"file": "待机呼吸休闲", "loop": False, "title": "吃小鱼干"},
-    "tea": {"file": "待机呼吸休闲", "loop": False, "title": "喝热可可"},
+    "wave": {"file": "待机呼吸休闲", "loop": False, "title": later("挥挥手")},
+    "hips": {"file": "待机呼吸休闲", "loop": False, "title": later("得意叉腰")},
+    "heart": {"file": "待机呼吸休闲", "loop": False, "title": later("比心")},
+    "shy": {"file": "待机呼吸休闲", "loop": False, "title": later("害羞捂脸")},
+    "point": {"file": "待机呼吸休闲", "loop": False, "title": later("指给你看")},
+    "rps": {"file": "待机呼吸休闲", "loop": False, "title": later("石头剪刀布")},
+    "poke": {"file": "待机呼吸休闲", "loop": False, "title": later("戳戳你")},
+    "hide": {"file": "待机呼吸休闲", "loop": False, "title": later("捂眼偷看")},
+    "rub_eye": {"file": "待机呼吸休闲", "loop": False, "title": later("揉眼睛")},
+    "sneeze": {"file": "待机呼吸休闲", "loop": False, "title": later("打喷嚏")},
+    "cry": {"file": "待机呼吸休闲", "loop": False, "title": later("哭哭")},
+    "sign": {"file": "待机呼吸休闲", "loop": False, "title": later("举牌子")},
+    "flag": {"file": "待机呼吸休闲", "loop": False, "title": later("挥小旗")},
+    "game": {"file": "待机呼吸休闲", "loop": False, "title": later("打游戏")},
+    "read": {"file": "待机呼吸休闲", "loop": False, "title": later("看书")},
+    "inspect": {"file": "待机呼吸休闲", "loop": False, "title": later("放大镜")},
+    "popcorn": {"file": "待机呼吸休闲", "loop": False, "title": later("吃爆米花")},
+    "fish": {"file": "待机呼吸休闲", "loop": False, "title": later("吃小鱼干")},
+    "tea": {"file": "待机呼吸休闲", "loop": False, "title": later("喝热可可")},
 }
 
 # 立绘风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
@@ -1060,7 +1061,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             # She points to the drawing's left, so she is mirrored to point right
             self._facing_left = toward_x > self.x() + self.width() / 2.0
         if key == "sign":
-            self._rig.sign_text = (text or "").strip()[:6]
+            self._rig.sign_text = (text or "").strip()[:room(6)]
         if key == "heart":
             for _ in range(5):
                 self.particles.append(FloatingParticle(self.width() / 2.0, self.height() / 3.0))
@@ -1187,7 +1188,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def reopen_last_bubble(self):
         last_text = getattr(self, "last_critique_text", "") or self.bubble._full_text
         if not last_text or not last_text.strip():
-            self.show_critique("刚才还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！")
+            self.show_critique(tr("刚才还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！"))
             return
         self.bubble.hide()
         self.interaction_dialog.open_for_critique(last_text, self.pos())
@@ -2388,7 +2389,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
     def _show_context_menu(self, global_pos: QPoint):
         menu = QMenu(self)
-        menu.setStyleSheet("""
+        menu.setStyleSheet(styled("""
             QMenu {
                 background-color: #2b2b36;
                 color: #e0e0e0;
@@ -2411,45 +2412,45 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 background-color: #4a4a5a;
                 margin: 4px 8px;
             }
-        """)
+        """))
 
-        critique_act = QAction("呼叫锐评 (Ctrl+F9)", self)
+        critique_act = QAction(tr("呼叫锐评 (Ctrl+F9)"), self)
         critique_act.triggered.connect(self.request_critique.emit)
         menu.addAction(critique_act)
 
-        act_reopen = QAction("打开刚才的评论", self)
+        act_reopen = QAction(tr("打开刚才的评论"), self)
         act_reopen.triggered.connect(self.reopen_last_bubble)
         menu.addAction(act_reopen)
 
-        act_live = QAction("结束陪看" if self.switch_states().get("live") else "开始陪看（看屏幕、聊天）", self)
+        act_live = QAction(tr("结束陪看") if self.switch_states().get("live") else tr("开始陪看（看屏幕、聊天）"), self)
         act_live.triggered.connect(self.toggle_live_watch.emit)
         menu.addAction(act_live)
 
         companion.add_menu(menu, self)
-        play_menu = menu.addMenu("互动")
-        act_picture = QAction("定住画面问她" + (f" ({key})" if (key := self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")) else ""), self)
+        play_menu = menu.addMenu(tr("互动"))
+        act_picture = QAction(tr("定住画面问她") + (f" ({key})" if (key := self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")) else ""), self)
         act_picture.triggered.connect(self.ask_picture.emit)
         play_menu.addAction(act_picture)
         if seen := self.switch_states().get("seen"):
             play_menu.addAction(seen).triggered.connect(lambda _checked=False: self.see_picture.emit())
         if self._rig_handles("wave"):
-            pose_menu = play_menu.addMenu("摆个动作")
+            pose_menu = play_menu.addMenu(tr("摆个动作"))
             for k in GESTURE_KEYS:
                 if not self._rig_handles(k):
                     continue
                 if k == PROP_KEYS[0]:
-                    pose_menu = play_menu.addMenu("拿点东西")
-                a = QAction(ACTION_DEFS[k]["title"], self)
+                    pose_menu = play_menu.addMenu(tr("拿点东西"))
+                a = QAction(tr(ACTION_DEFS[k]["title"]), self)
                 a.triggered.connect(lambda _checked=False, k=k: self.request_pose(k))
                 pose_menu.addAction(a)
             if self._rig_handles("sit_loop"):
-                pose_menu = play_menu.addMenu("坐下")
-                for st, title in (("floor", "伸腿坐着"), ("floor_laptop", "玩电脑"), ("floor_hug", "抱膝坐着")):
+                pose_menu = play_menu.addMenu(tr("坐下"))
+                for st, title in (("floor", tr("伸腿坐着")), ("floor_laptop", tr("玩电脑")), ("floor_hug", tr("抱膝坐着"))):
                     a = QAction(title, self)
                     a.triggered.connect(lambda _checked=False, st=st: self.request_pose(st))
                     pose_menu.addAction(a)
 
-        a = QAction("降落" if self.is_flying() else "起飞", self)
+        a = QAction(tr("降落") if self.is_flying() else tr("起飞"), self)
         a.triggered.connect(lambda _checked=False, up=not self.is_flying(): self.request_flight(up))
         play_menu.addAction(a)
         self.add_screen_entries(play_menu)
@@ -2457,22 +2458,22 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._add_window_entries(play_menu)
 
         if self._rig is not None and "O:scarf" in self._rig.gest:
-            wear_menu = menu.addMenu("装扮")
+            wear_menu = menu.addMenu(tr("装扮"))
             cur = str(self.config_mgr.get("pet_headwear", "") or "")
             for k, title in HEADWEAR_TITLES.items():
-                a = QAction(title, self)
+                a = QAction(tr(title), self)
                 a.setCheckable(True)
                 a.setChecked(k == cur)
                 a.triggered.connect(lambda _checked=False, k=k: self.set_outfit(headwear=k))
                 wear_menu.addAction(a)
             wear_menu.addSeparator()
-            a = QAction("围巾", self)
+            a = QAction(tr("围巾"), self)
             a.setCheckable(True)
             a.setChecked(bool(self.config_mgr.get("pet_scarf", False)))
             a.triggered.connect(lambda checked=False: self.set_outfit(scarf=checked))
             wear_menu.addAction(a)
             wear_menu.addSeparator()
-            a = QAction("调色盘（瞳色 / 头发 / 衣服 / RGB）…", self)
+            a = QAction(tr("调色盘（瞳色 / 头发 / 衣服 / RGB）…"), self)
             a.triggered.connect(lambda _checked=False: self.open_palette())
             wear_menu.addAction(a)
 
@@ -2482,46 +2483,46 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         menu.addSeparator()
 
         state = self.switch_states()
-        switch_menu = menu.addMenu("快捷开关")
-        for title, on, sig in (("语音播报 (Ctrl+F10)", state["tts"], self.toggle_tts),
-                               ("自动感知", state["auto"], self.toggle_auto)):
+        switch_menu = menu.addMenu(tr("快捷开关"))
+        for title, on, sig in ((tr("语音播报 (Ctrl+F10)"), state["tts"], self.toggle_tts),
+                               (tr("自动感知"), state["auto"], self.toggle_auto)):
             a = QAction(title, self)
             a.setCheckable(True)
             a.setChecked(bool(on))
             a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
             switch_menu.addAction(a)
         if sys.platform == "win32":
-            a = QAction("全屏游戏时退到后台", self)
+            a = QAction(tr("全屏游戏时退到后台"), self)
             a.setCheckable(True)
             a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
             a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
             switch_menu.addAction(a)
-        a = QAction("鼠标穿透（点不到她）", self)
+        a = QAction(tr("鼠标穿透（点不到她）"), self)
         a.triggered.connect(lambda _checked=False: self.toggle_click_through.emit())
         switch_menu.addAction(a)
-        air_menu = switch_menu.addMenu("重力")
+        air_menu = switch_menu.addMenu(tr("重力"))
         for mode, title in MODE_TITLES.items():
-            a = QAction(title, self)
+            a = QAction(tr(title), self)
             a.setCheckable(True)
             a.setChecked(mode == self.gravity_mode())
             a.triggered.connect(lambda _checked=False, m=mode: self.set_gravity_mode(m))
             air_menu.addAction(a)
         # Says what a click does; still = walking and flying both unticked in the settings
-        move_act = QAction("禁止移动" if any(self.config_mgr.move_settings()) else "恢复移动", self)
+        move_act = QAction(tr("禁止移动") if any(self.config_mgr.move_settings()) else tr("恢复移动"), self)
         move_act.triggered.connect(self.toggle_lock_move.emit)
         switch_menu.addAction(move_act)
 
-        settings_act = QAction("设置中心", self)
+        settings_act = QAction(tr("设置中心"), self)
         settings_act.triggered.connect(self.open_settings.emit)
         menu.addAction(settings_act)
 
-        sleep_act = QAction("睡眠模式 (关闭立绘与感知)", self)
+        sleep_act = QAction(tr("睡眠模式 (关闭立绘与感知)"), self)
         sleep_act.triggered.connect(self.enter_sleep_mode.emit)
         menu.addAction(sleep_act)
 
         menu.addSeparator()
 
-        quit_act = QAction("退出程序", self)
+        quit_act = QAction(tr("退出程序"), self)
         quit_act.triggered.connect(self.quit_app.emit)
         menu.addAction(quit_act)
 
@@ -2530,25 +2531,25 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def _add_window_entries(self, menu):
         """What she can do with the user's windows, in 互动."""
         menu.addSeparator()
-        act_carry = QAction("扛着窗口跑一段", self)
+        act_carry = QAction(tr("扛着窗口跑一段"), self)
         act_carry.triggered.connect(lambda: self.trigger_window_carry(announce=True))
         menu.addAction(act_carry)
 
-        act_push = QAction("推一下当前窗口", self)
+        act_push = QAction(tr("推一下当前窗口"), self)
         act_push.triggered.connect(lambda: self.trigger_window_push(announce=True))
         menu.addAction(act_push)
 
-        act_sit = QAction("去窗口边上坐着", self)
+        act_sit = QAction(tr("去窗口边上坐着"), self)
         act_sit.triggered.connect(lambda: self.trigger_window_sit(announce=True))
         menu.addAction(act_sit)
 
-        act_restore = QAction("恢复被移动的窗口原位", self)
+        act_restore = QAction(tr("恢复被移动的窗口原位"), self)
         act_restore.triggered.connect(lambda: self.dev_action_requested.emit("restore_windows"))
         menu.addAction(act_restore)
 
         menu.addSeparator()
         stopped = bool(self.switch_states().get("stopped"))
-        act_abort = QAction("恢复桌面操作" if stopped else "紧急停止", self)
+        act_abort = QAction(tr("恢复桌面操作") if stopped else tr("紧急停止"), self)
         act_abort.triggered.connect(lambda: self.dev_action_requested.emit("resume" if stopped else "abort_all"))
         menu.addAction(act_abort)
 

@@ -174,3 +174,54 @@ def build_interactive_prompt(
 3. 必须在最开头带上情绪标签（{TAGS}）；
 4. 锐评字数控制在 20 到 45 个字以内，保持自然灵动的两方对话感！"""
 
+
+
+# ---------------------------------------------------------------- other languages
+# The prompts above and those of the other modules stay in Chinese: every model reads it. What she says is another matter.
+_SPEAK = """【语言（最重要）】
+主人不懂中文。上面和后面的说明虽然是中文，但主人看到、听到的每一个字都必须是{lang}：像母语者随口说的话，不要翻译腔，不要夹中文字，也不要另外附翻译。中文例句只学意思和语气，别直译。
+- 字数按中文算：换成{lang}，{length}。
+- 方括号标签的代号、格式、分隔符照写不翻译：情绪标签（[happy] 这样的英文单词）、[SILENT]、[SYS: …] 的代号、[OPEN: …] 的原名、坐标、日期。[TIMER: …] 里的时间照说明用中文写法（例如“5分钟后”“明天早上8:00”），[SEEN: …] 的项目名“看过、关注、在追、玩过、听过、队伍、进度”也照写。
+- 标签里给主人看的话用{lang}：[REPLIES: …] 的回话、[BUDDY: …|话]、[BACK: …|话]、[TIMER: …|事]、[MARK: …] 和 [POINT: …] 的标签字、[INTENT: …] 里 text= 的字、[WANT: …]、[REMEMBER: …]、[SELF: …]、弹幕。
+- {address}
+- {style}"""
+_LAST = "\n\n（最后提醒：说的话全部用自然的{lang}，标签格式照旧。）"
+_LENGTH = {"en": "20 到 45 个字大约是 12 到 28 个单词，2 到 8 个字的回话大约是 2 到 6 个单词",
+           "ja": "20 到 45 个字大约是 25 到 60 个日文字，2 到 8 个字的回话大约是 3 到 14 个日文字"}
+_STYLE = {
+    "en": "语气：口语、俏皮、节奏快，用缩写（you're, can't），像一个爱拌嘴的朋友。猫娘味点到为止：每句最多一处 meow、mrow、nya 或 paw/tail 的玩笑，"
+          "很多句可以完全没有。自称用 I 或 me，偶尔 this kitty；不要写成幼儿腔（no \"hooman\", no \"I can haz\"）。",
+    "ja": "语气：用朋友之间的常体（タメ口），不用です・ます，像爱拌嘴的猫娘。「〜にゃ」「にゃ」点到为止：每次最多一处，很多句可以完全没有，不要每句都接在句尾。"
+          "自称用「あたし」（高冷的性格用「私」）。说「画面」「配信」「コメント」这类日语里自然的词，不要照搬中文汉字词。"}
+
+
+def _address(get) -> str:
+    from lang import info
+    from . import relationship
+    own = relationship.clean_address(get("user_address", ""))
+    word = own or {"master": info().master, "lover": info().darling}.get(relationship.kind(get), "")
+    if not word:
+        return "说明里的“主人”“对方”指的就是用户：直接用“你”的说法称呼，不要叫 Master 之类的。"
+    return f"说明里的“主人”就是用户：要叫 TA 的时候叫「{word}」" + ("" if own else "，日常说“你”就行，不要每句都叫。")
+
+
+def _style() -> str:
+    from lang import current
+    return _STYLE.get(current(), "语气：口语、俏皮；猫叫点到为止，每次最多一处。")
+
+
+def other_language(get) -> list:
+    """What 陪看 is told besides the language itself: how to call the user, and the tone. Nothing in Chinese."""
+    from lang import original
+    return [] if original() else ["- " + _address(get), "- " + _style()]
+
+
+def in_language(sys_prompt: str, user_prompt: str, get) -> tuple:
+    """Both prompts, with her told to speak the language in use. In Chinese they are left alone."""
+    from lang import current, info, original
+    if original():
+        return sys_prompt, user_prompt
+    lang = info().prompt
+    speak = _SPEAK.format(lang=lang, length=_LENGTH.get(current(), "意思和长短差不多就行"), address=_address(get),
+                          style=_style())
+    return f"{sys_prompt}\n\n{speak}", user_prompt + _LAST.format(lang=lang)

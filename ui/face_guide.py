@@ -6,6 +6,7 @@ import sys
 
 from PyQt6.QtWidgets import QApplication, QDialog, QHBoxLayout, QVBoxLayout
 
+from lang import tr
 from perception.face_track import PORT, valid_address
 from .settings_kit import STYLE, Card, TitleBar, button, page
 
@@ -82,7 +83,7 @@ class FaceGuide(QDialog):
     def _more_trouble(self, c: Card):
         mine = own_address()
         if mine:
-            c.row("看看地址像不像", hint=f"这台电脑的地址是 {mine}。手机的地址前三段一般和它一样，只有最后一段不同。")
+            c.row("看看地址像不像", hint=tr("这台电脑的地址是 {mine}。手机的地址前三段一般和它一样，只有最后一段不同。", mine=mine))
         if sys.platform == "win32":
             self.btn_copy = button("复制命令", self.copy)
             c.row("手机上显示已连接，她却说收不到", self.btn_copy,
@@ -90,7 +91,7 @@ class FaceGuide(QDialog):
                        "再重新点「开始」。它只允许这个程序接收同一个网络里的数据。装了别的安全软件的话，也要在里面放行。")
         elif sys.platform == "darwin":
             c.row("手机上显示已连接，她却说收不到", hint="到 系统设置 → 网络 → 防火墙 → 选项，允许桌宠接收连接。")
-        c.note(f"手机应用的端口是 {PORT}，不用改。")
+        c.note(tr("手机应用的端口是 {port}，不用改。", port=PORT))
 
     def copy(self):
         QApplication.clipboard().setText(firewall_command())

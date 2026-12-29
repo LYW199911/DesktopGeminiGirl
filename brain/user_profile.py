@@ -24,6 +24,8 @@ def clean_items(items: List[str]) -> List[str]:
 # Never written down, however much she may remember: these files are plain text and go to the AI.
 SECRET_ITEM = re.compile(
     r"密码(?!学)|口令|验证码|动态码|卡号|\bcvv|身份证号|护照号|助记词|私钥|password|passcode|api[ _-]?key|access token|"
+    r"verification code|card number|social security|passport number|private key|seed phrase|"
+    r"パスワード|暗証番号|認証コード|カード番号|マイナンバー|秘密鍵|"
     r"\bsk-\w|AIza|(?:\d[ -]?){12,}", re.I)
 
 

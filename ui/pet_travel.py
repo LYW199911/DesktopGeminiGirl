@@ -14,6 +14,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QObject, QRect, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QGuiApplication
 
+from lang import tr
 from ui import screens
 from ui.pet_gravity import FALL_G, FEET_Y, SNAP
 
@@ -90,9 +91,9 @@ class StaysInSight:
             return
         names = screens.titles(scrs, self._here(scrs))
         if len(names) > 1:
-            menu = menu.addMenu("去别的屏幕")
+            menu = menu.addMenu(tr("去别的屏幕"))
         for key, title in names:
-            a = QAction(title if len(names) > 1 else f"去{title}", self)
+            a = QAction(title if len(names) > 1 else tr("去{title}", title=title), self)
             a.triggered.connect(lambda _checked=False, k=key: self.send_to_screen(k))
             menu.addAction(a)
 

@@ -27,6 +27,7 @@ from brain.emotions import split_emotion
 from brain.pet_chat import Seen, Together, day_part, reading_time
 from brain.pet_duo import NAME
 from brain.user_profile import without_secrets
+from lang import styled, tr
 from perception.window_tracker import front_window_info
 from ui import companion, screens, touch
 from ui.dynamic_pet_widget import DynamicDesktopPetWidget
@@ -78,13 +79,13 @@ class SecondPet(DynamicDesktopPetWidget):
     def __init__(self, config_mgr):
         self.phase = random.Random().uniform(3.0, 40.0)  # never in step with the main pet
         super().__init__(config_mgr=SecondConfig(config_mgr))
-        self.bubble.card.setToolTip("")
         self.set_name()
         self.set_character()
 
     def set_name(self):
-        name = str(self.config_mgr.get("pet_name", "") or "").strip() or NAME
-        self.bubble.title_label.setText(name)
+        name = str(self.config_mgr.get("pet_name", "") or "").strip() or tr(NAME)
+        self.bubble.name = name
+        self.bubble.apply_style_settings()
         self.setWindowTitle(name)
         self.interaction_dialog.set_name(name)
 
@@ -288,22 +289,22 @@ class SecondPet(DynamicDesktopPetWidget):
     # ---- her menu ----
     def _show_context_menu(self, global_pos: QPoint):
         menu = QMenu(self)
-        menu.setStyleSheet(MENU_QSS)
+        menu.setStyleSheet(styled(MENU_QSS))
 
         def add(title, slot):
             a = QAction(title, self)
             a.triggered.connect(lambda _checked=False: slot())
             menu.addAction(a)
-        add("和她说话…", self.reopen_last_bubble)
+        add(tr("和她说话…"), self.reopen_last_bubble)
         if not self._move_locked:
-            add("去她旁边", lambda: self.request_pose("visit"))
+            add(tr("去她旁边"), lambda: self.request_pose("visit"))
         self.add_screen_entries(menu)
         if self._rig is not None:
-            add("换颜色…", self.open_palette)
-        add("设置中心", self.open_settings.emit)
+            add(tr("换颜色…"), self.open_palette)
+        add(tr("设置中心"), self.open_settings.emit)
         menu.addSeparator()
-        add("让她先回去", lambda: self.dev_action_requested.emit("go_home"))
-        add("退出程序", self.quit_app.emit)
+        add(tr("让她先回去"), lambda: self.dev_action_requested.emit("go_home"))
+        add(tr("退出程序"), self.quit_app.emit)
         menu.exec(global_pos)
 
     def leave(self):
@@ -460,7 +461,7 @@ class SecondPetKeeper(QObject):
         locked = bool(cfg.get("move_locked", False))
         if locked != p._move_locked:
             p.set_move_locked(locked)
-        style = [cfg.get(k) for k in ("second_pet_name", "second_pet_palette", "bubble_scale", "bubble_font_size", "dynamic_fps", "second_pet_character")]
+        style = [cfg.get(k) for k in ("second_pet_name", "second_pet_palette", "bubble_scale", "bubble_font_size", "dynamic_fps", "second_pet_character", "language")]
         if style != self._style:
             if self._style is not None:
                 self._show_in_settings()
@@ -714,7 +715,7 @@ class SecondPetKeeper(QObject):
     def _say(self, who: str, text: str, gesture: str, seconds: float):
         main, p = self.c.pet, self.pet
         text = text.format(a=str(self.cfg.get("pet_name", "") or "").strip() or "哈Gemi",
-                           b=str(self.cfg.get("second_pet_name", "") or "").strip() or NAME)
+                           b=str(self.cfg.get("second_pet_name", "") or "").strip() or tr(NAME))
         speaker, listener = (main, p) if who == "a" else (p, main)
         self._look_at(main, p, seconds + 1.0)
         self._look_at(p, main, seconds + 1.0)

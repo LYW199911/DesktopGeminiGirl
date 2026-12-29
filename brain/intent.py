@@ -13,6 +13,7 @@ import re
 import time
 from typing import Optional
 
+from lang import room
 from .emotions import TAGS
 
 SPOTS = {
@@ -87,7 +88,7 @@ def parse_intent(text: str) -> tuple[str, Optional[dict]]:
             it["do"] = "rub_eye"
         tm = _TEXT.search(body)
         if tm and it.get("do") == "sign":
-            it["text"] = tm.group(1).strip()[:6]
+            it["text"] = tm.group(1).strip()[:room(6)]
         if it.get("go") == "near" and "look" not in it:
             it.pop("go")
         if it:

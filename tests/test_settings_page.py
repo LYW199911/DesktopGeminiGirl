@@ -161,8 +161,8 @@ class Page(unittest.TestCase):
                            {"window_interaction_enabled", "window_carry_enabled"}, {"pet_mode", "dynamic_idle_style"},
                            {"enable_pet_sprite", "enable_bubble", "enable_tts"},
                            {"persona_style", "catchphrases"}, {"api_provider", "model", "models_by_provider"}]
-        # These have a file or nothing of their own behind them
-        others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope"}
+        # These have a file or nothing of their own behind them; a new language builds the window anew (test_languages)
+        others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope", "combo_language"}
         seen = set()
         for name, c in list(vars(w).items()):
             if name in others or not isinstance(c, (QCheckBox, QComboBox, QLineEdit, QSlider)):

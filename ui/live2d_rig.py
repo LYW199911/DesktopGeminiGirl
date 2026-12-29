@@ -26,6 +26,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 
 from app_paths import ASSETS_DIR
+from lang import fonts, original, tr
 from ui.hidpi import Job
 
 _RIG_ROOT = os.path.join(ASSETS_DIR, "live2d_rig")
@@ -930,7 +931,7 @@ class HagemiRig:
             if name == "rps":
                 self._rps = random.choice(("rock", "paper", "scissors"))
             elif name == "sign" and not self.sign_text:
-                self.sign_text = random.choice(SIGN_TEXTS)
+                self.sign_text = tr(random.choice(SIGN_TEXTS))
 
     @staticmethod
     def _rest_pose() -> dict:
@@ -2250,13 +2251,18 @@ class HagemiRig:
                 tf = QTransform.fromScale(-1.0, 1.0) * tf          # keep the writing readable
             painter.setTransform(tf)
             painter.setOpacity(op)
-            font = QFont("Microsoft YaHei")
+            font = QFont(fonts("Microsoft YaHei")[0])
             font.setBold(True)
             text = self.sign_text
             if len(text) > 3:                                  # two short lines read better than a tiny one
                 cut = (len(text) + 1) // 2
-                text = text[:cut] + "\n" + text[cut:]
-            font.setPixelSize(int(min(86.0 if "\n" not in text else 64.0, 270.0 / max(len(x) for x in text.split("\n")))))
+                if " " in text:                                # between words, near the middle
+                    cut = min((i for i, x in enumerate(text) if x == " "), key=lambda i: abs(i - len(text) / 2))
+                    text = text[:cut] + "\n" + text[cut + 1:]
+                elif original() or not text.isascii():
+                    text = text[:cut] + "\n" + text[cut:]
+            widest = max(len(x) for x in text.split("\n")) * (0.62 if text.isascii() and not original() else 1.0)
+            font.setPixelSize(int(min(86.0 if "\n" not in text else 64.0, 270.0 / widest)))
             painter.setFont(font)
             painter.setPen(QColor(74, 52, 128))
             painter.drawText(QRectF(-150.0, -105.0, 300.0, 158.0), int(Qt.AlignmentFlag.AlignCenter), text)

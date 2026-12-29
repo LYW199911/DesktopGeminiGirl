@@ -7,6 +7,7 @@ from typing import Callable
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from brain import lm_studio
+from lang import sentences, tr
 from .settings_kit import Card, Switch, button
 
 DOWNLOAD = "https://lmstudio.ai/download"
@@ -53,9 +54,9 @@ class LmStudioRows(QObject):
         def worker():
             now = lm_studio.state(url)
             if model in now.loaded:
-                self._told.emit(f"{model} 已经加载好了。", GOOD, False)
+                self._told.emit(tr("{model} 已经加载好了。", model=model), GOOD, False)
             else:
-                self._told.emit("服务开着，模型还没加载。" if now.running else "还没启动。", "", False)
+                self._told.emit(tr("服务开着，模型还没加载。") if now.running else tr("还没启动。"), "", False)
         threading.Thread(target=worker, daemon=True).start()
 
     def load(self):
@@ -63,12 +64,12 @@ class LmStudioRows(QObject):
 
         def work():
             ok, said = lm_studio.load(model, url, instead_of=saved)
-            return ok, said + ("点「保存」后她就换成它。" if ok and model != saved else "")
-        self._work("正在启动并加载，大概要十几秒到一分钟…", work)
+            return ok, sentences(said, tr("点「保存」后她就换成它。") if ok and model != saved else "")
+        self._work(tr("正在启动并加载，大概要十几秒到一分钟…"), work)
 
     def unload(self):
         url, models = self.url(), (self.model(), self.saved_model())
-        self._work("正在卸载…", lambda: lm_studio.unload(models, url))
+        self._work(tr("正在卸载…"), lambda: lm_studio.unload(models, url))
 
     def _work(self, meanwhile: str, work: Callable):
         if self.busy:
@@ -82,7 +83,7 @@ class LmStudioRows(QObject):
             try:
                 ok, said = work()
             except Exception as e:              # the buttons must come back
-                ok, said = False, f"出错了：{e}"
+                ok, said = False, tr("出错了：{e}", e=e)
             self._told.emit(said, GOOD if ok else BAD, True)
         threading.Thread(target=worker, daemon=True).start()
 

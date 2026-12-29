@@ -20,6 +20,7 @@ MAC_LAUNCH_AGENT = os.path.expanduser("~/Library/LaunchAgents/com.lyw.hagemi.pli
 CYBER_WHALE_CONFIG = os.path.expanduser("~/.gemini/cyber-whale/ai_config.json")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
+    "language": "zh",                  # what she shows, says and hears: a key of lang.LANGUAGES
     "pet_mode": "dynamic",  # "dynamic" or "static"
     "api_provider": "gemini",  # "gemini", "vertex", "antigravity", or "openai_compatible"
     "api_key": "",
@@ -31,7 +32,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "antigravity_cli_path": "",
     "web_search_enabled": True,        # looks questions up on the web (Antigravity only); sends the question, no screenshot
     "antigravity_quick": True,         # think little before her own short lines
-    "cache_autoclear": False,          # delete agy's old talks and screenshots while she has nothing to do
+    "cache_dir": "",                   # where agy's old talks and screenshots go ("": they stay with agy)
     "tencent_secret_id": "",
     "tencent_secret_key": "",
     "asr_provider": "tencent",

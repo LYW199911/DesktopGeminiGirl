@@ -5,6 +5,7 @@ import threading
 import requests
 from typing import Dict, Optional, Tuple
 from app_paths import TOKEN_USAGE_DIR
+from lang import tr
 
 USAGE_DIR = TOKEN_USAGE_DIR
 
@@ -85,10 +86,10 @@ def fetch_provider_balance(provider: str, api_key: str, custom_api_url: str = ""
     if prov in ("gemini", "vertex", "antigravity"):
         return {
             "supported": False,
-            "message": "Google 官方 / Vertex / Antigravity 暂不提供 API Key 余额查询接口（请参考月度预算统计）",
+            "message": tr("Google 官方 / Vertex / Antigravity 暂不提供 API Key 余额查询接口（请参考月度预算统计）"),
         }
     if not key:
-        return {"supported": False, "message": "请先填写 API Key 再查询余额"}
+        return {"supported": False, "message": tr("请先填写 API Key 再查询余额")}
 
     headers = {"Authorization": f"Bearer {key}"}
     # 1. OpenRouter
@@ -103,7 +104,7 @@ def fetch_provider_balance(provider: str, api_key: str, custom_api_url: str = ""
                 return {
                     "supported": True,
                     "remaining_usd": rem,
-                    "message": f"OpenRouter 剩余额度: ${rem:.4f} (约 ¥{rem * 7.25:.2f} | 已用 ${total_usage:.4f} / 总额 ${total_credits:.4f})",
+                    "message": tr("OpenRouter 剩余额度: ${rem:.4f} (约 ¥{rem2:.2f} | 已用 ${total_usage:.4f} / 总额 ${total_credits:.4f})", rem=rem, rem2=rem * 7.25, total_usage=total_usage, total_credits=total_credits),
                 }
         except Exception:
             pass
@@ -117,10 +118,10 @@ def fetch_provider_balance(provider: str, api_key: str, custom_api_url: str = ""
                 return {
                     "supported": True,
                     "remaining_usd": rem,
-                    "message": f"OpenRouter Key 剩余: ${rem:.4f} (约 ¥{rem * 7.25:.2f} | 已用 ${usage:.4f})",
+                    "message": tr("OpenRouter Key 剩余: ${rem:.4f} (约 ¥{rem2:.2f} | 已用 ${usage:.4f})", rem=rem, rem2=rem * 7.25, usage=usage),
                 }
-            return {"supported": True, "message": f"OpenRouter Key 累计已用: ${usage:.4f} (无限额限制)"}
-        raise RuntimeError(f"OpenRouter 返回 HTTP {r2.status_code}")
+            return {"supported": True, "message": tr("OpenRouter Key 累计已用: ${usage:.4f} (无限额限制)", usage=usage)}
+        raise RuntimeError(tr("OpenRouter 返回 HTTP {status_code}", status_code=r2.status_code))
 
     # 2. Generic OpenAI-compatible / OneAPI / NewAPI billing subscription endpoint
     if custom_api_url:
@@ -151,13 +152,13 @@ def fetch_provider_balance(provider: str, api_key: str, custom_api_url: str = ""
                             return {
                                 "supported": True,
                                 "remaining_usd": rem,
-                                "message": f"中转接口剩余: ${rem:.4f} (约 ¥{rem * 7.25:.2f} | 总额度 ${hard_f:.2f})",
+                                "message": tr("中转接口剩余: ${rem:.4f} (约 ¥{rem2:.2f} | 总额度 ${hard_f:.2f})", rem=rem, rem2=rem * 7.25, hard_f=hard_f),
                             }
-                        return {"supported": True, "message": f"中转接口总额度: ${hard_f:.2f}"}
+                        return {"supported": True, "message": tr("中转接口总额度: ${hard_f:.2f}", hard_f=hard_f)}
             except Exception:
                 continue
 
-    return {"supported": False, "message": "当前中转接口未开放标准余额查询（已以本地预算估算为准）"}
+    return {"supported": False, "message": tr("当前中转接口未开放标准余额查询（已以本地预算估算为准）")}
 
 
 class TokenTracker:

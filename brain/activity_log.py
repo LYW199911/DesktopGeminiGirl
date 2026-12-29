@@ -18,6 +18,7 @@ import sys
 import time
 from collections import defaultdict
 from typing import Callable, Dict, List, Optional, Tuple
+from lang import tr
 
 POLL = 2.5                 # seconds between feeds (main.py monitor timer)
 GAP = 60.0                 # a gap up to this long (pet's own window, a blip) does not split a session
@@ -226,9 +227,9 @@ def period_start(period: str, now: Optional[float] = None) -> float:
 def format_duration(secs: float) -> str:
     m = int(secs // 60)
     if m < 1:
-        return "不到 1 分钟"
+        return tr("不到 1 分钟")
     h, m = divmod(m, 60)
-    return f"{h} 小时 {m} 分" if h else f"{m} 分钟"
+    return tr("{h} 小时 {m} 分", h=h, m=m) if h else tr("{m} 分钟", m=m)
 
 
 class ActivityLog:
@@ -447,20 +448,20 @@ class ActivityLog:
         night = sum(hours[h] for h in (23, 0, 1, 2, 3, 4)) / max(1.0, sum(hours))
         early = sum(hours[h] for h in (5, 6, 7, 8)) / max(1.0, sum(hours))
         if night >= 0.25:
-            tags.append(("夜猫子", f"{round(night * 100)}% 的时间在 23 点到 5 点"))
+            tags.append((tr("夜猫子"), tr("{share}% 的时间在 23 点到 5 点", share=round(night * 100))))
         if early >= 0.2:
-            tags.append(("早起型", f"{round(early * 100)}% 的时间在 5 点到 9 点"))
+            tags.append((tr("早起型"), tr("{share}% 的时间在 5 点到 9 点", share=round(early * 100))))
         share = {s: v / total for s, v in st["by_scene"].items()}
         if share.get("video", 0) >= 0.3:
-            tags.append(("爱看视频", f"看视频占 {round(share['video'] * 100)}%"))
+            tags.append((tr("爱看视频"), tr("看视频占 {share}%", share=round(share['video'] * 100))))
         if share.get("game", 0) >= 0.25:
-            tags.append(("游戏玩家", f"打游戏占 {round(share['game'] * 100)}%"))
+            tags.append((tr("游戏玩家"), tr("打游戏占 {share}%", share=round(share['game'] * 100))))
         if share.get("work", 0) >= 0.35:
-            tags.append(("认真干活", f"写代码和工作占 {round(share['work'] * 100)}%"))
+            tags.append((tr("认真干活"), tr("写代码和工作占 {share}%", share=round(share['work'] * 100))))
         if st["video_sources"] and st["video_sources"][0][1] >= 1800:
             src, secs = st["video_sources"][0]
-            tags.append((f"常逛{src}", format_duration(secs)))
-        for scene, fmt in (("game", "最近在玩「{}」"), ("work", "在做「{}」")):
+            tags.append((tr("常逛{src}", src=src), format_duration(secs)))
+        for scene, fmt in (("game", tr("最近在玩「{}」")), ("work", tr("在做「{}」"))):
             if st["top"][scene] and st["top"][scene][0]["secs"] >= 1800:
                 d = st["top"][scene][0]
                 name = d["content"] if len(d["content"]) <= 20 else d["content"][:19] + "…"
@@ -479,16 +480,16 @@ class ActivityLog:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
             return
-        lines = ["# 我的标签", "", f"导出时间：{time.strftime('%Y-%m-%d %H:%M')}，总时长：{format_duration(st['total'])}", ""]
+        lines = [tr("# 我的标签"), "", tr("导出时间：{when}，总时长：{time}", when=time.strftime('%Y-%m-%d %H:%M'), time=format_duration(st['total'])), ""]
         tags = self.local_tags(period)
         if tags:
-            lines += ["## 标签", ""] + [f"- {a}（{b}）" for a, b in tags] + [""]
+            lines += [tr("## 标签"), ""] + [f"- {a}（{b}）" for a, b in tags] + [""]
         for s in SCENES:
             if st["top"][s]:
-                lines += [f"## {SCENE_TITLES[s]}", ""]
+                lines += [f"## {tr(SCENE_TITLES[s])}", ""]
                 lines += [f"- {d['content']}（{d['source']}，{format_duration(d['secs'])}）" for d in st["top"][s]]
                 lines.append("")
         if st["apps"]:
-            lines += ["## 常用软件", ""] + [f"- {d['name']}：{format_duration(d['secs'])}" for d in st["apps"]]
+            lines += [tr("## 常用软件"), ""] + [f"- {d['name']}：{format_duration(d['secs'])}" for d in st["apps"]]
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")

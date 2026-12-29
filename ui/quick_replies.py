@@ -7,6 +7,8 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QFontMetrics
 from PyQt6.QtWidgets import QPushButton, QWidget
 
+from lang import fonts
+
 GAP = 6
 TOP = 5            # space between her line and the first row
 
@@ -30,7 +32,7 @@ class QuickReplyBar(QWidget):
 
     def _font(self, point_size: int) -> QFont:
         f = QFont()
-        f.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
+        f.setFamilies(fonts("PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"))
         f.setPointSize(max(8, min(18, point_size - 1)))
         return f
 

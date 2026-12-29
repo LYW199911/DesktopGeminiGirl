@@ -14,6 +14,7 @@ import time
 from typing import List, NamedTuple, Optional, Tuple
 from urllib.parse import urlsplit
 
+from lang import room
 from .emotions import split_emotion
 from .user_profile import SECRET_ITEM
 
@@ -197,9 +198,10 @@ def read(answer: str, searched: bool) -> Found:
     line = re.sub(r"[\[【][^\]】\n]*[\]】]|[\[\]【】]", "", line)
     line = re.sub(r"https?://\S+|[*_`#]{1,3}|(?m:^\s*[-•]\s+)", "", line)
     line = re.sub(r"\s*\n\s*", " ", line).strip()
-    if len(line) > MAX_CHARS:
-        cut = max(line.rfind(c, 0, MAX_CHARS) for c in "。！？!?；")
-        line = line[:cut + 1] if cut > 40 else line[:MAX_CHARS] + "…"
+    most = room(MAX_CHARS)
+    if len(line) > most:
+        cut = max(line.rfind(c, 0, most) for c in ("。", "！", "？", "!", "?", "；", ". "))
+        line = line[:cut + 1] if cut > 40 else line[:most] + "…"
     links = tuple(dict.fromkeys(_REDIRECT.findall(rest or answer or ""))) if searched else ()
     return Found(f"[{emotion}] {line}" if line else "", searched, links[:3],
                  not searched and bool(asks or line.rstrip("喵~～。！! ").endswith(("?", "？"))),

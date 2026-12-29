@@ -16,6 +16,7 @@ from brain import picture_edit, picture_talk
 from brain.agy_session import NotWanted
 from brain.emotions import split_emotion
 from brain.user_profile import without_secrets
+from lang import tr
 from perception import front_window, private_view
 from ui import click_through, snip
 from ui.live_watch import live_of
@@ -303,15 +304,15 @@ class AskPicture(QObject):
             self._forget.stop()
         else:
             self._forget.start(KEEP_MINUTES * 60000)
-        self._name_it()
+        self.name_entry()
 
-    def _name_it(self):
-        self.c.tray.act_seen.setText(self.seen() or "看她标的图")
+    def name_entry(self):
+        self.c.tray.act_seen.setText(self.seen() or tr("看她标的图"))
         self.c.tray.act_seen.setVisible(self.last is not None)
 
     def seen(self) -> str:
         """The menus' entry for the picture that is kept, "" when there is none."""
-        return "" if self.last is None else "看她改的图" if self.last.edited else "看她标的图"
+        return "" if self.last is None else tr("看她改的图") if self.last.edited else tr("看她标的图")
 
     def takes_reply(self, text: str) -> bool:
         """「看图」 and 「再问一次」 on her bubble, or said to her."""

@@ -1,6 +1,7 @@
 import threading
 from brain.plain_orders import type_order
 from PyQt6.QtCore import QTimer
+from lang import LANGUAGES, info, tr
 from perception import pet_names
 from perception.simplified import simplified
 from perception.window_tracker import get_foreground_window_info
@@ -16,7 +17,8 @@ def recogniser(cfg):
 
 
 def _language(cfg) -> str:
-    return "auto" if cfg.get("asr_language", "zh") == "auto" else "zh"
+    language = cfg.get("asr_language", "zh")
+    return language if language == "auto" or language in LANGUAGES else "zh"
 
 
 def _recogniser(cfg):
@@ -39,7 +41,8 @@ def _recogniser(cfg):
     if not sid or not secret:
         return None
     from perception.tencent_asr import transcribe_pcm
-    return lambda pcm: transcribe_pcm(pcm, sid, secret)
+    engine = LANGUAGES.get(language, info()).tencent            # (it has none that finds out the language itself)
+    return lambda pcm: transcribe_pcm(pcm, sid, secret, engine)
 
 
 class VoiceInputMixin:
@@ -88,7 +91,7 @@ class VoiceInputMixin:
             return
         hk_label = self.config_mgr.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"
         if self._voice_transcribing:
-            self._show_voice_status("喵呜，正在识别刚才的语音，请稍等一下~")
+            self._show_voice_status(tr("喵呜，正在识别刚才的语音，请稍等一下~"))
             return
         picture = getattr(self, "picture", None)
         if picture:
@@ -96,24 +99,24 @@ class VoiceInputMixin:
         asr_provider = self.config_mgr.get("asr_provider", "tencent").strip()
         if asr_provider == "tencent":
             if not self.config_mgr.get("tencent_secret_id", "").strip() or not self.config_mgr.get("tencent_secret_key", "").strip():
-                self._show_voice_status(f"请先在设置中心填写腾讯云 SecretId 和 SecretKey（或切换为 Gemini 原生/本地语音识别），再按 {hk_label} 录音喵~")
+                self._show_voice_status(tr("请先在设置中心填写腾讯云 SecretId 和 SecretKey（或切换为 Gemini 原生/本地语音识别），再按 {hk_label} 录音喵~", hk_label=hk_label))
                 self.show_settings()
                 return
         elif asr_provider == "local_asr":
             from perception import voice_model
             if not voice_model.ready():
-                self._show_voice_status("我的耳朵还没装好，请在设置的「对她说话」里下载语音模型喵~")
+                self._show_voice_status(tr("我的耳朵还没装好，请在设置的「对她说话」里下载语音模型喵~"))
                 self.show_settings()
                 return
         elif asr_provider == "gemini_audio":
             if not self.config_mgr.get("api_key", "").strip():
-                self._show_voice_status("使用 Gemini 原生语音识别需要先配置 Gemini API Key 喵~")
+                self._show_voice_status(tr("使用 Gemini 原生语音识别需要先配置 Gemini API Key 喵~"))
                 self.show_settings()
                 return
 
         make_way = getattr(self, "make_way_for_user", None)     # she stops talking and thinking: the user goes first
         if not (make_way() if make_way else not self._is_analyzing):
-            self._show_voice_status("我正在回复上一条消息，等一下再语音输入吧~")
+            self._show_voice_status(tr("我正在回复上一条消息，等一下再语音输入吧~"))
             return
 
         try:
@@ -141,7 +144,7 @@ class VoiceInputMixin:
             if asr_provider == "local_asr":
                 from perception.local_asr import warm_up
                 warm_up(_language(self.config_mgr))             # ready by the time the user has finished
-            self._show_voice_status(f"正在倾听… 按 {hk_label} 或松开右键即可结束并识别")
+            self._show_voice_status(tr("正在倾听… 按 {hk_label} 或松开右键即可结束并识别", hk_label=hk_label))
             self.logger.info("语音输入开始录音。")
         except Exception as exc:
             self._voice_recording = False
@@ -152,7 +155,7 @@ class VoiceInputMixin:
                 except Exception:
                     pass
                 self._voice_stream = None
-            self._show_voice_status(f"无法启动麦克风录音：{exc}")
+            self._show_voice_status(tr("无法启动麦克风录音：{exc}", exc=exc))
             self.logger.error(f"无法启动麦克风录音: {exc}")
 
     def _finish_voice_recording(self):
@@ -177,17 +180,17 @@ class VoiceInputMixin:
         pcm_data = b"".join(self._voice_chunks)
         self._voice_chunks = []
         if not pcm_data:
-            self._show_voice_status("没有录到语音，请检查麦克风后重试喵~")
+            self._show_voice_status(tr("没有录到语音，请检查麦克风后重试喵~"))
             return
 
         self._voice_transcribing = True
         asr_provider = self.config_mgr.get("asr_provider", "tencent").strip()
         if asr_provider == "gemini_audio":
-            self._show_voice_status("录音结束，正在使用 Gemini 原生听写…")
+            self._show_voice_status(tr("录音结束，正在使用 Gemini 原生听写…"))
         elif asr_provider == "local_asr":
-            self._show_voice_status("录音结束，正在使用本地离线模型识别…")
+            self._show_voice_status(tr("录音结束，正在使用本地离线模型识别…"))
         else:
-            self._show_voice_status("录音结束，正在连接腾讯云识别…")
+            self._show_voice_status(tr("录音结束，正在连接腾讯云识别…"))
 
         hear = recogniser(self.config_mgr)
 
@@ -195,7 +198,7 @@ class VoiceInputMixin:
             try:
                 text = hear(pcm_data) if hear else ""
                 if not text:
-                    self.voice_result_ready.emit(False, "没有听清你说了什么，再试一次吧~")
+                    self.voice_result_ready.emit(False, tr("没有听清你说了什么，再试一次吧~"))
                 else:
                     self.voice_result_ready.emit(True, text)
             except Exception as exc:
@@ -207,7 +210,7 @@ class VoiceInputMixin:
         self._voice_transcribing = False
         if not success:
             self._voice_context = None
-            self._show_voice_status(f"语音识别失败：{text}")
+            self._show_voice_status(tr("语音识别失败：{text}", text=text))
             self.logger.error(f"语音识别失败: {text}")
             return
 
@@ -218,7 +221,7 @@ class VoiceInputMixin:
         picture = getattr(self, "picture", None)
         if picture and picture.heard(text):
             return
-        self._show_voice_status(f"听到啦：{text}")
+        self._show_voice_status(tr("听到啦：{text}", text=text))
         self.handle_user_reply(text, context)
 
     def _cleanup_voice_input(self):

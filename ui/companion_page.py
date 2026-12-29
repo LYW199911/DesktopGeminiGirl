@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QLabel
 
 from brain.reminders import DEFAULT_MINUTES, clock, minutes
 from config_manager import DEFAULT_CONFIG
+from lang import later, tr
 from .settings_kit import Card, Combo, Switch, button, page
 
 EVERY = (15, 20, 30, 40, 50, 60, 90, 120, 180)
@@ -30,9 +31,9 @@ class CompanionPage:
         self.widget, lay = page(title)
         self.controls = {}
         c = Card("提醒")
-        for kind, name, hint in (("water", "喝水", ""), ("sit", "坐太久", "只算坐在电脑前的时间，离开 5 分钟以上就重新算。"),
-                                 ("eyes", "歇歇眼睛", "")):
-            every = Combo(*((f"每 {n} 分钟", n) for n in EVERY))
+        for kind, name, hint in (("water", later("喝水"), ""), ("sit", later("坐太久"), later("只算坐在电脑前的时间，离开 5 分钟以上就重新算。")),
+                                 ("eyes", later("歇歇眼睛"), "")):
+            every = Combo(*((tr("每 {n} 分钟", n=n), n) for n in EVERY))
             self._add(f"remind_{kind}_minutes", every)
             c.row(name, every, self._add(f"remind_{kind}", Switch()), hint=hint)
         at = self._add("remind_sleep_at", Combo(*((t, t) for t in BEDTIMES)))
@@ -41,9 +42,9 @@ class CompanionPage:
         self._add("remind_quiet_to", Combo(*((t, t) for t in QUIET_TO)))
         self.controls["remind_quiet_from"].currentIndexChanged.connect(self._fit)
         self._add("agent_watch_enabled", Switch()).toggled.connect(self._fit)
-        c.row("安静时段", self.controls["remind_quiet_from"], QLabel("到"), self.controls["remind_quiet_to"],
+        c.row("安静时段", self.controls["remind_quiet_from"], QLabel(tr("到")), self.controls["remind_quiet_to"],
               hint="这段时间里只提醒睡觉。")
-        c.row("定时提醒", QLabel("直接跟她说"), hint="打字或语音都行：「20分钟后叫我关火」「每天早上8点提醒我吃药」「有哪些提醒」「取消提醒」。")
+        c.row("定时提醒", QLabel(tr("直接跟她说")), hint="打字或语音都行：「20分钟后叫我关火」「每天早上8点提醒我吃药」「有哪些提醒」「取消提醒」。")
         c.note("玩游戏、全屏看视频或者不在电脑前时，她会等你忙完再说；你自己定的时间会准点叫。提醒不用 AI，不花额度。")
         lay.addWidget(c)
 
@@ -76,7 +77,7 @@ class CompanionPage:
     def load(self, cfg):
         for kind in DEFAULT_MINUTES:
             n = minutes(cfg.get, kind)
-            _choose(self.controls[f"remind_{kind}_minutes"], n, f"每 {n} 分钟")
+            _choose(self.controls[f"remind_{kind}_minutes"], n, tr("每 {n} 分钟", n=n))
         for key, usual in (("remind_sleep_at", "23:30"), ("remind_quiet_from", "23:00"), ("remind_quiet_to", "08:00")):
             value = str(cfg.get(key, usual) or "")
             if clock(value) is None:

@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Tuple
 
 from app_paths import MEMORY_FILE
 from config_manager import ConfigManager
+from lang import room
 from .activity_log import clean_title, is_private, process_stem
 from .relationship import canonical
 from .user_profile import clean_items, may_keep
@@ -179,7 +180,7 @@ class LongMemory:
         """The note, or None if nothing is new. A new value keeps the ones before it."""
         now = time.time() if now is None else now
         topic, item, text = (_tidy(x)[:n]
-                             for x, n in ((topic, 24), (item, 12), (text, MAX_SEEN)))
+                             for x, n in ((topic, room(24)), (item, room(12)), (text, room(MAX_SEEN))))
         if not (topic and item and text) or not clean_items([f"{topic} {item} {text}"]) \
                 or not may_keep(f"{topic} {item} {text}"):
             return None
@@ -201,7 +202,7 @@ class LongMemory:
     def add(self, text: str, due: str = "", now: Optional[float] = None, kind: str = "user") -> Optional[Dict]:
         """The stored note, or None if it is empty, private or already known."""
         now = time.time() if now is None else now
-        text = _tidy(text)[:MAX_LEN]
+        text = _tidy(text)[:room(MAX_LEN)]
         if len(text) < 3 or not may_keep(text, self.everything()):
             return None
         day = _day(due)

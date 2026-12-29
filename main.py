@@ -33,6 +33,7 @@ from PyQt6.QtGui import QGuiApplication
 
 from app_paths import BASE_DIR, ASSETS_DIR, ICON_PATH, USER_DATA_DIR
 from config_manager import ConfigManager
+from lang import first_start, info, joined, tr
 from log_manager import get_log_manager
 from brain.gemini_client import GeminiCritiqueEngine
 from brain.rate_limiter import CritiqueRateLimiter
@@ -233,10 +234,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.idle_think_timer.timeout.connect(self._maybe_idle_think)
         self.idle_think_timer.start(30000)
 
-        # What Antigravity has kept is deleted every half hour, if the user wants that (config: cache_autoclear)
-        self._cache_cleared = 0.0
+        # Once a day: what Antigravity kept of the days before goes to the folder the user picked (config: cache_dir)
+        self._cache_day = None
         self.cache_timer = QTimer(self)
-        self.cache_timer.timeout.connect(self._clear_cache)
+        self.cache_timer.timeout.connect(self._move_cache)
         self.cache_timer.start(300000)
 
         # Startup Log & Greet
@@ -247,7 +248,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}, 模式: {mode_label}, 已加载 {mem_count} 条前情记忆) 双击托盘图标或右键桌宠可打开设置中心。")
         else:
             self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}, 模式: {mode_label}) 双击托盘图标或右键桌宠可打开设置中心。")
-        QTimer.singleShot(1000, lambda: self.critique_ready.emit(f"{pet_name}已就位喵~"))      # (read aloud: short)
+        QTimer.singleShot(1000, lambda: self.critique_ready.emit(tr("{pet_name}已就位喵~", pet_name=pet_name)))      # (read aloud: short)
 
         # Startup flow: check update first (priority), otherwise show QQ group popup if enabled
         if "--auto-close" not in sys.argv:
@@ -267,8 +268,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
             QTimer.singleShot(60000, self._announce_activity_log)
             return
         self.config_mgr.save({"activity_intro_shown": True})
-        self.critique_ready.emit("[curious] 新功能喵！本喵可以帮你记下爱看什么、玩了多久，整理成你的专属标签。"
-                                 "默认是关着的，数据只存在你电脑上，想试试就去设置中心「我的标签」打开~")
+        self.critique_ready.emit(tr("[curious] 新功能喵！本喵可以帮你记下爱看什么、玩了多久，整理成你的专属标签。"
+                                 "默认是关着的，数据只存在你电脑上，想试试就去设置中心「我的标签」打开~"))
 
     def _bind_pet_signals(self, pet):
         companion.attach(self, pet)
@@ -311,7 +312,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if action == "restore_windows":
             from perception.window_interaction import restore_moved_windows
             cnt = restore_moved_windows()
-            msg = f"已帮你把 {cnt} 个被移动的窗口放回原位喵~" if cnt > 0 else "目前没有需要恢复原位的窗口喵~"
+            msg = tr("已帮你把 {cnt} 个被移动的窗口放回原位喵~", cnt=cnt) if cnt > 0 else tr("目前没有需要恢复原位的窗口喵~")
             self.logger.info(f"[DevAgent] {msg}")
             self.critique_ready.emit(f"[relieved] {msg}")
         elif action == "abort_all":
@@ -322,10 +323,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.pointer_overlay.clear()
             if hasattr(self.pet, "abort_dev_actions"):
                 self.pet.abort_dev_actions()
-            self.critique_ready.emit("[relieved] 已紧急停止所有 Dev 互动动作喵！")
+            self.critique_ready.emit(tr("[relieved] 已紧急停止所有 Dev 互动动作喵！"))
         elif action == "resume":
             self.desktop_actor.resume()
-            self.critique_ready.emit("[happy] 好耶，本喵又可以动手啦，不过还是会先问你的喵~")
+            self.critique_ready.emit(tr("[happy] 好耶，本喵又可以动手啦，不过还是会先问你的喵~"))
 
     @staticmethod
     def _to_logical(x: float, y: float) -> QPoint:
@@ -799,9 +800,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
                         except Exception:
                             pass
                         if summary:
-                            msg = f"[HAPPY] 发现新版本 {new_tag}！{summary} 有问题欢迎加 QQ 群 1135775083 反馈哦~"
+                            msg = tr("[HAPPY] 发现新版本 {new_tag}！{summary} 有问题欢迎加 QQ 群 1135775083 反馈哦~", new_tag=new_tag, summary=summary)
                         else:
-                            msg = f"[HAPPY] 发现新版本 {new_tag} 啦！快去托盘或设置中心更新吧，有问题欢迎加 QQ 群 1135775083 反馈~"
+                            msg = tr("[HAPPY] 发现新版本 {new_tag} 啦！快去托盘或设置中心更新吧，有问题欢迎加 QQ 群 1135775083 反馈~", new_tag=new_tag)
                         self.critique_ready.emit(msg)
                     threading.Thread(target=summarize_and_notify, daemon=True).start()
                 elif self.config_mgr.get("show_qq_group_popup", True):
@@ -829,13 +830,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.pet.bubble.apply_style_settings(bubble_scale=bubble_scale, bubble_font_size=bubble_font_size)
         if self.config_mgr.get("enable_bubble", True) and self.config_mgr.get("enable_pet_sprite", True):
             self.pet.show_critique(
-                f"实时预览：立绘 {height}px · 泡泡 {bubble_scale}% · 字体 {bubble_font_size}pt喵~",
+                tr("实时预览：立绘 {height}px · 泡泡 {bubble_scale}% · 字体 {bubble_font_size}pt喵~", height=height, bubble_scale=bubble_scale, bubble_font_size=bubble_font_size),
                 duration_ms=5000,
             )
 
     def reload_settings(self):
         self.config_mgr.load()
         cfg = self.config_mgr.config
+        self.tray.write_labels()                # (the language may have changed)
+        self.picture.name_entry()
+        self.pet.interaction_dialog.write_labels()
         self.auto_mode = cfg.get("auto_mode", True)
         self.rate_limiter.cooldown_seconds = float(cfg.get("cooldown_seconds", 45))
         self.rate_limiter.adaptive = bool(cfg.get("smart_talk_enabled", True))
@@ -1116,10 +1120,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 if text and str(text).strip():
                     self.answer_ready.emit(seq, str(text))
                 else:
-                    self.answer_ready.emit(seq, "[relieved] 喵呜，这次没组织好语言，等会儿再看你喵~")
+                    self.answer_ready.emit(seq, tr("[relieved] 喵呜，这次没组织好语言，等会儿再看你喵~"))
             except Exception as e:
                 self.logger.error(f"分析出错: {e}")
-                self.answer_ready.emit(seq, "[shocked] 喵呜，网络开小差了喵…")
+                self.answer_ready.emit(seq, tr("[shocked] 喵呜，网络开小差了喵…"))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1361,12 +1365,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
                 if text and str(text).strip():
                     self.answer_ready.emit(seq, str(text))
                 else:
-                    self.answer_ready.emit(seq, "[relieved] 喵呜，刚才没听清，再说一次吧~")
+                    self.answer_ready.emit(seq, tr("[relieved] 喵呜，刚才没听清，再说一次吧~"))
                 if web:                             # the rest goes on behind the talk
                     web.goes_on(user_comment, str(text or ""), info, seq)
             except Exception as e:
                 self.logger.error(f"互动出错: {e}")
-                self.answer_ready.emit(seq, "[shocked] 喵呜，网络开小差了，刚才没回上你喵…")
+                self.answer_ready.emit(seq, tr("[shocked] 喵呜，网络开小差了，刚才没回上你喵…"))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1396,7 +1400,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if not self._is_analyzing:              # (else this is something in between, and she goes on thinking)
             self._analyze_watchdog.stop()
             self._set_pet_thinking(False)
-        emotion, clean_text = split_emotion(raw_text)
+        emotion, clean_text = split_emotion(tr(raw_text))
         clean_text, replies = parse_replies(clean_text)
         clean_text, other = pet_duo.split(clean_text)
         clean_text, intent = parse_intent(clean_text)
@@ -1415,7 +1419,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if clean_text:
             self.logger.critique(f"[{emotion.upper()}] {clean_text}")
             # Kept on her face about as long as the line takes to read; speech, once it starts, sets the end
-            self.pet.set_emotion(emotion, max(8000 if self.speaker.enabled else 4000, 2500 + 130 * len(clean_text)))
+            self.pet.set_emotion(emotion, max(8000 if self.speaker.enabled else 4000, 2500 + int(130 * len(clean_text) / info().room)))
         self._apply_intent(intent)
         if not clean_text:
             return
@@ -1428,7 +1432,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         base_sec = float(self.config_mgr.get("bubble_duration", 8))
         base_ms = max(4000, int(base_sec * 1000))
         tts_active = self.speaker.enabled
-        initial_duration = max(base_ms + 10000, 18000) if tts_active else max(base_ms, 6000 + len(clean_text) * 70)
+        initial_duration = max(base_ms + 10000, 18000) if tts_active else max(base_ms, 6000 + int(len(clean_text) * 70 / info().room))
 
         if buttons:
             replies, initial_duration = list(buttons), max(initial_duration, companion.Companion.BUTTONS_MS)
@@ -1568,7 +1572,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         wanted, self._idle_thinking = self._idle_thinking, False       # not after the user has said something
         if not wanted or not raw_text.strip() or self._is_sleeping or self._is_analyzing or companion.keeps_quiet(self):
             return
-        if raw_text.startswith("[relieved] 喵呜"):
+        if is_failure(raw_text):
             return                                  # an error/busy line, not her own idea
         self._intent_region = None                  # no screenshot this time: ignore any look
         clean, intent = parse_intent(desktop_want.strip_tags(parse_replies(split_emotion(raw_text)[1])[0]))
@@ -1583,12 +1587,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     def toggle_tts(self):
         status = self.speaker.toggle()
-        msg = "语音播报已开启喵~" if status else "语音播报已静音喵！"
+        msg = tr("语音播报已开启喵~") if status else tr("语音播报已静音喵！")
         self.critique_ready.emit(msg)
 
     def toggle_auto(self):
         self.auto_mode = not self.auto_mode
-        msg = "自动感知已开启喵！" if self.auto_mode else "自动感知已休眠（按 Ctrl+F9 手动唤醒）！"
+        msg = tr("自动感知已开启喵！") if self.auto_mode else tr("自动感知已休眠（按 Ctrl+F9 手动唤醒）！")
         self.critique_ready.emit(msg)
 
     def toggle_move_lock(self):
@@ -1599,10 +1603,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._sync_move_lock()
         self.settings_win.sync_move_settings()
         if moving:
-            names = [n for n, on in zip(("漫步", "飞行"), self._move_settings) if on]
-            msg = f"已恢复移动喵~ 现在开着：{'、'.join(names)}"
+            names = [n for n, on in zip((tr("漫步"), tr("飞行")), self._move_settings) if on]
+            msg = tr("已恢复移动喵~ 现在开着：{names}", names=joined(names))
         else:
-            msg = "已禁止移动，先乖乖站在这里喵~"
+            msg = tr("已禁止移动，先乖乖站在这里喵~")
         self.logger.info(msg)
         self.critique_ready.emit(msg)
 
@@ -1651,7 +1655,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.tray.set_sleep_state(False)
             self.logger.info("已退出睡眠模式，哈Gemi 恢复运行。")
             if self.config_mgr.get("enable_pet_sprite", True):
-                self.critique_ready.emit("[HAPPY] 呼~ 睡醒啦，我回来陪你喵！")
+                self.critique_ready.emit(tr("[HAPPY] 呼~ 睡醒啦，我回来陪你喵！"))
 
     # ---- Stepping back while a full-screen game is in front ----
     _game_hwnd = 0                # the game she has stepped back for
@@ -1666,7 +1670,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.config_mgr.save({"fullscreen_step_back": on})
         self._game_shown = 0
         self.logger.info("全屏游戏时退到后台：" + ("开（不显示立绘和气泡，其他照常）" if on else "关"))
-        self.pet.show_critique("好喵，你全屏打游戏时本喵就退到后台，退出全屏再回来~" if on else "那本喵就一直待在你前面喵~", duration_ms=5000)
+        self.pet.show_critique(tr("好喵，你全屏打游戏时本喵就退到后台，退出全屏再回来~") if on else tr("那本喵就一直待在你前面喵~"), duration_ms=5000)
 
     _click_through = False        # not kept: after a start she can always be clicked
 
@@ -1675,14 +1679,14 @@ class DesktopPetController(QObject, VoiceInputMixin):
         click_through.apply(self.pet, on)
         self.tray.act_through.setChecked(on)
         self.logger.info("鼠标穿透：" + ("开（在右下角托盘图标的右键菜单里关）" if on else "关"))
-        self.pet.show_critique("好喵，现在点本喵会点到后面的东西。想恢复的话，右键右下角的托盘图标，再点一次「鼠标穿透」~" if on
-                               else "本喵又能被摸到啦喵~", duration_ms=9000 if on else 4000)
+        self.pet.show_critique(tr("好喵，现在点本喵会点到后面的东西。想恢复的话，右键右下角的托盘图标，再点一次「鼠标穿透」~") if on
+                               else tr("本喵又能被摸到啦喵~"), duration_ms=9000 if on else 4000)
 
-    def _clear_cache(self):
-        if (self.config_mgr.get("cache_autoclear", False) and not self._game_hwnd and not self._is_analyzing
-                and time.time() - self._cache_cleared > 1800):
-            self._cache_cleared = time.time()
-            agy_cache.clear_quietly(self.engine.antigravity_helper._agy_bin, self.logger)
+    def _move_cache(self):
+        today = time.strftime("%Y-%m-%d")
+        if self._cache_day != today and self.config_mgr.get("cache_dir", "") and not self._game_hwnd:
+            self._cache_day = today
+            agy_cache.move_older(self.engine.antigravity_helper._agy_bin, self.config_mgr.get("cache_dir", ""), self.logger)
 
     def _watch_fullscreen_game(self):
         if getattr(self, "picture", None) and self.picture.busy or not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
@@ -1783,6 +1787,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
 
     cfg_mgr = ConfigManager()
+    first_start(cfg_mgr)
     pet_mode = _resolve_initial_pet_mode(cfg_mgr)
 
     pet = create_pet_widget(pet_mode, cfg_mgr)

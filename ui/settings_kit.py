@@ -1,4 +1,7 @@
-"""The look of the settings center: cards made of rows, with the control column at the same place on every page."""
+"""The look of the settings center: cards made of rows, with the control column at the same place on every page.
+
+Titles, hints, buttons and entries given to these functions are shown in the language in use (lang.tr); only a sentence with
+values in it has to go through tr() before."""
 from __future__ import annotations
 
 import ctypes
@@ -9,6 +12,8 @@ from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea,
                              QSizePolicy, QSlider, QVBoxLayout, QWidget)
+
+from lang import original, tr
 
 PAGE_W = 780            # the page keeps this width in a wider window
 CONTROL_W = 390         # the right-hand column, where every control ends at the same line
@@ -124,7 +129,7 @@ class Switch(QCheckBox):
     W, H = 40, 22
 
     def __init__(self, text: str = "", parent=None):
-        super().__init__(text, parent)
+        super().__init__(tr(text), parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
@@ -173,6 +178,9 @@ class Combo(QComboBox):
         for text, data in items:
             self.addItem(text, data)
 
+    def addItem(self, text: str, data=None):
+        super().addItem(tr(text), data)
+
     def paintEvent(self, e):
         super().paintEvent(e)
         p = QPainter(self)
@@ -185,20 +193,20 @@ class Combo(QComboBox):
 
 
 def button(text: str, slot: Callable = None, tip: str = "", main: bool = False) -> QPushButton:
-    b = QPushButton(text)
+    b = QPushButton(tr(text))
     if not main:
         b.setObjectName("SecondaryBtn")
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     if tip:
-        b.setToolTip(tip)
+        b.setToolTip(tr(tip))
     if slot:
         b.clicked.connect(lambda _checked=False: slot())
     return b
 
 
 def hint_label(text: str = "", color: str = "") -> QLabel:
-    lbl = QLabel(text)
+    lbl = QLabel(tr(text))
     lbl.setObjectName("Hint")
     lbl.setWordWrap(True)
     if color:
@@ -218,7 +226,7 @@ class Row(QWidget):
         self.setMinimumHeight(54)
         left = QVBoxLayout()
         left.setSpacing(3)
-        self.label = QLabel(title)
+        self.label = QLabel(tr(title))
         self.hint = hint_label(hint)
         if not hint:
             self.hint.hide()        # (never show it here: without a parent yet, it would pop up as a window)
@@ -242,7 +250,7 @@ class Row(QWidget):
         lay.addWidget(right, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def set_hint(self, text: str, color: str = ""):
-        self.hint.setText(text)
+        self.hint.setText(tr(text))
         self.hint.setStyleSheet(f"color: {color};" if color else "")
         self.hint.setVisible(bool(text))
 
@@ -264,7 +272,7 @@ class Card(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(8)
-        lbl = QLabel(title)
+        lbl = QLabel(tr(title))
         lbl.setObjectName("CardTitle")
         outer.addWidget(lbl)
         frame = QFrame()
@@ -289,7 +297,7 @@ class Card(QWidget):
         s.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         value = QLabel(show(s.value()))
         value.setObjectName("Value")
-        value.setFixedWidth(52)
+        value.setFixedWidth(52 if original() else 64)
         value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         s.valueChanged.connect(lambda v: value.setText(show(v)))
         return s, self.row(title, s, value, *after, hint=hint)
@@ -332,7 +340,7 @@ def page(title: str):
     lay = QVBoxLayout(column)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(20)
-    head = QLabel(title)
+    head = QLabel(tr(title))
     head.setObjectName("PageTitle")
     lay.addWidget(head)
     return outside, lay

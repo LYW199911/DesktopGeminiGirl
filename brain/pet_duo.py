@@ -10,6 +10,7 @@ import re
 import time
 from typing import List, NamedTuple, Optional, Tuple
 
+from lang import room, tr
 from .emotions import EMOTIONS, known, split_emotion
 from .prompts import PERSONA_GUIDES
 
@@ -74,7 +75,7 @@ _LEFT = re.compile(r"[\[【]\s*(?:BUDDY|BACK)\b[^\]】]*(?:[\]】]|$)", re.I)   
 
 def _line(text: str) -> str:
     text = re.sub(r"[\[【{][^\]】}]*[\]】}]|[{}\[\]【】]", "", text or "")
-    return re.sub(r"\s+", " ", text).strip(" \t\"“”「」|｜")[:MAX_LINE]
+    return re.sub(r"\s+", " ", text).strip(" \t\"“”「」|｜")[:room(MAX_LINE)]
 
 
 def _feeling(text: str) -> Tuple[str, str]:
@@ -246,7 +247,7 @@ class Partner:
 
     @property
     def b(self) -> str:
-        return str(self.cfg.get("second_pet_name", "") or "").strip() or NAME
+        return str(self.cfg.get("second_pet_name", "") or "").strip() or tr(NAME)
 
     @property
     def talk(self) -> Talk:

@@ -4,6 +4,7 @@ import wave
 import base64
 import threading
 
+from lang import LANGUAGES, tr
 from perception import voice_model
 
 
@@ -36,7 +37,7 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
     Zero extra local models or third-party ASR keys required.
     """
     if not api_key:
-        raise RuntimeError("使用 Gemini 原生语音识别需要先配置 Gemini API Key。")
+        raise RuntimeError(tr("使用 Gemini 原生语音识别需要先配置 Gemini API Key。"))
 
     if not _spoken(pcm_data):          # asked to write down silence, Gemini makes something up
         return ""
@@ -67,7 +68,7 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
                 },
                 {
                     "text": "请准确听写这段音频中的人声内容，只输出识别出的纯文本，不要添加任何标点以外的解释或前缀。如果听不清或没有声音，请输出空字符串。"
-                            + ("中文一律写成简体。" if language == "zh" else "")
+                            + ("中文一律写成简体。" if language == "zh" else "" if language == "auto" else f"说的是{LANGUAGES[language].prompt}，照原话写，不要翻译。")
                 }
             ]
         }]
@@ -82,7 +83,7 @@ def transcribe_pcm_gemini_audio(pcm_data: bytes, api_key: str, model: str = "gem
         if resp.status_code != 404:
             break
     if resp.status_code != 200:
-        raise RuntimeError(f"Gemini 语音识别请求失败 ({resp.status_code}): {resp.text[:160]}")
+        raise RuntimeError(tr("Gemini 语音识别请求失败 ({status_code}): {x}", status_code=resp.status_code, x=resp.text[:160]))
 
     data = resp.json()
     candidates = data.get("candidates", [])
@@ -120,7 +121,7 @@ def warm_up(language: str = "zh") -> None:
     def load():
         try:
             if voice_model.ready():
-                _model("zh" if language == "zh" else "auto")
+                _model(language)
                 _spoken(bytes(2 * 512))
         except Exception as e:                  # transcribe_pcm_local tries again and says what is wrong
             print(f"[LocalASR] not loaded ahead: {type(e).__name__}: {e}", flush=True)
@@ -135,13 +136,13 @@ def transcribe_pcm_local(pcm_data: bytes, language: str = "zh") -> str:
         import sherpa_onnx  # type: ignore  # noqa: F401
     except ImportError:
         raise RuntimeError(
-            "本机识别缺少语音库。\n"
+            tr("本机识别缺少语音库。\n"
             "请运行: pip install sherpa-onnx onnxruntime\n"
-            "或者在设置里把语音识别换成「Gemini 听写」。"
+            "或者在设置里把语音识别换成「Gemini 听写」。")
         )
     if not voice_model.ready():
-        raise RuntimeError("还没下载语音模型，请在设置的「对她说话」里点「下载」。")
-    model, pcm_data = _model("zh" if language == "zh" else "auto"), _spoken(pcm_data)
+        raise RuntimeError(tr("还没下载语音模型，请在设置的「对她说话」里点「下载」。"))
+    model, pcm_data = _model(language), _spoken(pcm_data)
     if not pcm_data:                            # it writes 我 for silence
         return ""
     stream = model.create_stream()

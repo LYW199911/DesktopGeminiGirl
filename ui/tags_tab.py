@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel,
                              QLineEdit, QMessageBox, QPushButton, QSizePolicy, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from lang import joined, original, tr
 from .settings_kit import Card, Combo, Switch, page
 from brain.activity_log import SCENE_TITLES, SCENES, ActivityLog, format_duration
 
@@ -86,7 +87,7 @@ class TagsTab(QWidget):
         self.combo_keep.currentIndexChanged.connect(self._on_keep)
         box.row("明细保留", self.combo_keep)
         self.input_block = QLineEdit()
-        self.input_block.setPlaceholderText("用逗号分开，例如 微信, 工作报告")
+        self.input_block.setPlaceholderText(tr("用逗号分开，例如 微信, 工作报告"))
         self.input_block.editingFinished.connect(self._on_block)
         box.row("不记录这些窗口", self.input_block, hint="标题或软件名里有这些词就跳过。")
         lay.addWidget(box)
@@ -100,7 +101,7 @@ class TagsTab(QWidget):
             self.combo_period.addItem(text, key)
         self.combo_period.setCurrentIndex(1)
         self.combo_period.currentIndexChanged.connect(self.refresh)
-        self.combo_period.setFixedWidth(100)
+        self.combo_period.setFixedWidth(100 if original() else 130)
         self.lbl_total = QLabel()
         row.addWidget(self.lbl_total)
         row.addStretch()
@@ -111,7 +112,7 @@ class TagsTab(QWidget):
         self.chips_lay.setContentsMargins(0, 4, 0, 4)
         self.chips_lay.setSpacing(6)
         v.addWidget(self.chips)
-        lbl = QLabel("标签由本地统计得出，不使用 AI。以后会加入由 AI 整理的兴趣标签。")
+        lbl = QLabel(tr("标签由本地统计得出，不使用 AI。以后会加入由 AI 整理的兴趣标签。"))
         lbl.setStyleSheet(HINT)
         v.addWidget(lbl)
         box.wide(v)
@@ -122,7 +123,7 @@ class TagsTab(QWidget):
         v = QVBoxLayout()
         self.tree = QTreeWidget()
         self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels(["内容", "来源", "时长", "次数"])
+        self.tree.setHeaderLabels([tr("内容"), tr("来源"), tr("时长"), tr("次数")])
         self.tree.setMinimumHeight(300)
         self.tree.setColumnWidth(0, 330)
         self.tree.setColumnWidth(1, 110)
@@ -130,10 +131,10 @@ class TagsTab(QWidget):
         self.tree.itemSelectionChanged.connect(self._on_select)
         v.addWidget(self.tree)
         row = QHBoxLayout()
-        self.btn_delete = QPushButton("删除这条")
+        self.btn_delete = QPushButton(tr("删除这条"))
         self.btn_delete.setObjectName("SecondaryBtn")
         self.btn_delete.clicked.connect(self._delete_selected)
-        self.btn_never = QPushButton("删除并以后不记录")
+        self.btn_never = QPushButton(tr("删除并以后不记录"))
         self.btn_never.setObjectName("SecondaryBtn")
         self.btn_never.clicked.connect(lambda: self._delete_selected(block=True))
         row.addWidget(self.btn_delete)
@@ -152,7 +153,7 @@ class TagsTab(QWidget):
         v = QVBoxLayout()
         self.chart = HourChart()
         v.addWidget(self.chart)
-        lbl = QLabel("紫色是 23 点到 5 点。")
+        lbl = QLabel(tr("紫色是 23 点到 5 点。"))
         lbl.setStyleSheet(HINT)
         v.addWidget(lbl)
         box.wide(v)
@@ -160,8 +161,8 @@ class TagsTab(QWidget):
 
         # -------- data
         row = QHBoxLayout()
-        for text, fn, secondary in (("刷新", self.refresh, True), ("导出…", self._export, True),
-                                    ("打开数据文件夹", self._open_folder, True), ("清空全部记录", self._clear, True)):
+        for text, fn, secondary in ((tr("刷新"), self.refresh, True), (tr("导出…"), self._export, True),
+                                    (tr("打开数据文件夹"), self._open_folder, True), (tr("清空全部记录"), self._clear, True)):
             b = QPushButton(text)
             if secondary:
                 b.setObjectName("SecondaryBtn")
@@ -183,9 +184,13 @@ class TagsTab(QWidget):
         days = int(self.config_mgr.get("activity_retention_days", 90) or 0)
         idx = next((i for i, (_t, d) in enumerate(RETENTION) if d == days), 1)
         self.combo_keep.setCurrentIndex(idx)
-        self.input_block.setText("，".join(self.log.blocklist()))
+        self.input_block.setText(self._listed(self.log.blocklist()))
         self._loading = False
         self._update_state()
+
+    @staticmethod
+    def _listed(words) -> str:
+        return ("，" if original() else ", ").join(words)
 
     def _save(self, **kw):
         self.config_mgr.save(kw)
@@ -193,18 +198,18 @@ class TagsTab(QWidget):
 
     def _update_state(self):
         if not self.config_mgr.get("enable_persistent_memory", True):
-            text = "「说话与互动」里的「记住聊过的事」关着，所以现在不会记录。"
+            text = tr("「说话与互动」里的「记住聊过的事」关着，所以现在不会记录。")
         elif self.config_mgr.get("activity_log_enabled", False):
-            text = "正在记录，只保存在这台电脑上。"
+            text = tr("正在记录，只保存在这台电脑上。")
         else:
-            text = "没有在记录。下面显示的是以前记下的内容（如果有）。"
+            text = tr("没有在记录。下面显示的是以前记下的内容（如果有）。")
         self.lbl_state.setText(text)
 
     def _on_enabled(self, on: bool):
         if self._loading:
             return
         if on:
-            ret = QMessageBox.question(self, "打开「我的标签」", CONSENT,
+            ret = QMessageBox.question(self, tr("打开「我的标签」"), tr(CONSENT),
                                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                        QMessageBox.StandardButton.No)
             if ret != QMessageBox.StandardButton.Yes:
@@ -235,9 +240,9 @@ class TagsTab(QWidget):
             tags = self.log.local_tags(period)
             hours = self.log.hourly(period)
         except Exception as e:
-            self.lbl_total.setText(f"读取失败：{e}")
+            self.lbl_total.setText(tr("读取失败：{e}", e=e))
             return
-        self.lbl_total.setText(f"共 {format_duration(st['total'])}" if st["total"] else "")
+        self.lbl_total.setText(tr("共 {time}", time=format_duration(st["total"])) if st["total"] else "")
         while self.chips_lay.count():
             w = self.chips_lay.takeAt(0).widget()
             if w:
@@ -249,8 +254,8 @@ class TagsTab(QWidget):
                 chip.setToolTip(why)
                 self.chips_lay.addWidget(chip)
         else:
-            hint = QLabel("记满 1 小时后会出现标签。" if self.config_mgr.get("activity_log_enabled", False)
-                          else "打开上面的记录开关，用一段时间后这里会出现你的标签。")
+            hint = QLabel(tr("记满 1 小时后会出现标签。") if self.config_mgr.get("activity_log_enabled", False)
+                          else tr("打开上面的记录开关，用一段时间后这里会出现你的标签。"))
             hint.setStyleSheet(HINT)
             self.chips_lay.addWidget(hint)
         self.chips_lay.addStretch()
@@ -260,7 +265,7 @@ class TagsTab(QWidget):
             items = st["top"].get(scene) or []
             if not items:
                 continue
-            head = QTreeWidgetItem([f"{SCENE_TITLES[scene]}（{len(items)}）", "", format_duration(st["by_scene"][scene]), ""])
+            head = QTreeWidgetItem([f"{tr(SCENE_TITLES[scene])} ({len(items)})", "", format_duration(st["by_scene"][scene]), ""])
             f = head.font(0)
             f.setBold(True)
             head.setFont(0, f)
@@ -272,9 +277,9 @@ class TagsTab(QWidget):
                 head.addChild(it)
             head.setExpanded(True)
         if not self.tree.topLevelItemCount():
-            self.tree.addTopLevelItem(QTreeWidgetItem(["还没有记录", "", "", ""]))
-        apps = "、".join(f"{a['name']} {format_duration(a['secs'])}" for a in st["apps"][:8])
-        self.lbl_apps.setText(f"常用软件：{apps}" if apps else "")
+            self.tree.addTopLevelItem(QTreeWidgetItem([tr("还没有记录"), "", "", ""]))
+        apps = joined(f"{a['name']} {format_duration(a['secs'])}" for a in st["apps"][:8])
+        self.lbl_apps.setText(tr("常用软件：{apps}", apps=apps) if apps else "")
         self.chart.set_values(hours)
         self._on_select()
 
@@ -295,7 +300,7 @@ class TagsTab(QWidget):
         try:
             self.log.delete_item(scene, source, content)
         except Exception as e:                  # an exception escaping a Qt slot would abort the whole app
-            QMessageBox.warning(self, "删除失败", str(e))
+            QMessageBox.warning(self, tr("删除失败"), str(e))
             return
         if block:
             words = self.log.blocklist()
@@ -303,20 +308,20 @@ class TagsTab(QWidget):
                 words.append(content)
                 self._save(activity_blocklist=words)
                 self._loading = True
-                self.input_block.setText("，".join(words))
+                self.input_block.setText(self._listed(words))
                 self._loading = False
         self.refresh()
 
     def _export(self):
-        path, _f = QFileDialog.getSaveFileName(self, "导出我的标签", os.path.expanduser("~/我的标签.md"),
+        path, _f = QFileDialog.getSaveFileName(self, tr("导出我的标签"), os.path.join(os.path.expanduser("~"), tr("我的标签.md")),
                                                "Markdown (*.md);;JSON (*.json)")
         if not path:
             return
         try:
             self.log.export(path, self.combo_period.currentData() or "all")
-            QMessageBox.information(self, "已导出", f"已保存到：\n{path}")
+            QMessageBox.information(self, tr("已导出"), tr("已保存到：\n{path}", path=path))
         except Exception as e:
-            QMessageBox.warning(self, "导出失败", str(e))
+            QMessageBox.warning(self, tr("导出失败"), str(e))
 
     def _open_folder(self):
         folder = os.path.dirname(os.path.abspath(self.log.path))
@@ -328,17 +333,17 @@ class TagsTab(QWidget):
             else:
                 subprocess.Popen(["xdg-open", folder])
         except Exception as e:
-            QMessageBox.warning(self, "打不开", str(e))
+            QMessageBox.warning(self, tr("打不开"), str(e))
 
     def _clear(self):
-        ret = QMessageBox.question(self, "清空全部记录", "确定要删除所有记下的内容吗？删除后无法恢复。\n（记录开关保持不变）",
+        ret = QMessageBox.question(self, tr("清空全部记录"), tr("确定要删除所有记下的内容吗？删除后无法恢复。\n（记录开关保持不变）"),
                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                    QMessageBox.StandardButton.No)
         if ret == QMessageBox.StandardButton.Yes:
             try:
                 self.log.clear()
             except Exception as e:
-                QMessageBox.warning(self, "清空失败", str(e))
+                QMessageBox.warning(self, tr("清空失败"), str(e))
             self.refresh()
 
     def showEvent(self, e):

@@ -9,6 +9,7 @@ import json
 import wave
 
 import requests
+from lang import tr
 
 
 HOST = "asr.tencentcloudapi.com"
@@ -58,19 +59,19 @@ def pcm_to_wav(pcm_data: bytes, sample_rate: int = 16000) -> bytes:
     return output.getvalue()
 
 
-def transcribe_pcm(pcm_data: bytes, secret_id: str, secret_key: str) -> str:
+def transcribe_pcm(pcm_data: bytes, secret_id: str, secret_key: str, engine: str = "16k_zh") -> str:
     """Recognize a short 16 kHz mono PCM recording using Tencent Cloud ASR."""
     if not secret_id or not secret_key:
-        raise ValueError("请先在设置中心填写腾讯云 SecretId 和 SecretKey。")
+        raise ValueError(tr("请先在设置中心填写腾讯云 SecretId 和 SecretKey。"))
     if not pcm_data:
-        raise ValueError("没有录到语音，请检查麦克风后重试。")
+        raise ValueError(tr("没有录到语音，请检查麦克风后重试。"))
 
     wav_data = pcm_to_wav(pcm_data)
     if len(wav_data) > 3 * 1024 * 1024:
-        raise ValueError("录音文件超过腾讯云一句话识别的大小限制，请缩短录音。")
+        raise ValueError(tr("录音文件超过腾讯云一句话识别的大小限制，请缩短录音。"))
 
     payload = {
-        "EngSerViceType": "16k_zh",
+        "EngSerViceType": engine,
         "SourceType": 1,
         "VoiceFormat": "wav",
         "Data": base64.b64encode(wav_data).decode("ascii"),
@@ -93,18 +94,18 @@ def transcribe_pcm(pcm_data: bytes, secret_id: str, secret_key: str) -> str:
     try:
         result = response.json()
     except ValueError as exc:
-        raise RuntimeError(f"腾讯云返回了无法读取的响应 (HTTP {response.status_code})。") from exc
+        raise RuntimeError(tr("腾讯云返回了无法读取的响应 (HTTP {status_code})。", status_code=response.status_code)) from exc
 
     if response.status_code != 200:
-        raise RuntimeError(f"腾讯云请求失败 (HTTP {response.status_code})。")
+        raise RuntimeError(tr("腾讯云请求失败 (HTTP {status_code})。", status_code=response.status_code))
     api_response = result.get("Response", {})
     error = api_response.get("Error")
     if error:
         code = error.get("Code", "UnknownError")
         message = error.get("Message", "未知错误")
-        raise RuntimeError(f"腾讯云识别失败：{code} - {message}")
+        raise RuntimeError(tr("腾讯云识别失败：{code} - {message}", code=code, message=message))
 
     text = (api_response.get("Result") or "").strip()
     if not text:
-        raise RuntimeError("没有识别出语音内容，请说得清楚一些后重试。")
+        raise RuntimeError(tr("没有识别出语音内容，请说得清楚一些后重试。"))
     return text

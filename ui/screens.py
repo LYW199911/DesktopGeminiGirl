@@ -10,10 +10,12 @@ import sys
 from collections import deque
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+from lang import tr
+
 TOUCH = 8               # physical px between two edges that still count as touching (sizes are rounded)
 STEP = 16               # floors this close (logical px): she just walks on
 LEAP = 260              # up to this far up or down she jumps
-SIDES = {"left": "左边", "right": "右边", "above": "上面", "below": "下面"}
+SIDES = {"left": "左边的屏幕", "right": "右边的屏幕", "above": "上面的屏幕", "below": "下面的屏幕"}
 
 
 class Scr(NamedTuple):
@@ -217,7 +219,7 @@ def titles(scrs: Sequence[Scr], here: Scr) -> List[Tuple[str, str]]:
         side = side_of(here, s) or (("right" if dx > 0 else "left") if abs(dx) >= abs(dy) else ("below" if dy > 0 else "above"))
         seen[side] = seen.get(side, 0) + 1
         out.append([s.key, side, seen[side], s.main])
-    return [(key, SIDES[side] + "的屏幕" + (f" {n}" if seen[side] > 1 else "") + ("（主屏幕）" if main else ""))
+    return [(key, tr(SIDES[side]) + (f" {n}" if seen[side] > 1 else "") + (tr("（主屏幕）") if main else ""))
             for key, side, n, main in out]
 
 

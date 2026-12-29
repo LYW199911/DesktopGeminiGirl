@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderVie
 
 from brain.long_memory import MAX_LEN, LongMemory
 from brain.relationship import about
+from lang import room, tr
 
 EVERYTHING_CONSENT = (
     "打开后，哈Gemi 会尽量把看到、听到的都记下来，慢慢形成你的用户画像：\n\n"
@@ -43,14 +44,14 @@ class MemoryDialog(QDialog):
     def __init__(self, parent=None, memory: LongMemory = None):
         super().__init__(parent)
         self.memory = memory or LongMemory.instance()
-        self.setWindowTitle("她记得的事")
+        self.setWindowTitle(tr("她记得的事"))
         self.resize(640, 460)
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         self.tabs = QTabBar()
         self.tabs.setExpanding(False)
         for kind, page in PAGES.items():
-            self.tabs.setTabData(self.tabs.addTab(page[0]), kind)
+            self.tabs.setTabData(self.tabs.addTab(tr(page[0])), kind)
         lay.addWidget(self.tabs)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
@@ -69,24 +70,24 @@ class MemoryDialog(QDialog):
 
         row = QHBoxLayout()
         self.input = QLineEdit()
-        self.input.setMaxLength(MAX_LEN)
+        self.input.setMaxLength(room(MAX_LEN))
         self.input.returnPressed.connect(self._add)
         row.addWidget(self.input, 1)
-        self.btn_add = QPushButton("添加")
+        self.btn_add = QPushButton(tr("添加"))
         self.btn_add.clicked.connect(self._add)
         row.addWidget(self.btn_add)
         lay.addLayout(row)
 
         row = QHBoxLayout()
-        self.btn_delete = QPushButton("删除选中")
+        self.btn_delete = QPushButton(tr("删除选中"))
         self.btn_delete.clicked.connect(self._delete)
-        self.btn_clear = QPushButton("忘掉这一页")
+        self.btn_clear = QPushButton(tr("忘掉这一页"))
         self.btn_clear.clicked.connect(self._clear)
-        self.btn_clear_all = QPushButton("全部忘掉…")
-        self.btn_clear_all.setToolTip("连最近的聊天和点评一起忘掉，回到初次见面。")
+        self.btn_clear_all = QPushButton(tr("全部忘掉…"))
+        self.btn_clear_all.setToolTip(tr("连最近的聊天和点评一起忘掉，回到初次见面。"))
         self.btn_clear_all.clicked.connect(self._clear_all)
         self.lbl_state = QLabel()
-        close = QPushButton("关闭")
+        close = QPushButton(tr("关闭"))
         close.clicked.connect(self.accept)
         for b in (self.btn_add, self.btn_delete, self.btn_clear, self.btn_clear_all, close):
             b.setObjectName("SecondaryBtn")
@@ -104,11 +105,11 @@ class MemoryDialog(QDialog):
         return self.tabs.tabData(self.tabs.currentIndex())
 
     def refresh(self, *_):
-        _, head, when, hint, placeholder, empty = PAGES[self.kind()]
-        keeps = ("密码、验证码、卡号和证件号码不会存。" if self.memory.everything()
-                 else "姓名、证件、卡号、密码、住址、收入、健康这类内容不会存。")
-        self.hint.setText(f"{hint}\n文件只存在你的电脑上；她说话时会把相关的几条发给你选的 AI。{keeps}")
-        self.list.setHeaderLabels([head, "日期", when])
+        _, head, when, hint, placeholder, empty = map(tr, PAGES[self.kind()])
+        keeps = (tr("密码、验证码、卡号和证件号码不会存。") if self.memory.everything()
+                 else tr("姓名、证件、卡号、密码、住址、收入、健康这类内容不会存。"))
+        self.hint.setText(tr("{hint}\n文件只存在你的电脑上；她说话时会把相关的几条发给你选的 AI。{keeps}", hint=hint, keeps=keeps))
+        self.list.setHeaderLabels([head, tr("日期"), when])
         self.list.setColumnHidden(1, self.kind() != "user")
         self.input.setVisible(bool(placeholder))
         self.btn_add.setVisible(bool(placeholder))
@@ -122,7 +123,7 @@ class MemoryDialog(QDialog):
             item.setData(0, Qt.ItemDataRole.UserRole, n["id"])
             item.setToolTip(0, "\n".join([text] + [f"{day(w['at'])}：{w['text']}" for w in n.get("was", [])]))
             self.list.addTopLevelItem(item)
-        self.lbl_state.setText(f"共 {len(notes)} 条" if notes else empty)
+        self.lbl_state.setText(tr("共 {n} 条", n=len(notes)) if notes else empty)
         self.btn_clear.setEnabled(bool(notes))
         self._on_select()
 
@@ -137,7 +138,7 @@ class MemoryDialog(QDialog):
             self.input.clear()
             self.refresh()
         else:
-            self.lbl_state.setText("没有存：太短、已经记得，或者像是隐私内容")
+            self.lbl_state.setText(tr("没有存：太短、已经记得，或者像是隐私内容"))
 
     def _delete(self):
         for item in self.list.selectedItems():
@@ -146,14 +147,14 @@ class MemoryDialog(QDialog):
 
     def _clear(self):
         yes = QMessageBox.StandardButton.Yes
-        if QMessageBox.question(self, "忘掉这一页", f"让她忘掉「{PAGES[self.kind()][0]}」里的所有事吗？不能恢复。",
+        if QMessageBox.question(self, tr("忘掉这一页"), tr("让她忘掉「{page}」里的所有事吗？不能恢复。", page=tr(PAGES[self.kind()][0])),
                                 yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) == yes:
             self.memory.clear(self.kind())
             self.refresh()
 
     def _clear_all(self):
         yes = QMessageBox.StandardButton.Yes
-        if QMessageBox.question(self, "全部忘掉", "让她忘掉所有事吗？包括最近的聊天和点评、你告诉她的、她看到的，还有她养成的性格。不能恢复。",
+        if QMessageBox.question(self, tr("全部忘掉"), tr("让她忘掉所有事吗？包括最近的聊天和点评、你告诉她的、她看到的，还有她养成的性格。不能恢复。"),
                                 yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) == yes:
             from brain.context_memory import ContextMemoryManager
             ContextMemoryManager().clear()

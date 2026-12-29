@@ -19,6 +19,7 @@ from brain import relationship, timers, weekly
 from brain.activity_log import ActivityLog, last_input_idle_seconds
 from brain.focus import PRESETS, Focus
 from brain.reminders import BUTTONS, TITLES, Moment, Reminders, first_time, in_quiet_hours, reading, span
+from lang import tr
 from perception.agent_watch import DONE, AgentWatch
 from perception.fullscreen import is_fullscreen
 from perception.window_tracker import get_foreground_window_info
@@ -393,7 +394,7 @@ class Companion(QObject):
 
     def add_menu(self, menu, pet):
         """专注模式 in her menu."""
-        sub = menu.addMenu("专注模式")
+        sub = menu.addMenu(tr("专注模式"))
         sub.setStyleSheet(menu.styleSheet() + "QMenu::item:disabled { color: #8f88a3; background: transparent; }")
 
         def add(title, slot=None, to=sub):
@@ -406,16 +407,16 @@ class Companion(QObject):
         left = self.focus.left(time.time())
         if self.focus.phase:
             resting = self.focus.phase == "break"
-            add(f"休息中，还剩 {left} 分钟" if resting else f"专注中，还剩 {left} 分钟")
+            add(tr("休息中，还剩 {left} 分钟", left=left) if resting else tr("专注中，还剩 {left} 分钟", left=left))
             if resting:
-                add("不休息了，再来一轮", lambda: self.start_focus(self.focus.minutes))
-            add("结束休息" if resting else "结束专注", self.stop_focus)
+                add(tr("不休息了，再来一轮"), lambda: self.start_focus(self.focus.minutes))
+            add(tr("结束休息") if resting else tr("结束专注"), self.stop_focus)
         else:
             for n in PRESETS:
-                add(f"专注 {n} 分钟", lambda n=n: self.start_focus(n))
-            add("专注多久我来定…", self.choose_focus)
+                add(tr("专注 {n} 分钟", n=n), lambda n=n: self.start_focus(n))
+            add(tr("专注多久我来定…"), self.choose_focus)
         sub.addSeparator()
-        add("每周总结…", self.open_weekly)
+        add(tr("每周总结…"), self.open_weekly)
 
 
 def attach(owner, pet):

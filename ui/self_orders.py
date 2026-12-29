@@ -13,6 +13,7 @@ from PyQt6.QtCore import QTimer
 from brain import relationship
 from brain import self_orders as so
 from brain.emotions import split_emotion
+from lang import tr
 
 
 class SelfOrders:
@@ -161,5 +162,5 @@ class SelfOrders:
     def add_menu(self, add):
         """The way back with the mouse, only while she is quiet."""
         if self.quiet():
-            until = "" if self.until == float("inf") else time.strftime("（本来安静到 %H:%M）", time.localtime(self.until))
-            add("可以说话了" + until, lambda: self.takes("可以说话了"))
+            until = "" if self.until == float("inf") else time.strftime(tr("（本来安静到 %H:%M）"), time.localtime(self.until))
+            add(tr("可以说话了") + until, lambda: self.takes("可以说话了"))
