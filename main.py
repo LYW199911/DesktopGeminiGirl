@@ -229,12 +229,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
         mem_count = len(self.engine.context_memory.history)
         mode_label = "动态立绘" if self.pet_mode == "dynamic" else "经典静态立绘"
         if mem_count > 0:
-            greet_msg = f"{pet_name}已就位喵~ 已加载 {mem_count} 条前情记忆，随时按 Ctrl+F9 呼叫锐评吧！"
             self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}, 模式: {mode_label}, 已加载 {mem_count} 条前情记忆) 双击托盘图标或右键桌宠可打开设置中心。")
         else:
-            greet_msg = f"{pet_name}已就位！随时按 Ctrl+F9 接受本喵的锐评吧！"
             self.logger.info(f"{pet_name} 启动就位！(版本: {VERSION}, 模式: {mode_label}) 双击托盘图标或右键桌宠可打开设置中心。")
-        QTimer.singleShot(1000, lambda: self.critique_ready.emit(greet_msg))
+        QTimer.singleShot(1000, lambda: self.critique_ready.emit(f"{pet_name}已就位喵~"))      # (read aloud: short)
 
         # Startup flow: check update first (priority), otherwise show QQ group popup if enabled
         if "--auto-close" not in sys.argv:
