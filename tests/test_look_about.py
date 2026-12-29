@@ -125,7 +125,7 @@ class LookAbout(unittest.TestCase):
     def test_nothing_hangs_loose_without_a_jump(self):
         from ui.live2d_rig import ACTIONS
         for action in ACTIONS:
-            if action in ("happy", "shocked"):
+            if action in ("happy", "shocked", "peek_exit"):     # (she jumps out of hiding)
                 continue
             with self.subTest(action):
                 def check(r):

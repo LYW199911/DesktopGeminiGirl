@@ -321,6 +321,7 @@ class WindowSideMixin:
         self.__dict__.pop("_rig_x_hist", None)
         if self._rig is not None:
             self._rig.set_expression("surprised", 1.6)
+            self._rig.peek_caught = True        # startled, and out in a hurry (see HagemiRig._peek_pose)
         if self.current_action_key != "peek_exit":
             self._exit_peek_mode()
         self.update()

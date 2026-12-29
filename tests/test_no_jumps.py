@@ -169,6 +169,7 @@ class NoJumps(unittest.TestCase):
                 self.assertAlmostEqual(self.body(p), at + step, delta=1.5)
                 self.steps(p, 25)
                 self.assertAlmostEqual(self.body(p), at + step, delta=1.5)
+                self.shots[0] = np.roll(self.shots[0], step, axis=1)    # (the mouse moved her by that: only peeking out she is narrow)
                 self.assertLess(self.worst(), 0.35)
 
     def test_she_does_not_leap_across_the_screen_to_hide(self):

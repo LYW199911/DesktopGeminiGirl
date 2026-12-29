@@ -218,7 +218,7 @@ VISEMES = ("a", "o", "e", "i", "u")
 # Actions the rig can play instead of the old frame packs: name -> length in seconds
 # (None = loops until the caller switches away).
 ACTIONS = {"idle": None, "happy": 2.2, "shocked": 1.9, "thinking": None, "dangling": None,
-           "peek_enter": 2.6, "peek": None, "peek_exit": 1.0,
+           "peek_enter": 2.6, "peek": None, "peek_exit": 1.3,
            "walk": None, "walk_slow": None, "ninja_run": None,
            "sleep_enter": 2.8, "sleep_loop": None, "sleep_wake": 2.2,
            "push_start": 1.4, "push_loop": None, "push_end": 1.3,
@@ -227,14 +227,26 @@ ACTIONS = {"idle": None, "happy": 2.2, "shocked": 1.9, "thinking": None, "dangli
            "jetpack_start": 2.5, "jetpack_fly": None, "jetpack_end": 2.6,
            "rps": 3.6, "rub_eye": 2.8, "hide": 3.4, "poke": 2.2, "cry": 4.5, "sneeze": 2.6,
            "sign": 6.0, "game": 12.0, "read": 12.0, "popcorn": 10.0, "tea": 9.0, "fish": 6.0, "flag": 4.0, "inspect": 5.0}
-# Peek: horizontal body offsets (canvas px). The old peek packs put the body centre at logical
-# x 570 while peeking and 532 when coming out (see dynamic_pet_widget), i.e. this many canvas px
-# right of the idle centre at the pet's 301 px / 1086 canvas px scale.
+# Peek: horizontal body offsets (canvas px, toward the edge she hides behind). The edge is 320 logical px
+# right of the idle centre (the window reaches 15 px past it); she is about 214 logical px wide (-105 .. +109
+# around her centre, the head -90 .. +90). The frame packs put the body centre at logical x 570 while
+# peeking and 532 when coming out (see dynamic_pet_widget), i.e. 250 and 212 px right of the idle centre.
 _CANVAS_PER_LOGICAL = (1120.0 - 34.0) / 301.0
-PEEK_X = 250.0 * _CANVAS_PER_LOGICAL
-PEEK_EXIT_X = 212.0 * _CANVAS_PER_LOGICAL
-PEEK_ENTER_X = 200.0 * _CANVAS_PER_LOGICAL
-PEEK_HIDE_X = 390.0 * _CANVAS_PER_LOGICAL
+PEEK_EXIT_X = 212.0 * _CANVAS_PER_LOGICAL       # where coming out ends (the widget moves her window by this)
+PEEK_ENTER_X = 200.0 * _CANVAS_PER_LOGICAL      # where going in starts
+PEEK_HIDE_X = 440.0 * _CANVAS_PER_LOGICAL       # all of her behind the edge, standing up straight
+# While she peeks: (offset, body lean, head tilt), leaning out so that mostly her head shows.
+# "half": about half her face (an eye, an ear, some hair); "tuck": only the tip of an ear and her ahoge.
+PEEK_HALF = (370.0 * _CANVAS_PER_LOGICAL, -26.0, -8.0)
+PEEK_TUCK = (436.0 * _CANVAS_PER_LOGICAL, -34.0, -8.0)
+PEEK_X = PEEK_HALF[0]
+PEEK_WAIST = 760.0              # canvas row she bends at while she leans out (her legs go in behind the edge)
+PEEK_STAY = (8.0, 18.0)         # s she peeks out before she may tuck in again (at random within)
+PEEK_TUCK_CHANCE = 0.5          # ... and the chance that she does then (else she only looks about)
+PEEK_TUCKED = (3.0, 7.0)        # s she stays tucked in
+PEEK_IN, PEEK_OUT = 1.0, 1.6    # s to tuck in, and to come out again (the head first)
+PEEK_NOTICE = 6.0               # s she stays out after the mouse came near
+PEEK_UNBEND = 0.45              # s to straighten up when pulled out of a peek
 # Texture px per screen px. Every part is drawn turned and moved by fractions of a pixel, which smears
 # textures of just the screen's size: at 1.5 the outlines stay as crisp as in the drawings.
 FINER = 1.5
@@ -257,7 +269,7 @@ FACE_LAYERS = {
 HEAD_LAYERS = {"back_hair", "head_fin_L", "head_fin_R", "face_base", "hair_bangs"} | set(FACE_LAYERS)
 # Looking about by herself: while nothing gives her something to look at (gaze_target stays (0, 0)) she
 # glances somewhere now and then, stays there, and looks back. Seconds, drawn at random within these.
-GLANCE_ACTIONS = ("idle", "sit_loop")
+GLANCE_ACTIONS = ("idle", "sit_loop", "peek")
 GLANCE_FIRST, GLANCE_REST = (2.5, 6.0), (5.0, 12.0)      # before the first one, between two
 GLANCE_HOLD = (0.8, 2.2)
 GLANCE_FAR = 0.55                      # from here on her head goes a little with it, and she may blink
@@ -576,7 +588,7 @@ def _smooth(cur: float, target: float, rate: float, dt: float) -> float:
 # smoothly) to the new action's pose over this long (s). Startles stay snappy.
 POSE_BLEND = {"shocked": 0.08, "dangling": 0.12, "happy": 0.16, "sleep_enter": 0.45, "sleep_wake": 0.3}
 POSE_BLEND_DEFAULT = 0.3
-_BLEND_SCALARS = ("hop", "squash", "lean", "tilt", "plant", "tail_amp", "tail_freq", "ear", "closed", "fly")
+_BLEND_SCALARS = ("hop", "squash", "lean", "lean_at", "tilt", "plant", "tail_amp", "tail_freq", "ear", "closed", "fly")
 _BLEND_PAIRS = ("legs", "lift")
 # Turning between the front and the side view: both views squeeze toward the body's centre
 # line and cross-fade around the midpoint, with a small dip, like a quick turn on the spot.
@@ -683,6 +695,11 @@ class HagemiRig:
         self.eye_open = {"L": 1.0, "R": 1.0}   # per eye (canvas side), on top of `lid`
         self._pat_t = -1.0
         self._ear_twitch_t = -1.0
+        # Peeking (see _peek_step): how far tucked in (offset, lean), toward where, for how long still
+        self._peek = {"d": 0.0, "l": 0.0, "to": 0.0, "wait": 10.0}
+        self._peek_rng = random.Random()
+        self._peek_from = None          # (offset, lean, tilt) where coming out starts
+        self.peek_caught = False        # coming out because her window went: startled, in a hurry
         self._ear_side = 1
         self._next_twitch = 4.0
         self.hair = Spring(55.0, 7.0)
@@ -931,6 +948,13 @@ class HagemiRig:
             self._blend_from = self.pose
             self._blend_t = 0.0
             self._blend_dur = POSE_BLEND.get(name, POSE_BLEND_DEFAULT)
+            if self.action in ("peek_enter", "peek") and name != "peek_exit":
+                self._blend_dur = max(self._blend_dur, PEEK_UNBEND)      # (pulled out while bent far over)
+            if name == "peek_exit":
+                self._peek_from = (self.pose["dx"], self.pose["lean"], self.pose["tilt"]) if self.action in ("peek", "peek_enter") else None
+            elif name in ("peek_enter", "peek"):
+                self.peek_caught = False
+                self._peek.update(d=0.0, l=0.0, to=0.0, wait=self._peek_rng.uniform(*PEEK_STAY))
             self.action = name
             self.action_t = 0.0
             if name == "jetpack_start":
@@ -940,9 +964,143 @@ class HagemiRig:
             elif name == "sign" and not self.sign_text:
                 self.sign_text = tr(random.choice(SIGN_TEXTS))
 
+    # ------------------------------------------------------------------ peeking
+    def _peek_now(self):
+        """(offset, lean, tilt) of the held peek: between half her face out and tucked in."""
+        d, l = self._peek["d"], self._peek["l"]
+        return (PEEK_HALF[0] + (PEEK_TUCK[0] - PEEK_HALF[0]) * _ease(d),
+                PEEK_HALF[1] + (PEEK_TUCK[1] - PEEK_HALF[1]) * _ease(l),
+                PEEK_HALF[2] + (PEEK_TUCK[2] - PEEK_HALF[2]) * _ease(l))
+
+    def peek_notice(self):
+        """The mouse came near: tucked in, she comes out to look; out, she stays a while."""
+        if self.action == "peek":
+            pk = self._peek
+            pk["to"], pk["wait"] = 0.0, max(pk["wait"], PEEK_NOTICE)
+
+    def _peek_step(self, dt: float):
+        """Now and then she tucks in until only an ear and her ahoge show, and slowly peeks out again."""
+        pk = self._peek
+        pk["wait"] -= dt
+        if pk["wait"] <= 0.0:
+            rng = self._peek_rng
+            if pk["to"] > 0.5:
+                pk["to"], pk["wait"] = 0.0, rng.uniform(*PEEK_STAY)
+            elif rng.random() < PEEK_TUCK_CHANCE:
+                pk["to"], pk["wait"] = 1.0, rng.uniform(*PEEK_TUCKED) + PEEK_IN
+            else:
+                pk["wait"] = rng.uniform(*PEEK_STAY)
+        # In: the body first, the head lingers out a moment. Out: the head first, the body follows.
+        out = pk["to"] < 0.5
+        for key, sec in (("d", PEEK_OUT if out else PEEK_IN * 0.8), ("l", PEEK_OUT * 0.55 if out else PEEK_IN)):
+            step = dt / sec
+            pk[key] = max(pk["to"], pk[key] - step) if out else min(pk["to"], pk[key] + step)
+
+    def _peek_pose(self, p: dict, a: str, u: float, t: float):
+        """Going behind an edge, peeking out from it, and coming out. Offsets toward the edge, leans away from it."""
+        hx, hl, ht = PEEK_HALF
+        p["lean_at"] = PEEK_WAIST
+        if a == "peek_enter":                   # two careful steps, a duck behind it, then her head comes out first
+            p["arm"] = {"L": (-8.0, -22.0, 0.0), "R": (-8.0, -22.0, 0.0)}      # hands drawn in, tiptoeing
+            p["tail_amp"], p["ear"] = 0.5, 4.0
+            near = PEEK_ENTER_X + 0.55 * (PEEK_HIDE_X - PEEK_ENTER_X)
+            if u < 0.9:
+                i, f = divmod(u / 0.45, 1.0)    # step i (0, 1), f into it
+                go = _ease(f / 0.85)
+                p["dx"] = PEEK_ENTER_X + (near - PEEK_ENTER_X) * (i + go) / 2.0
+                lift = 18.0 * math.sin(math.pi * min(1.0, f / 0.85))
+                p["lift"] = (lift, 0.0) if i == 0 else (0.0, lift)
+                p["hop"] = 5.0 * math.sin(math.pi * min(1.0, f / 0.85))
+                p["plant"] = 1.0
+                p["lean"] = 3.0
+                p["squash"] = 0.02 * math.sin(math.pi * min(1.0, f / 0.85))
+            elif u < 1.3:                       # a little crouch and a quick duck behind it
+                f = (u - 0.9) / 0.4
+                p["dx"] = near + (PEEK_HIDE_X - near) * _ease((f - 0.25) / 0.75)
+                p["squash"] = 0.05 * math.sin(math.pi * min(1.0, f / 0.5)) if f < 0.5 else 0.0
+                p["hop"] = 12.0 * math.sin(math.pi * max(0.0, f - 0.3) / 0.7)
+                p["lean"] = 3.0 + 4.0 * math.sin(math.pi * f)
+            elif u < 1.75:
+                p["dx"] = PEEK_HIDE_X
+            else:
+                k_head = _ease((u - 1.75) / 0.5)
+                k_body = _ease((u - 1.9) / 0.7)
+                p["dx"] = PEEK_HIDE_X + (hx - PEEK_HIDE_X) * k_body
+                p["lean"] = hl * k_head
+                p["tilt"] = ht * _ease((u - 1.85) / 0.55)
+                p["arm"] = {"L": (-8.0 * (1 - k_body), -22.0 * (1 - k_body), 0.0), "R": (-8.0, -22.0 - 8.0 * k_body, 0.0)}
+        elif a == "peek":
+            dx, lean, tilt = self._peek_now()
+            p["dx"] = dx
+            p["lean"] = lean + 1.2 * math.sin(t * 0.9)
+            p["tilt"] = tilt + 2.0 * math.sin(t * 0.7 + 1.0)
+            p["arm"] = {"L": (0.0, 0.0, 0.0), "R": (-8.0, -30.0, 0.0)}
+            p["tail_amp"] = 0.5
+            p["ear"] = 3.0 * self._peek["l"]
+        else:                                   # peek_exit: a look, a crouch, a little jump out, a soft landing
+            fx, fl, ft = self._peek_from or (hx, hl, ht)
+            caught = self.peek_caught
+            look, crouch, up, down = (0.35, 0.47, 0.98, 1.3) if caught else (0.22, 0.4, 0.94, 1.3)
+            hop_h = 52.0 if caught else 40.0
+            # (still bent out where the jump starts: standing up there would put her back behind the edge)
+            x1, l1, t1 = (fx, 0.4 * fl, 0.0) if caught else (fx - 22.0, fl - 3.0, ft)
+            x2, l2 = x1 - 30.0, 0.75 * l1
+            if u < look:                        # a look out (or frozen with fright)
+                k = _ease(u / look)
+                p["dx"] = fx + (x1 - fx) * k
+                p["lean"] = fl + (l1 - fl) * k
+                p["tilt"] = ft + (t1 - ft) * k
+                if caught:
+                    p["squash"] = 0.06 * max(0.0, 1.0 - abs(u - 0.05) / 0.06)
+                    p["ear"], p["ears"], p["puff"], p["expr"] = -12.0, "flat", True, "shock"
+                    p["arm"] = {"L": (55.0 * k, -35.0 * k, 0.0), "R": (55.0 * k, -35.0 * k, 0.0)}
+                    p["fx"] = [("fx_exclaim", 610.0, 150.0, _ease(u / 0.1), 0.7)]
+                else:
+                    p["arm"] = {"L": (0.0, 0.0, 0.0), "R": (-8.0, -30.0, 0.0)}
+                    p["ear"] = -4.0 * k
+            elif u < crouch:                    # gathers herself: knees in, arms back
+                f = _ease((u - look) / (crouch - look))
+                p["dx"] = x1 + (x2 - x1) * f
+                p["squash"] = 0.07 * f
+                p["lean"] = l1 + (l2 - l1) * f
+                p["tilt"] = t1 * (1.0 - f)
+                p["arm"] = {"L": (-25.0 * f, 10.0, 0.0), "R": (-25.0 * f, 10.0, 0.0)}
+                if caught:
+                    p["ears"], p["puff"], p["expr"] = "flat", True, "shock"
+            elif u < up:                        # in the air, along an arc
+                f = (u - crouch) / (up - crouch)
+                p["dx"] = x2 + (PEEK_EXIT_X - x2) * 0.5 * (f + _ease(f))        # (no fast middle: a leap)
+                p["hop"] = hop_h * math.sin(math.pi * f)
+                p["squash"] = -0.035 * math.sin(math.pi * f / 0.4) if f < 0.4 else 0.0
+                p["lean"] = l2 * (1.0 - _ease(f / 0.7)) - 6.0 * math.sin(math.pi * f)
+                tuck = 16.0 * math.sin(math.pi * f)
+                p["lift"] = (tuck, 0.8 * tuck)
+                p["plant"] = 1.0
+                p["legs"] = (-5.0 * math.sin(math.pi * f), 5.0 * math.sin(math.pi * f))
+                if caught:
+                    flail = math.sin(u * 30.0)
+                    p["arm"] = {"L": (50.0 + 15.0 * flail, -25.0, 10.0 * flail), "R": (50.0 - 15.0 * flail, -25.0, -10.0 * flail)}
+                    p["ears"], p["puff"], p["expr"] = "flat", True, "shock"
+                else:
+                    p["arm"] = {"L": (40.0 * math.sin(math.pi * f), -20.0, 0.0), "R": (40.0 * math.sin(math.pi * f), -20.0, 0.0)}
+                    p["expr"] = "happy"
+            else:                               # lands: pressed down, springs back, settles
+                f = (u - up) / (down - up)
+                p["dx"] = PEEK_EXIT_X
+                p["squash"] = (0.08 if caught else 0.06) * math.exp(-5.0 * f) * math.cos(math.pi * 2.2 * f)
+                p["lean"] = 2.5 * math.exp(-4.0 * f) * math.sin(math.pi * 2.0 * f)
+                settle = 1.0 - _ease(f)
+                p["arm"] = {"L": (25.0 * settle, -12.0 * settle, 0.0), "R": (25.0 * settle, -12.0 * settle, 0.0)}
+                if caught:
+                    p["tilt"] = 4.0 * math.sin(f * 14.0) * settle
+                    p["expr"] = "helpless"
+                else:
+                    p["expr"] = "happy" if f < 0.5 else None
+            p["tail_amp"], p["tail_freq"] = (1.6, 2.2) if caught else (1.2, 1.4)
+
     @staticmethod
     def _rest_pose() -> dict:
-        return {"dx": 0.0, "hop": 0.0, "squash": 0.0, "lean": 0.0, "tilt": 0.0,
+        return {"dx": 0.0, "hop": 0.0, "squash": 0.0, "lean": 0.0, "lean_at": FEET_Y, "tilt": 0.0,
                 "arm": {"L": (0.0, 0.0, 0.0), "R": (0.0, 0.0, 0.0)},  # (raise outward, elbow, wrist) deg
                 "legs": (0.0, 0.0), "lift": (0.0, 0.0), "plant": 0.0, "side": False, "tail_amp": 1.0, "tail_freq": 1.0, "ear": 0.0,
                 "expr": None, "gaze": None, "gaze_c": None, "down": 0.0, "closed": 0.0, "fx": [], "push": None, "sit": None,
@@ -1044,35 +1202,8 @@ class HagemiRig:
             p["ear"] = 8.0 * env
             p["ears"] = "droop"
             p["expr"] = "helpless"
-        elif a == "peek_enter":
-            if u < 1.1:
-                k = _ease(u / 1.1)
-                p["dx"] = PEEK_ENTER_X + (PEEK_HIDE_X - PEEK_ENTER_X) * k
-                step = math.sin(u * 13.0)
-                p["hop"] = 4.0 * abs(step)
-                p["lift"] = (14.0 * max(0.0, step), 14.0 * max(0.0, -step))
-                p["plant"] = 1.0
-            elif u < 1.7:
-                p["dx"] = PEEK_HIDE_X
-            else:
-                k = _ease((u - 1.7) / 0.9)
-                p["dx"] = PEEK_HIDE_X + (PEEK_X - PEEK_HIDE_X) * k
-                p["lean"] = -6.0 * k
-                p["tilt"] = -5.0 * k
-        elif a == "peek":
-            p["dx"] = PEEK_X
-            p["lean"] = -6.0 + 1.5 * math.sin(t * 1.2)
-            p["tilt"] = -5.0 + 2.0 * math.sin(t * 0.8 + 1.0)
-            p["arm"] = {"L": (0.0, 0.0, 0.0), "R": (-12.0, -30.0, 0.0)}
-            p["tail_amp"] = 0.6
-        elif a == "peek_exit":
-            k = _ease(u / 0.9)
-            p["dx"] = PEEK_X + (PEEK_EXIT_X - PEEK_X) * k
-            p["lean"] = -6.0 * (1.0 - k)
-            p["tilt"] = -5.0 * (1.0 - k)
-            p["hop"] = 22.0 * math.sin(math.pi * min(1.0, u / 0.9))
-            step = math.sin(u * 13.0) * (1.0 - k)
-            p["lift"] = (14.0 * max(0.0, step), 14.0 * max(0.0, -step))
+        elif a in ("peek_enter", "peek", "peek_exit"):
+            self._peek_pose(p, a, u, t)
         elif a in ("walk", "walk_slow", "ninja_run"):
             # Front-facing trot fallback (when side pack is absent); _paint_side renders the
             # real 3/4 walk/sprint when the side pack is loaded.
@@ -1883,6 +2014,8 @@ class HagemiRig:
         # Action pose for this frame
         self.action_t += dt
         self._carry_k = _smooth(self._carry_k, 1.0 if self.carried else 0.0, 5.0, dt)
+        if self.action == "peek":
+            self._peek_step(dt)
         pz = self._action_pose()
         if self._blend_from is not None:
             self._blend_t += dt
@@ -2143,7 +2276,7 @@ class HagemiRig:
         v = (pz["hop"] - self._hop_was) / dt if dt > 0.0 else 0.0
         high, self._hop_was = max(pz["hop"], self._hop_was), pz["hop"]
         up = 0.0
-        if abs(v) > AIR_FROM and high > 5.0 and self._view == "front" and not self.action.startswith(("jetpack", "peek")):    # (flying has its own wind)
+        if abs(v) > AIR_FROM and high > 5.0 and self._view == "front" and not self.action.startswith(("jetpack", "peek_enter")):    # (flying has its own wind)
             up = -math.copysign(min(1.0, (abs(v) - AIR_FROM) / (AIR_FULL - AIR_FROM)), v)
         self.air.step(up, dt)
         self.air_hair.step(up, dt)
@@ -3178,7 +3311,7 @@ class HagemiRig:
 
         pose = self.pose
         sq = pose["squash"]
-        body_t = _about(432, FEET_Y, rot=0.5 * self.sway + pose["lean"],
+        body_t = _about(432, pose["lean_at"], rot=0.5 * self.sway + pose["lean"],
                         sx=(1.0 + 0.004 * breath) * (1.0 + 0.6 * sq), sy=(1.0 + 0.011 * breath) * (1.0 - sq)) \
             * _move(pose["dx"], -pose["hop"])
         body = body_t * base

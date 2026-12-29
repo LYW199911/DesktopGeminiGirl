@@ -161,8 +161,9 @@ class WindowSide(Pets):
         self.ticks(p, 300, lambda: p.current_action_key == "peek")
         self.rect["left"] -= 200
         self.ticks(p, 15)
+        self.drawn(p)                                       # (the fade begins when it is first seen)
         self.clock.t += 0.3                                 # (faded over)
-        self.assertGreater(self.gap(p, "right"), 100)
+        self.assertGreater(self.gap(p, "right"), 80)        # (startled she is still bent over: her legs reach toward it)
         whole = self.wide(p)
         self.ticks(p, 300, lambda: p.current_action_key == "idle")
         self.clock.t += 1.0
@@ -228,8 +229,8 @@ class WindowSide(Pets):
             self.ticks(p, 1)
             at.append(p.y())
             keys.add(p.current_action_key)
-            if p._side is not None and len(at) > 20 and len(at) % 6 == 0:      # (before that she comes over from the hand)
-                gaps.add(self.gap(p, "right" if p._side.right else "left"))
+            if p._side is not None and len(at) > 20 and len(at) % 6 == 0 and len(self.drawn(p)):    # (before that she comes over
+                gaps.add(self.gap(p, "right" if p._side.right else "left"))                                 # from the hand; she may be all behind it)
         self.assertEqual(self.feet(p), to)
         self.assertTrue(p._is_peeking and p._air is None)
         self.assertLessEqual(keys, {"peek_enter", "peek"})

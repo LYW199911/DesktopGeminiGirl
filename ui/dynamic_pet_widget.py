@@ -546,7 +546,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         cur = self._gaze_point(bool(self.config_mgr.get("live2d_gaze_follow", True)))
         if cur is not None:
             c = self._rig_transform().map(QPointF(
-                (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0,
+                (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0 + rig.pose["dx"],      # (beside an edge she is off the middle)
                 (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
             lx = self.width() - c.x() if self._facing_left else c.x()
             eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
@@ -556,6 +556,8 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             rig.gaze_target = (gx, gy)
         else:
             rig.gaze_target = (0.0, 0.0)
+        if self.current_action_key == "peek" and self._peek_mouse_near():
+            rig.peek_notice()
         # Mouth: as loud as her voice is, or syllable-like flaps where that is not known
         now_t = time.perf_counter()
         if now_t < self._speak_until:
@@ -912,8 +914,8 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         self._is_peeking = False
         self._is_sleeping_anim = False
         self._peek_timer.stop()
-        # Align idle center (319.5) to peek_exit final pose center (532.0) so she stays in place with zero teleport
-        offset_x = int(round((532.0 - 319.5) * self.scale_factor))
+        # Her idle centre goes where peek_exit ended (PACK_PEEK_X, the rig's PEEK_EXIT_X), so she stays in place
+        offset_x = int(round(PACK_PEEK_X["peek_exit"] * self.scale_factor))
         aligned_x = self.x() + self._shift_now() + (-offset_x if self._facing_left else offset_x)
         screen_obj = self.screen() or QApplication.primaryScreen()
         if screen_obj:
@@ -924,6 +926,17 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         self._move_under(aligned_x)
         if not self._flush_action_queue():
             self.set_action("idle")
+
+    def _peek_mouse_near(self) -> bool:
+        """The mouse is near the bit of her that shows beside the edge (tucked in that may be only an ear)."""
+        cur = self.mapFromGlobal(QCursor.pos())
+        edge = 15 if self._facing_left else self.width() - 15
+        if self._side is not None:
+            clip = self._peek_clip(True)
+            if clip is not None:
+                edge = clip.left() if self._side.right else clip.right()
+        top = self.height() - 15 - 301 * self.scale_factor
+        return abs(cur.x() - edge) < 150 * self.scale_factor and top - 40 < cur.y() < top + 160 * self.scale_factor
 
     def _is_moving_nav(self) -> bool:
         return self._nav_state in ("walking", "jetpack_start", "jetpack_fly", "jetpack_end")
