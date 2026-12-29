@@ -243,7 +243,7 @@ class Words(Home):
 
     def test_steps_left_and_no_question(self):
         self.assertEqual(self.said(self.tool("update_plan", self.STEPS), self.answer("先到这里。")),
-                         ["进度：做了 1/3 步，还剩「改代码」\n结果：先到这里。"])
+                         ["结果：先到这里。"])          # (steps not ticked: forgotten or left, that cannot be told)
 
     def test_a_new_order_forgets_the_old_plan(self):
         self.assertEqual(self.said(self.tool("update_plan", self.STEPS), user(NOW + 6, "另一件事"), self.answer("好了。")), ["结果：好了。"])

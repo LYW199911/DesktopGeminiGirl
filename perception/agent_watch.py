@@ -119,7 +119,7 @@ class Plan:
             return ""
         left = [s[0] for s in self.steps if s[1] == "pending"]
         if over:                                # (the step it was at when it stopped counts as done)
-            return f"{n} 步都做完了" if not left else f"做了 {n - len(left)}/{n} 步，还剩「{_plain(left[0], 30)}」"
+            return f"{n} 步都做完了" if not left else ""     # it may only have forgotten to tick them: its answer tells
         at = next((i for i, s in enumerate(self.steps, 1) if s[1] == "in_progress"), 0)
         return f"第 {at}/{n} 步「{_plain(self.steps[at - 1][0], 30)}」" if at else f"做完 {n - len(left)}/{n} 步"
 
