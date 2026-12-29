@@ -204,6 +204,8 @@ class GravityMixin:
             self._gravity_changed(mode)
         if self._nav_state == "jetpack_end" and self._nav_target is None and self.current_action_key != "jetpack_end":
             self._nav_state = None          # something else played before the jetpack was away
+        if self._is_peeking:
+            self._sink(dt)
         if (self._nav_state or self._carry_state or self._is_peeking or self._sit_state is not None
                 or self._perched_hwnd or self.current_action_key == "push_end"):
             return

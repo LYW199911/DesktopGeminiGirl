@@ -206,9 +206,108 @@ class WindowSide(Pets):
                 self.ticks(p, 1)
             self.assertEqual((self.hooks, p._side), ({}, None), how.__name__)
 
+    # ---- gravity behind an edge ----
+    def feet(self, p):
+        return round(p.y() + p._soles())
+
+    def held(self, side="right", up=300, **cfg):
+        """Let go beside the window, or (side None) at the left edge of the screen, high up."""
+        p = self.beside(None, **cfg)
+        if side:
+            self.carry(p, side)
+        else:
+            self.to(p, self.edge.x() - round(200 * p.scale_factor), p._ground_y() - up)
+        self.let_go(p)
+        self.assertTrue(p._is_peeking)
+        return p
+
+    def slides(self, p, to, n=400):
+        """She gets there without leaps, stays there, and peeks all the time."""
+        at, keys, gaps = [p.y()], set(), set()
+        for _ in range(n):
+            self.ticks(p, 1)
+            at.append(p.y())
+            keys.add(p.current_action_key)
+            if p._side is not None and len(at) > 20 and len(at) % 6 == 0:      # (before that she comes over from the hand)
+                gaps.add(self.gap(p, "right" if p._side.right else "left"))
+        self.assertEqual(self.feet(p), to)
+        self.assertTrue(p._is_peeking and p._air is None)
+        self.assertLessEqual(keys, {"peek_enter", "peek"})
+        self.assertLessEqual(gaps, {0})
+        steps = [b - a for a, b in zip(at, at[1:])]
+        self.assertLess(max(map(abs, steps)), 25)
+        self.assertTrue(all(s >= 0 for s in steps) or all(s <= 0 for s in steps))
+        moved = [abs(s) for s in steps if s]
+        self.assertLess(moved[-1], 6)                       # lands softly
+        return steps
+
+    def test_down_to_the_end_of_the_window(self):
+        for side in ("right", "left"):
+            for lock in (False, True):
+                p = self.held(side)
+                p._move_locked = lock
+                self.slides(p, 510)
+
+    def test_down_to_the_ground(self):
+        ground = self.pet()._ground_y()
+        for second in (False, True):
+            p = self.held(None, second=second)
+            self.slides(p, round(ground + p._soles()))
+        p = self.beside(None)
+        self.rect["height"] = 2000                          # it goes on below the taskbar
+        self.carry(p, "right")
+        self.let_go(p)
+        self.slides(p, round(ground + p._soles()))
+
+    def test_let_go_below_the_end_of_the_window(self):
+        p = self.beside(None)
+        self.carry(p, "right")
+        self.to(p, p.x(), 510 - p.height() // 2 + 5)
+        self.let_go(p)
+        self.assertGreater(self.feet(p), 560)
+        self.assertLess(sum(self.slides(p, 510)), -50)
+
+    def test_anti_gravity_and_changing_it(self):
+        for side in ("right", None):
+            p = self.held(side, gravity_mode="anti")
+            y = p.y()
+            self.ticks(p, 200)
+            self.assertEqual((p.y(), p._is_peeking), (y, True))
+            p.config_mgr.save({"gravity_mode": "normal"})
+            self.ticks(p, 12)
+            self.assertGreater(p.y(), y)
+            p.config_mgr.save({"gravity_mode": "anti"})     # in the middle of it
+            y = p.y()
+            self.ticks(p, 100)
+            self.assertEqual((p.y(), p._is_peeking), (y, True))
+            p.config_mgr.save({"gravity_mode": "normal"})
+            self.slides(p, 510 if side else round(p._ground_y() + p._soles()))
+
+    def test_the_window_goes_while_she_slides(self):
+        for closed in (True, False):
+            p = self.held("right")
+            self.ticks(p, 10)
+            self.assertTrue(210 < p.y() and self.feet(p) < 510)
+            if closed:
+                self.rect = None
+            else:
+                self.rect["left"] -= 90
+            self.ticks(p, 14, lambda: p.current_action_key == "peek_exit")
+            y = p.y()
+            self.ticks(p, 10)
+            self.assertEqual(p.y(), y)                      # startled she stops
+            self.ends(p, closed)
+
+    def test_the_bubble_comes_along(self):
+        p = self.held(None)
+        p.show_critique("x", duration_ms=60000)
+        self.addCleanup(p.bubble.hide)
+        self.ticks(p, 12)
+        self.assertEqual((p.bubble.x(), p.bubble.y()), p._calc_bubble_pos(p.bubble.width(), p.bubble.height()))
+
     # ---- the bar ----
     def bar(self, p):
-        return p._bar is not None and p._bar.isVisible()
+        return p._bar is not None and p._bar.on
 
     def test_a_bar_means_she_will_hold_on(self):
         seen = set()
@@ -227,8 +326,8 @@ class WindowSide(Pets):
         p = self.beside(None)
         for side, edge in (("right", 480), ("left", 260)):
             self.carry(p, side)
-            self.assertLessEqual(abs(p._bar.geometry().center().x() - edge), 1)
-            self.assertEqual((p._bar.y(), p._bar.height()), (150, 360))
+            bar = p._bar.tab
+            self.assertEqual(bar.x() if side == "right" else bar.x() + bar.width(), edge)       # outside, close to it
         self.carry(p, "right", 120)
         self.assertFalse(self.bar(p))
         self.carry(p, "right")
@@ -237,12 +336,110 @@ class WindowSide(Pets):
         self.ticks(p, 10)
         self.assertFalse(self.bar(p))
 
+    def rows(self, p):
+        """From where to where on the screen she is drawn, top and bottom."""
+        img = QImage(p.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p.render(img, flags=p.RenderFlag.DrawChildren)
+        a = np.frombuffer(img.constBits().asstring(img.sizeInBytes()), np.uint8).reshape(img.height(), img.width(), 4)[:, :, 3]
+        r = np.where((a > 60).any(1))[0]
+        return p.y() + r[0], p.y() + r[-1] + 1
+
+    def test_as_high_as_she_is_and_at_once_where_she_is(self):
+        for h in (180, 240):
+            p = self.beside(None, target_height=h)
+            p.update_size(h)
+            for side in ("right", "left", "screen"):
+                if side == "screen":
+                    self.to(p, self.edge.x() - round(200 * p.scale_factor), 300)
+                else:
+                    self.carry(p, side, 0)
+                top, bottom = self.rows(p)
+                bar = p._bar.tab
+                self.assertLessEqual(max(abs(bar.y() - top), abs(bar.y() + bar.height() - bottom)), 6, (h, side))
+                y, asked = bar.y(), self.asked
+                for by in (7, -4, 12):              # each move of the mouse, without waiting for a step
+                    self.at = self.at[0], self.at[1] + by
+                    with mock.patch.object(self, "look", lambda p: None):
+                        self.mouse(p, QEvent.Type.MouseMove, *self.at)
+                    y += by
+                    self.assertEqual((p._bar.tab.y(), p._bar.tab.height()), (y, bar.height()))
+                self.assertEqual(self.asked, asked)
+
+    def test_it_stays_on_the_window_and_the_screen(self):
+        p = self.beside(None)
+        side = 150, 510
+        for y in (150 - p.height() // 2 - 10, 300, 510 - p.height() // 2 + 5):
+            self.carry(p, "right")
+            self.to(p, p.x(), y)
+            bar = p._bar.tab
+            self.assertTrue(self.bar(p) and side[0] <= bar.y() and bar.y() + bar.height() <= side[1] and bar.height() > 60, bar)
+        self.rect.update(top=self.edge.bottom() - 100, height=400)
+        self.carry(p, "right")
+        self.to(p, p.x(), self.edge.bottom() - 150)
+        self.assertLessEqual(p._bar.tab.bottom(), self.edge.bottom())
+
+    def look_of_it(self, p):
+        """The bar's window in RGBA, not premultiplied."""
+        img = p._bar.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        return np.frombuffer(img.constBits().asstring(img.sizeInBytes()), np.uint8).reshape(img.height(), img.width(), 4).astype(int)
+
+    def test_the_tab_is_a_grey_trapezoid(self):
+        p = self.beside(None)
+        for side in ("right", "left"):
+            self.carry(p, side)
+            self.ticks(p, 60)
+            a = self.look_of_it(p)
+            a = a if side == "right" else a[:, ::-1]        # (the edge is on the left)
+            tab = p._bar.tab
+            long, short = ((a[:, x, 3] > 128).sum() for x in (0, tab.width() - 2))
+            self.assertLessEqual(abs(long - tab.height()), 8)
+            self.assertTrue(10 < long - short < 50, (long, short))
+            c = a[a.shape[0] // 2, tab.width() // 2]
+            self.assertLess(max(c[:3]) - min(c[:3]), 20)
+            self.assertTrue(150 < c[3] < 235 and c[:3].min() > 170, c)
+            self.assertTrue(0 < a[a.shape[0] // 2, tab.width() + 3, 3] < 90)       # its shadow
+
+    def test_it_springs_out_and_is_pressed_in(self):
+        p = self.beside(None)
+        self.carry(p, "right", 120)
+        self.carry(p, "right")
+        bar = p._bar
+        def out(): return (self.look_of_it(p)[bar.height() // 2, :, 3] > 128).sum()
+        self.assertTrue(bar.on)
+        bar._since = self.clock.t - 0.03
+        self.assertLess(out(), 6)
+        self.ticks(p, 60)
+        self.assertTrue(9 <= out() <= 11, out())
+        with mock.patch.object(type(bar), "update") as again:       # at rest nothing is drawn
+            self.ticks(p, 30)
+            self.to(p, p.x(), p.y() + 9)
+            again.assert_not_called()
+        self.let_go(p)
+        self.assertTrue(bar.isVisible() and bar.pressed and not bar.on)
+        self.ticks(p, 5)
+        self.assertLess(out(), 8)
+        self.ticks(p, 30)
+        self.assertFalse(bar.isVisible())
+
+    def test_out_of_reach_it_goes_at_once(self):
+        p = self.beside(None)
+        self.carry(p, "right")
+        self.carry(p, "right", 120)
+        self.assertFalse(p._bar.on)
+        self.ticks(p, 8)
+        self.assertFalse(p._bar.isVisible())
+
     def test_on_top_and_at_the_edge_of_the_screen(self):
         p = self.beside(None)
         self.rect.update(top=420, height=140)
         self.to(p, 370 - p.width() // 2, 420 - p.height() + 14)
-        bar = p._bar.geometry()
+        bar = p._bar.tab
         self.assertTrue(self.bar(p) and bar.width() > bar.height())
+        self.assertEqual(bar.y() + bar.height(), 420)
+        self.assertLessEqual(abs(bar.width() - 240 * p.scale_factor), 2)
+        self.to(p, p.x() + 15, p.y())
+        self.assertEqual(p._bar.tab.x(), bar.x() + 15)
         self.let_go(p)
         self.assertEqual((p._perched_hwnd, self.bar(p)), (77, False))
         self.to(p, self.edge.x() - round(200 * p.scale_factor), p.y() - 100)
