@@ -266,7 +266,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         companion.attach(self, pet)
         if hasattr(pet, "set_audio_playing_checker"):
             pet.set_audio_playing_checker(self.speaker.is_playing)
-        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode), "live": bool(live_of(self)), "seen": self.picture.last is not None,
+        pet.switch_states = lambda: {"tts": bool(self.speaker.enabled), "auto": bool(self.auto_mode), "live": bool(live_of(self)), "seen": self.picture.seen(),
                                      "stopped": self.desktop_actor.stopped}
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)

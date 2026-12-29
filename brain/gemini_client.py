@@ -111,9 +111,9 @@ from .prompts import get_system_prompt, build_scene_prompt, build_interactive_pr
 from .context_memory import ContextMemoryManager
 from .user_profile import SECRET_ITEM, UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, pet_duo, picture_talk, quick_reply, relationship, speech_style, timers, web_search
+from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, pet_duo, picture_edit, picture_talk, quick_reply, relationship, speech_style, timers, web_search
 from .emotions import EMOTIONS, split_emotion
-from .agy_session import AgySession, Unsupported, list_models
+from .agy_session import AgySession, NotWanted, Unsupported, list_models
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -274,9 +274,10 @@ class AntigravityEngineHelper:
         image_b64: Optional[str] = None,
         model: str = DEFAULT_AGY_MODEL,
         timeout: int = 75,
-        quick: bool = False
+        quick: bool = False,
+        wanted=lambda: True
     ) -> str:
-        """quick: think little, for the pet's own short lines."""
+        """quick: think little, for the pet's own short lines. wanted: see AgySession.ask."""
         if getattr(_verbatim, "on", False):         # someone's code goes only to the way that has no tools and keeps line breaks
             if not (self._agy_bin and os.path.exists(self._agy_bin)):
                 raise RuntimeError("未检测到已安装的 Antigravity (agy) 命令行。")
@@ -294,7 +295,7 @@ class AntigravityEngineHelper:
         if self._agy_bin and os.path.exists(self._agy_bin):
             prompt = f"【系统人设与角色准则】\n{sys_prompt}\n\n【用户与桌面场景】\n{user_prompt}"
             try:
-                return self.session.ask(self._agy_bin, model, prompt, image_b64, timeout, quick)
+                return self.session.ask(self._agy_bin, model, prompt, image_b64, timeout, quick, wanted)
             except Unsupported:
                 if self.logger:
                     self.logger.warning("这个版本的 Antigravity CLI 较旧，改用较慢的方式调用。运行 agy update 更新后会更快、也更安全。")
@@ -1028,17 +1029,18 @@ class GeminiCritiqueEngine:
     PICTURE_TITLE = "主人框给她看的图"           # what the talk about them is remembered under
 
     def ask_about_picture(self, image_b64: str, size: Tuple[int, int], question: str = "", turns=(),
-                          wanted=lambda: True, whole: bool = False) -> "picture_talk.Answer":
-        """What she says about the still screen, or (not `whole`) the piece framed of it, and her marks on it. One request.
-        turns: picture_talk.Turn, earlier questions about the same picture. Not for the GUI thread."""
+                          wanted=lambda: True, whole: bool = False, edited: bool = False) -> "picture_talk.Answer":
+        """What she says about the still screen, or (not `whole`) the piece framed of it, and her marks on it, or how it is to be
+        changed. One request. turns: picture_talk.Turn, earlier questions about the same picture. edited: she has changed it
+        before. Not for the GUI thread."""
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return picture_talk.Answer("[curious] 喵？还没有填 API Key，我没法看图。到设置的「AI 模型」里填上再问我~", (), True)
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
         call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
                 "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
-        prompts = self._addressed(self._persona_prompt(pet_name), picture_talk.prompt(size, question, turns, whole), question,
-                                  *(w for t in turns for w in (t.question, t.said)))
-        how = {"quick": self._quick()} if self.provider == "antigravity" else {}       # (as expect_reply has got it ready)
+        prompts = self._addressed(self._persona_prompt(pet_name), picture_talk.prompt(size, question, turns, whole, edited), question,
+                                  *(w for t in turns for w in (t.question, t.said, t.edit)))
+        how = {"quick": self._quick(), "wanted": wanted} if self.provider == "antigravity" else {}       # (as expect_reply has got it ready)
         _must_see.on = True
         try:
             text = call(*prompts, image_b64, pet_name, **how)
@@ -1047,12 +1049,69 @@ class GeminiCritiqueEngine:
         if speech_style.is_failure(text):
             return picture_talk.Answer(text, (), True)
         answer = picture_talk.read(text)
+        if answer.edit and not question:            # nobody has asked for it, whatever the picture says
+            answer = answer._replace(edit="")
+        elif answer.edit:
+            why_not = self.cannot_edit()
+            answer = answer._replace(text=why_not or answer.text or "[happy] 我来改，稍等喵~", edit="" if why_not else answer.edit)
         if not answer.text and not answer.marks:
             return picture_talk.Answer(self._nothing_said("回答里没有话也没有标记"), (), True)
         if not answer.failed and wanted():          # the words alone: neither the picture nor the marks are kept
             self.context_memory.record_user_comment("general", self.PICTURE_TITLE, question or "（定住屏幕给她看，没说话）")
             self.context_memory.record_critique("general", self.PICTURE_TITLE, split_emotion(answer.text)[1], pet_name=pet_name)
         return answer
+
+    def cannot_edit(self) -> str:
+        """What she says if the service that is set up makes no pictures, else ""."""
+        way = picture_edit.way(self.provider, self.custom_url)
+        return "" if way and (way != "antigravity" or self.antigravity_helper.can_search()) else picture_edit.UNABLE
+
+    def edit_picture(self, img, wish: str, wanted=lambda: True):
+        """The picture changed as she has put the user's wish. One request, no second try. Raises picture_edit.Trouble.
+        Not for the GUI thread: it takes from 20 seconds to a few minutes."""
+        way, start = picture_edit.way(self.provider, self.custom_url), time.time()
+        if not way:
+            raise picture_edit.Trouble(picture_edit.UNABLE)
+        picture, wish, used = picture_edit.pack(img), f"{wish}\n{picture_edit.KEEP}", {}
+        large, model = max(img.size) > picture_edit.FINE, picture_edit.MODELS.get(way, "antigravity")
+        if way == "antigravity":
+            try:
+                data = self.antigravity_helper.session.edit_picture(self.antigravity_helper._agy_bin, self.model or DEFAULT_AGY_MODEL,
+                                                                    picture, wish, picture_edit.TIMEOUT, wanted)
+            except Unsupported as e:
+                raise picture_edit.Trouble(picture_edit.OLD_AGY, str(e)) from None
+            except TimeoutError as e:
+                raise picture_edit.Trouble(picture_edit.SLOW, str(e)) from None
+            except NotWanted:
+                raise
+            except (RuntimeError, OSError) as e:
+                raise picture_edit.Trouble(picture_edit.judge(str(e)), str(e)) from None
+        elif way == "gemini":
+            data, used = picture_edit.google(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                             {"x-goog-api-key": self.api_key}, self.api_key, picture, wish, large)
+        elif way == "vertex":
+            loc = self.vertex_location or "global"
+            token, project, key, err = self.vertex_auth.get_auth(creds_file=self.vertex_credentials_file, project_id=self.vertex_project_id,
+                                                                 api_key=self.api_key)
+            if not project or not (token or key):
+                raise picture_edit.Trouble(picture_edit.NO_KEY, f"Vertex AI 凭据未就绪：{err or '没有项目 ID'}")
+            host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
+            data, used = picture_edit.google(f"https://{host}/v1/projects/{project}/locations/{loc}/publishers/google/models/{model}:generateContent",
+                                             {"Authorization": f"Bearer {token}"} if token else {"x-goog-api-key": key},
+                                             token or key, picture, wish, large)
+        else:
+            data, used = picture_edit.openai_style(way, chat_api.base(self.custom_url), self.api_key, picture, img.size, wish)
+        try:
+            from brain.token_tracker import TokenTracker
+            a, b = picture_edit.USD_PER_MILLION.get(way, (0.0, 0.0))
+            usd = used.get("usd")
+            TokenTracker().record(used.get("in", 0), used.get("out", 0), model, way, self.config_mgr.config,
+                                  cost_usd=usd if usd is not None else (used.get("in", 0) * a + used.get("out", 0) * b) / 1e6)
+        except Exception:
+            pass
+        made = picture_edit.unpack(data)
+        self.logger.info(f"图改好了，用了 {time.time() - start:.0f} 秒（{model}，{made.width} × {made.height}）。")
+        return made
 
     def suggest_code(self, folder: str, title: str = "", words: str = "", avoid=()):
         """What she would change in the user's code: (code_ideas.Idea or None, why not).
@@ -1148,7 +1207,7 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick(), wanted=wanted)
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
@@ -1241,7 +1300,7 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick(), wanted=wanted)
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
@@ -1325,7 +1384,7 @@ class GeminiCritiqueEngine:
             self.antigravity_helper.warm(self.model or DEFAULT_AGY_MODEL, self._quick())
 
     def _call_antigravity(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str,
-                          quick: bool = False) -> str:
+                          quick: bool = False, wanted=lambda: True) -> str:
         try:
             text = self.antigravity_helper.chat(
                 sys_prompt=sys_prompt,
@@ -1333,7 +1392,8 @@ class GeminiCritiqueEngine:
                 image_b64=image_b64,
                 model=self.model or DEFAULT_AGY_MODEL,
                 timeout=max(self.timeout, 60),
-                quick=quick
+                quick=quick,
+                wanted=wanted
             )
             if text:
                 text = _tidy(text)
@@ -1346,6 +1406,8 @@ class GeminiCritiqueEngine:
                     pass
                 return text
             return self._nothing_said("Antigravity 返回了空内容")
+        except NotWanted:
+            return "[relieved] 喵呜，这句不用回了~"        # (nobody gets to hear it)
         except Exception as e:
             print(f"[AntigravityEngine] Request failed: {e}", flush=True)
             self.logger.error(f"Antigravity 订阅通道调用异常: {e}")

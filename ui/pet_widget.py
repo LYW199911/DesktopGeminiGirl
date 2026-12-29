@@ -435,8 +435,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         act_picture = QAction("定住画面问她" + (f" ({key})" if (key := self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")) else ""), self)
         act_picture.triggered.connect(self.ask_picture.emit)
         menu.addAction(act_picture)
-        if self.switch_states().get("seen"):
-            menu.addAction("看她标的图").triggered.connect(lambda _checked=False: self.see_picture.emit())
+        if seen := self.switch_states().get("seen"):
+            menu.addAction(seen).triggered.connect(lambda _checked=False: self.see_picture.emit())
 
         act_reopen = QAction("打开刚才的评论", self)
         act_reopen.triggered.connect(self.reopen_last_bubble)

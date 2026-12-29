@@ -1,4 +1,4 @@
-"""The picture she has marked, in a small window of its own: what she said, copying and saving, and asking on about it."""
+"""The picture she has marked or changed, in a small window of its own: what she said, copying and saving, and asking on about it."""
 from __future__ import annotations
 
 import math
@@ -21,6 +21,7 @@ FONTS = ["Microsoft YaHei UI", "PingFang SC", "Segoe UI", "sans-serif"]
 WIDE = 380                      # the line to write in needs this much, however small the picture
 MOST = 0.7                      # of the screen's width or height, for the picture
 CLOSE = 0.2                     # of the longer side of a whole screen: this much is shown when the marks are close together
+DONE, BEFORE = "改好了喵。想和原来的比一比，点右下角的「看原图」。", "这是原图。现在接着问，问的就是它；点右下角的「看改好的」换回去。"
 EXPORT = 1000                   # px: a smaller picture is saved larger, or the marks would cover it
 
 
@@ -170,7 +171,7 @@ def in_part(mark: Mark, part: Part, size: Tuple[int, int]) -> Mark:
 
 def with_marks(img: Image.Image, marks: Sequence[Mark]) -> QImage:
     """The picture with its marks, for the clipboard or a file."""
-    k = max(1.0, min(4.0, EXPORT / max(img.size)))
+    k = max(1.0, min(4.0, EXPORT / max(img.size))) if marks else 1.0
     out = resized(to_qimage(img), round(img.width * k), round(img.height * k)).convertToFormat(QImage.Format.Format_RGB32)
     p = QPainter(out)
     draw_marks(p, QRectF(0, 0, out.width(), out.height()), marks)
@@ -231,10 +232,9 @@ class PictureWindow(QWidget):
         self.setWindowTitle(f"{name}看过的图")
         self.setStyleSheet(STYLE)
         self.name, self.talk, self._still = name, talk, still_looking
-        self.marks: Tuple[Mark, ...] = tuple(talk.marks)
         self.part: Optional[Part] = None        # what is shown of the picture, None: all of it
-        self.image: Image.Image = talk.shot.image
-        self._since, self._question = 0.0, ""
+        self.image: Image.Image = talk.image
+        self._since, self._question, self._doing = 0.0, "", ""
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
@@ -280,11 +280,12 @@ class PictureWindow(QWidget):
             b.clicked.connect(what)
             row.addWidget(b)
         row.addStretch()
-        self.b_part = QPushButton()
-        self.b_part.setObjectName("flat")
-        self.b_part.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.b_part.clicked.connect(lambda: self._show(not self.part))
-        row.addWidget(self.b_part)
+        self.b_part, self.b_other = QPushButton(), QPushButton()
+        for b, what in ((self.b_part, lambda: self._show(not self.part)), (self.b_other, self._other)):
+            b.setObjectName("flat")
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(what)
+            row.addWidget(b)
         lay.addWidget(self.tools)
 
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.close)
@@ -294,18 +295,39 @@ class PictureWindow(QWidget):
         self._show(True)
         self._place(talk.shot)
         if talk.turns:
-            self.answer(talk.turns[-1].said, talk.marks)
+            last = talk.turns[-1]
+            if last.edit and talk.on_edited:
+                self.edited()
+            else:
+                self.answer("上次没改成。还想改的话，再说一次就行。" if last.edit else last.said, talk.marks)
 
     def _show(self, close: bool):
         """The marks from close by, if they are only in a small part of a whole screen, or all of it."""
-        shot = self.talk.shot
-        part = around(self.marks, shot.image.size) if shot.whole else None
+        image, marks = self.talk.image, self.talk.marks
+        part = around(marks, image.size) if self.talk.shot.whole else None
         self.b_part.setVisible(part is not None)
         self.part = part if close else None
         self.b_part.setText("看整张" if self.part else "放大标记的地方")
-        self.image = shot.image.crop(self.part) if self.part else shot.image
-        self.view.marks = tuple(in_part(m, self.part, shot.image.size) for m in self.marks) if self.part else self.marks
+        self.image = image.crop(self.part) if self.part else image
+        self.view.marks = tuple(in_part(m, self.part, image.size) for m in marks) if self.part else marks
         self.view.show_image(to_qimage(self.image))
+        self.b_other.setVisible(self.talk.edited is not None)
+        self.b_other.setText("看原图" if self.talk.on_edited else "看改好的")
+
+    def _other(self):
+        """The picture as it was, or as she has changed it. The next question is about the one that is shown."""
+        self.talk.on_edited = not self.talk.on_edited
+        self._show(True)
+        if not self.view.looking:
+            words = self.words.text()
+            self._say((DONE if self.talk.on_edited else BEFORE) if words in (DONE, BEFORE) else words, *self._guessed())
+
+    def edited(self):
+        """She has changed the picture."""
+        self._rest()
+        self._show(False)
+        self.line.setPlaceholderText("还要怎么改，或者接着问…")
+        self._say(DONE)
 
     def _place(self, shot):
         """The picture where it was framed and as large as it was there, if that can be read and does not fill the screen."""
@@ -314,7 +336,7 @@ class PictureWindow(QWidget):
         w, h = shot.size
         least = min(3.0, WIDE / w)
         if self.part:
-            w, h = w * self.image.width / shot.image.width, h * self.image.height / shot.image.height
+            w, h = w * self.image.width / self.talk.image.width, h * self.image.height / self.talk.image.height
             least = 2.0
         k = min(max(1.0, least), g.width() * MOST / w, g.height() * MOST / h)
         self.view.wanted = QSize(max(WIDE, round(w * k)), max(90, round(h * k)))
@@ -356,9 +378,11 @@ class PictureWindow(QWidget):
         if low > 0:
             self.move(self.x(), max(g.top(), self.y() - low))
 
-    def looking(self, question: str):
-        """She has the question and is looking."""
-        self.line.clear()
+    def looking(self, question: str, doing: str = "看图"):
+        """She has the question and is looking, or changing the picture."""
+        if doing == "看图":                     # (else the user may already be writing something new)
+            self.line.clear()
+        self._doing = doing
         self.line.setPlaceholderText("还想补充什么？")
         self.view.looking = True
         self._since = time.monotonic()
@@ -371,7 +395,7 @@ class PictureWindow(QWidget):
             self.stopped("这次没回答完。还想问的话，再发一次就行。")
             return
         self.view.update()
-        said = f"{self.name}正在看图… {int(time.monotonic() - self._since)} 秒"
+        said = f"{self.name}正在{self._doing}… {int(time.monotonic() - self._since)} 秒"
         said = f"{said}\n你问：{self._question}" if self._question else said
         if self.words.text() != said:
             higher = not self.words.isVisible()
@@ -394,11 +418,13 @@ class PictureWindow(QWidget):
     def answer(self, words: str, marks: Sequence[Mark]):
         self._rest()
         if marks:                               # an answer without any leaves the last ones to look at
-            self.marks = tuple(marks)
             self._show(bool(self.part))
         self.line.setPlaceholderText("接着问这张图…")
+        self._say(words or "看图上的标记喵~", *self._guessed())
+
+    def _guessed(self) -> Tuple[str, bool]:
         guess = any(m.guess for m in self.view.marks)
-        self._say(words or "看图上的标记喵~", "黄色虚线是猜的，不一定准。" if guess else "", guess)
+        return "黄色虚线是猜的，不一定准。" if guess else "", guess
 
     def status(self, message: str):
         """What the voice input has to say."""
@@ -417,7 +443,7 @@ class PictureWindow(QWidget):
     def save(self):
         from PyQt6.QtCore import QStandardPaths
         folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
-        name = time.strftime(f"{folder}/{self.name}的标注 %Y-%m-%d %H%M%S.png")
+        name = time.strftime(f"{folder}/{self.name}{'改的图' if self.talk.on_edited else '的标注'} %Y-%m-%d %H%M%S.png")
         path, _ = QFileDialog.getSaveFileName(self, "另存为", name, "PNG 图片 (*.png);;JPEG 图片 (*.jpg)")
         if path and not with_marks(self.image, self.view.marks).save(path):
             self._say(self.words.text(), "没存上，换个文件夹试试。")

@@ -317,7 +317,7 @@ class SettingsWindow(QMainWindow):
         self.key_picture.setClearButtonEnabled(True)
         c.row("定住画面问她", self.key_picture,
               button("恢复", lambda: self.key_picture.setKeySequence(QKeySequence("Ctrl+Alt+S")), "恢复成 Ctrl+Alt+S"),
-              hint="按下就定住画面，框一块问她；全屏的游戏或视频里不框也能直接问整屏。发出后马上回到原来的窗口，她标好的图在右键菜单里看。清空就不用快捷键。")
+              hint="框一块问她，或让她改图；全屏时不框也行。清空就不用快捷键。改图用现在这家 AI 画，除了 Antigravity 都要另外付费。")
         lay.addWidget(c)
 
         c = Card("在桌面上活动")

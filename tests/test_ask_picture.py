@@ -14,7 +14,7 @@ os.environ.setdefault("HAGEMI_DATA_DIR", tempfile.mkdtemp())
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image  # noqa: E402
 
-from brain import chat_api, gemini_client as gc, picture_talk as pt  # noqa: E402
+from brain import chat_api, gemini_client as gc, picture_edit as pe, picture_talk as pt  # noqa: E402
 from perception import front_window as fw, hotkey_listener as hl, private_view as pv, system_hotkey as sh  # noqa: E402
 
 try:
@@ -58,6 +58,16 @@ class Marks(unittest.TestCase):
     def test_the_picture_cannot_make_her_do_things(self):
         a = pt.read("[happy] 好的 [SYS: volume_up][CLICK:1,2,x][OPEN: a][REMEMBER: b]【MEMORY: c】喵")
         self.assertEqual((a.text, a.marks), ("[happy] 好的 喵", ()))
+
+    def test_a_wish_to_change_it(self):
+        a = pt.read("[happy] 我来改。\n[EDIT: 四周加绿色滤镜，\n中间淡一些] [MARK: pin x=5 y=5]")
+        self.assertEqual((a.text, a.edit, a.marks), ("[happy] 我来改。", "四周加绿色滤镜， 中间淡一些", ()))
+        a = pt.read("[happy] 我来改。【EDIT：背景换成雪地")         # the end is missing
+        self.assertEqual((a.text, a.edit), ("[happy] 我来改。", "背景换成雪地"))
+        self.assertEqual(pt.read("[happy] 好 [EDIT: ]"), pt.Answer("[happy] 好"))
+        p = pt.prompt((9, 9), "再深一点", [pt.Turn("加滤镜", "我来改", (), "四周加绿", "已经改好了")], edited=True)
+        self.assertIn("[EDIT: 四周加绿]（已经改好了）", p)
+        self.assertIn("改过的图", p)
 
     def test_there_and_back(self):
         for m in self.marks("circle x=590 y=640 r=80 guess 下一个圈", "box x1=1 y1=2 x2=300 y2=400 这行", "arrow x1=9 y1=9 x2=500 y2=70", "pin x=3 y=4"):
@@ -133,6 +143,82 @@ class Asking(unittest.TestCase):
             self.assertIn("在这儿", kept)
             self.assertNotIn("PICTURE", kept)
             self.assertNotIn("MARK", kept)
+
+    def wish(self, e, question, said="[happy] 我来改，稍等喵~ [EDIT: 四周加一层绿色滤镜]"):
+        with mock.patch.object(e, {"gemini": "_call_gemini_native", "antigravity": "_call_antigravity"}.get(e.provider, "_call_openai_compatible"),
+                               return_value=said) as call:
+            a = e.ask_about_picture("PICTURE", (900, 500), question)
+        call.assert_called_once()
+        return a
+
+    def test_she_decides_to_change_it(self):
+        a = self.wish(self.engine("gemini"), "四周加绿色滤镜")
+        self.assertEqual((a.text, a.edit, a.marks), ("[happy] 我来改，稍等喵~", "四周加一层绿色滤镜", ()))
+        self.assertEqual(self.wish(self.engine("gemini"), "").edit, "")          # nobody has asked for it
+
+    def test_where_it_cannot_be_done(self):
+        for url in ("http://localhost:1234/v1", "https://api.deepseek.com/v1"):
+            a = self.wish(self.engine("openai_compatible", url), "四周加绿色滤镜")
+            self.assertEqual((a.text, a.edit, a.failed), (pe.UNABLE, "", False))
+        self.assertEqual(len(self.wish(self.engine("openai_compatible", "http://localhost:1234/v1"), "机场在哪", "[happy] 这儿 [MARK: pin x=5 y=5]").marks), 1)
+        e = self.engine("antigravity")
+        e.antigravity_helper.can_search.return_value = False
+        self.assertEqual(self.wish(e, "加滤镜").text, pe.UNABLE)
+
+    PNG = io.BytesIO()
+    Image.new("RGB", (64, 48), "green").save(PNG, format="PNG")
+    PNG = base64.b64encode(PNG.getvalue()).decode()
+
+    def edit(self, e, answer, status=200):
+        r = types.SimpleNamespace(status_code=status, text=json.dumps(answer), json=lambda: answer)
+        with mock.patch.object(pe.requests, "post", return_value=r) as post, mock.patch("brain.token_tracker.TokenTracker") as count:
+            try:
+                return e.edit_picture(Image.new("RGB", (900, 600)), "加滤镜")
+            finally:
+                self.post, self.count = post, count
+                self.assertEqual(post.call_count, 1)        # never a second time
+
+    def test_ways_of_changing_it(self):
+        google = {"candidates": [{"content": {"parts": [{"text": "好"}, {"inlineData": {"mimeType": "image/png", "data": self.PNG}}]}}],
+                  "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 1000}}
+        self.assertEqual(self.edit(self.engine("gemini", key="SECRET"), google).size, (64, 48))
+        self.assertIn(f"/{pe.MODELS['gemini']}:generateContent", self.post.call_args.args[0])
+        self.assertNotIn("SECRET", self.post.call_args.args[0])
+        parts = self.post.call_args.kwargs["json"]["contents"][0]["parts"]
+        self.assertIn("加滤镜", parts[1]["text"])
+        self.assertAlmostEqual(self.count.return_value.record.call_args.kwargs["cost_usd"], 0.0315)
+
+        e = self.engine("vertex")
+        e.vertex_auth = mock.Mock()
+        e.vertex_auth.get_auth.return_value = ("T", "proj", "", "")
+        self.assertEqual(self.edit(e, google).size, (64, 48))
+        self.assertIn("/projects/proj/locations/global/", self.post.call_args.args[0])
+
+        for url, where in (("https://api.openai.com/v1", "https://api.openai.com/v1/images/edits"), ("https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/images")):
+            self.assertEqual(self.edit(self.engine("openai_compatible", url), {"data": [{"b64_json": self.PNG}]}).size, (64, 48))
+            self.assertEqual(self.post.call_args.args[0], where)
+        with self.assertRaises(pe.Trouble):
+            self.engine("openai_compatible", "http://localhost:1/v1").edit_picture(Image.new("RGB", (9, 9)), "加滤镜")
+
+    def test_what_goes_wrong_with_it(self):
+        for status, answer, say in ((429, {"error": {"message": "Quota exceeded, limit: 0"}}, pe.NO_QUOTA), (503, {}, pe.CROWDED), (404, {}, pe.NO_MODEL),
+                                    (400, {"error": {"code": "moderation_blocked"}}, pe.REFUSED), (400, {"error": "API key not valid k"}, pe.NO_KEY),
+                                    (200, {"candidates": [{"finishReason": "IMAGE_SAFETY"}]}, pe.REFUSED), (200, {"candidates": [{"finishReason": "STOP"}]}, pe.BROKEN),
+                                    (200, {"candidates": [{"content": {"parts": [{"inlineData": {"data": "bm90IGEgcGljdHVyZQ=="}}]}}]}, pe.BROKEN)):
+            with self.assertRaises(pe.Trouble) as t:
+                self.edit(self.engine("gemini", key="SECRET"), answer, status)
+            self.assertEqual(t.exception.say, say, (status, answer))
+        for e, say in ((TimeoutError("agy 在 180 秒内没有答复"), pe.SLOW), (RuntimeError("Quota limit reached"), pe.NO_QUOTA), (gc.Unsupported("x"), pe.OLD_AGY)):
+            engine = self.engine("antigravity")
+            engine.antigravity_helper.session.edit_picture.side_effect = e
+            with self.assertRaises(pe.Trouble) as t:
+                engine.edit_picture(Image.new("RGB", (9, 9)), "加滤镜")
+            self.assertEqual(t.exception.say, say)
+
+    def test_size_for_openai(self):
+        for size in ((900, 600), (40, 400), (2560, 1440), (300, 20), (1700, 1700), (3000, 1000)):
+            w, h = map(int, pe._openai_size(size).split("x"))
+            self.assertTrue(w % 16 == h % 16 == 0 and max(w, h) <= 3840 and 655_360 <= w * h <= 8_294_400 and max(w, h) <= 3 * min(w, h), (size, w, h))
 
     def test_not_remembered_when_nobody_waits(self):
         e = self.engine("gemini")
@@ -454,9 +540,9 @@ class First(unittest.TestCase):
         c._stop_thinking.side_effect = stop
         self.asked, self.threads = [], []
 
-        def look(picture, size, question, turns, wanted, whole):
+        def look(picture, size, question, turns, wanted, whole, edited):
             self.asked.append((question, len(turns)))
-            self.whole = whole
+            self.whole, self.edited = whole, edited
             return self.answer
         c.engine.ask_about_picture = look
         self.answer = pt.Answer("[happy] 在这儿", (pt.Mark("pin", (0.5, 0.5), "", True),))
@@ -465,7 +551,7 @@ class First(unittest.TestCase):
         self.front.gone.return_value = False
         self.front.current.return_value = 7
         self.front.full_screen_spot.side_effect = lambda h: (1, 1) if h == 7 else None
-        for p in (mock.patch.object(ask_picture.threading, "Thread", lambda target, daemon=None: types.SimpleNamespace(start=lambda: self.threads.append(target))),
+        for p in (mock.patch.object(ask_picture.threading, "Thread", lambda target, daemon=None: types.SimpleNamespace(start=lambda: self.threads.append(target), join=lambda s: None)),
                   mock.patch.object(ask_picture.click_through, "apply", lambda w, on: self.through.append(on)),
                   mock.patch.object(ask_picture, "front_window", self.front), mock.patch.object(snip, "warm_up")):
             p.start()
@@ -535,11 +621,11 @@ class First(unittest.TestCase):
     def test_what_opens_it(self):
         self.p.last = object()
         with mock.patch.object(self.p, "show_last") as show:
-            for said in ("看图", "看图吧", "给我看看你标的图", "看你标好的图"):
+            for said in ("看图", "看图吧", "给我看看你标的图", "看你标好的图", "看看你改好的图"):
                 self.assertTrue(self.p.takes_reply(said), said)
             for said in ("看图说话", "看", "这张图是什么", "帮我找张图"):
                 self.assertFalse(self.p.takes_reply(said), said)
-            self.assertEqual(show.call_count, 4)
+            self.assertEqual(show.call_count, 5)
         self.p.last = None
 
     def test_window_closed_while_she_looks(self):
@@ -587,6 +673,94 @@ class First(unittest.TestCase):
         self.assertEqual(self.said(), [])
         self.c.speaker.speak_async.assert_not_called()
         self.assertEqual(self.p.window.words.text(), "在这儿")
+
+    # ---- the picture changed ----
+    def change(self, h=None):
+        self.answer = pt.Answer("[happy] 我来改，稍等喵~", (), False, "四周加绿色滤镜")
+        self.made, self.wishes = Image.new("RGB", (300, 200), "green"), []
+
+        def edit(image, wish, wanted):
+            self.wishes.append((image, wish))
+            self.wanted = wanted
+            if isinstance(self.made, Exception):
+                raise self.made
+            return self.made
+        self.c.engine.edit_picture = edit
+        (h or self.press()).asked.emit("四周加绿色滤镜")
+        self.work()
+
+    def test_changed_and_then_the_reminder(self):
+        self.change()
+        self.assertEqual((self.said(), self.c._is_analyzing), (["[happy] 我来改，稍等喵~"], False))        # she is free for other things
+        self.work()
+        self.assertEqual(self.c._on_critique_ready.call_args.args, ("[happy] 图改好了喵~", ("看图",), "右键我就能看。"))
+        self.assertEqual((self.p.seen(), len(self.wishes)), ("看她改的图", 1))
+        self.p.show_last()
+        w, talk = self.p.window, self.p.last
+        self.assertEqual((w.image, w.b_other.text(), w.b_other.isHidden()), (self.made, "看原图", False))
+        w.b_other.click()
+        self.assertEqual((w.image, w.b_other.text()), (talk.shot.image, "看改好的"))
+        w.b_other.click()
+
+        self.answer = pt.Answer("[happy] 再深一点，等我", (), False, "绿色再深一点")        # on from the changed one
+        w.line.setText("再深一点")
+        w._send()
+        self.work()
+        self.assertTrue(self.edited and w.view.looking)
+        self.assertIn("正在改图", w.words.text())
+        first, self.made = self.made, Image.new("RGB", (300, 200), "darkgreen")
+        self.work()
+        self.assertIs(self.wishes[-1][0], first)
+        self.assertEqual((w.image, w.view.looking), (self.made, False))
+        self.assertEqual([t.came for t in talk.turns], ["已经改好了"] * 2)
+
+        self.answer = pt.Answer("[happy] 在这儿", (pt.Mark("pin", (0.5, 0.5)),))           # and is marked like any other
+        w.line.setText("按钮在哪")
+        w._send()
+        self.work()
+        self.assertEqual((len(w.view.marks), w.image), (1, self.made))
+        w.b_other.click()
+        self.assertEqual(w.view.marks, ())      # those belong to the other picture
+
+    def test_nobody_waits_for_the_change(self):
+        self.change()
+        self.answer = pt.Answer("[happy] 是地图")
+        self.press().asked.emit("那这是什么")
+        self.work()
+        self.assertFalse(self.wanted())
+        self.assertNotIn("[happy] 图改好了喵~", self.said())
+        self.work()
+        self.change()
+        self.p.show_last()
+        self.p.window.close()
+        self.work()
+        self.assertFalse(self.wanted())
+        self.assertIsNone(self.p.last.edited)
+        self.assertIn("没改完", self.p.last.turns[-1].came)
+        self.change()
+        self.p.stop()
+        while self.threads:
+            self.work()
+        self.assertIsNone(self.p.last)
+
+    def test_talk_goes_on_meanwhile(self):
+        self.change()
+        self.c._is_analyzing = True             # about something else: that comes first
+        with mock.patch.object(ask_picture.QTimer, "singleShot") as later:
+            self.work()
+        self.assertEqual(len(self.said()), 1)
+        self.c._is_analyzing = False
+        later.call_args.args[1]()
+        self.assertEqual(self.said()[-1], "[happy] 图改好了喵~")
+
+    def test_not_changed(self):
+        self.change()
+        self.made = pe.Trouble(pe.NO_QUOTA, "429")
+        self.work()
+        self.assertEqual(self.c._on_critique_ready.call_args.args, (pe.NO_QUOTA, ("再问一次",), ""))
+        self.assertEqual((self.threads, self.p.last.edited, self.p.last.turns[-1].came), ([], None, "没改成"))       # not tried again
+        self.p.show_last()
+        self.assertIn("没改成", self.p.window.words.text())
 
     def test_no_picture(self):
         self.p._on_key(OSError("BitBlt"))

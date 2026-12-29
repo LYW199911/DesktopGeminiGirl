@@ -1,5 +1,6 @@
 """「定住画面问她」: a shortcut holds the screen still. In full screen she comes to it and is asked about all of it or a piece;
 on the desktop a piece is framed first and she stays where she is. Then the user is back at once where they were. She answers in words; what she has marked on the picture is there to be looked at afterwards.
+When the user wants the picture changed she says so and goes to work on it; meanwhile the user does what they like.
 
 Nothing is taken or sent but on the user's own key. One picture is kept, the last one, only in memory and for KEEP_MINUTES."""
 from __future__ import annotations
@@ -11,7 +12,8 @@ from typing import List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, QRect, QTimer, pyqtSignal
 
-from brain import picture_talk
+from brain import picture_edit, picture_talk
+from brain.agy_session import NotWanted
 from brain.emotions import split_emotion
 from brain.user_profile import without_secrets
 from perception import front_window, private_view
@@ -23,22 +25,37 @@ KEEP_MINUTES = 60               # longer than a round of most games
 WAIT_FOR_GAME = 180             # seconds a still picture is kept for the user to come out of an exclusive game
 STEP_ASIDE = 2.5                # seconds the game has for getting out of the way, and for coming back
 SEE, AGAIN = "看图", "再问一次"
-_SEE = re.compile(r"(?:我)?(?:看|打开|给我看)(?:一下|一看|看)?(?:你|她)?(?:刚才|刚刚)?(?:标|画)?(?:好|出来)?的?图[吧呀啊喵~。！! ]*")
+_SEE = re.compile(r"(?:我)?(?:看|打开|给我看)(?:一下|一看|看)?(?:你|她)?(?:刚才|刚刚)?(?:标|画|改|修)?(?:好|出来)?的?图[吧呀啊喵~。！! ]*")
 
 
 class Talk:
-    """What was said about one picture."""
+    """What was said about one picture, and what she has made of it."""
 
     def __init__(self, shot: snip.Shot):
         self.shot = shot
         self.turns: List[picture_talk.Turn] = []
-        self.marks: Tuple[picture_talk.Mark, ...] = ()
+        self.edited = None                      # the picture as she has changed it, the last time
+        self.on_edited = False                  # that is the one being looked at, and asked about
+        self._marks = {}                        # on_edited → the marks on that picture
+
+    @property
+    def image(self):
+        return self.edited if self.on_edited else self.shot.image
+
+    @property
+    def marks(self) -> Tuple[picture_talk.Mark, ...]:
+        return self._marks.get(self.on_edited, ())
+
+    @marks.setter
+    def marks(self, marks):
+        self._marks[self.on_edited] = tuple(marks)
 
 
 class AskPicture(QObject):
     pressed = pyqtSignal(object)                # a snip.Frame, or why there is none; from the thread of the shortcut
     refused = pyqtSignal(str)                   # the shortcut that could not be had
     _answered = pyqtSignal(int, object)
+    _painted = pyqtSignal(int, object)          # the changed picture, or picture_edit.Trouble
 
     def __init__(self, controller):
         super().__init__()
@@ -50,6 +67,10 @@ class AskPicture(QObject):
         self._talk: Optional[Talk] = None       # what she is thinking about, for the request
         self._seq = 0
         self._question = ""
+        self._about_edited = False              # it is about the picture as she has changed it
+        self._painting: Optional[Talk] = None   # whose picture she is changing, _paint_no: the how manieth
+        self._paint_no = 0
+        self._painter: Optional[threading.Thread] = None
         self._late = False                      # she had no way of giving her last answer
         self._listening = None                  # the window that the words now being recorded are for
         self._frame: Optional[snip.Frame] = None        # waits for a game to step aside
@@ -62,6 +83,7 @@ class AskPicture(QObject):
         self.pressed.connect(self._on_key)
         self.refused.connect(self._no_key)
         self._answered.connect(self._on_answer)
+        self._painted.connect(self._on_painted)
         self._game = QTimer(self)
         self._game.timeout.connect(self._wait_for_game)
         self._forget = QTimer(self)
@@ -158,7 +180,8 @@ class AskPicture(QObject):
             self._close_window()
         c.make_way_for_user()
         h = self.hold = snip.Hold(frame, self._get("voice_hotkey", "Ctrl+F1"), self.last is not None,
-                                  "上一张还在看。现在再问，就不等它了" if self.asking() else "")
+                                  "上一张还在看。现在再问，就不等它了" if self.asking() else
+                                  "上一张还在改。现在再问，就不改它了" if self._painting else "")
         h.row.b_speak.setVisible(not live_of(c))        # (during 陪看 the voice belongs to that)
         h.asked.connect(self._ask_held)
         h.speak.connect(self._speak)
@@ -280,7 +303,15 @@ class AskPicture(QObject):
             self._forget.stop()
         else:
             self._forget.start(KEEP_MINUTES * 60000)
-        self.c.tray.act_seen.setVisible(talk is not None)
+        self._name_it()
+
+    def _name_it(self):
+        self.c.tray.act_seen.setText(self.seen() or "看她标的图")
+        self.c.tray.act_seen.setVisible(self.last is not None)
+
+    def seen(self) -> str:
+        """The menus' entry for the picture that is kept, "" when there is none."""
+        return "" if self.last is None else "看她改的图" if self.last.edited else "看她标的图"
 
     def takes_reply(self, text: str) -> bool:
         """「看图」 and 「再问一次」 on her bubble, or said to her."""
@@ -308,7 +339,8 @@ class AskPicture(QObject):
             self.window.open()
             return
         self._close_window()
-        w = self.window = PictureWindow(self.last, self._get("pet_name", "哈Gemi"), self._get("voice_hotkey", "Ctrl+F1"), self.asking)
+        w = self.window = PictureWindow(self.last, self._get("pet_name", "哈Gemi"), self._get("voice_hotkey", "Ctrl+F1"),
+                                        lambda: self.asking() or self._painting is not None)
         w.asked.connect(lambda question: self.ask(question, w.talk))
         w.speak.connect(self._speak)
         w.closed.connect(self._window_closed)
@@ -316,11 +348,15 @@ class AskPicture(QObject):
             private_view.keep_out(int(w.winId()))
         if self.asking() and self._talk is w.talk:
             w.looking(self._question)
+        elif self._painting is w.talk:
+            w.looking(self._question, "改图")
         w.open(in_front)
 
     def _window_closed(self):
         if self.window is not None and self.asking() and self._talk is self.window.talk:
             self.c._stop_thinking()             # the answer was for this window
+        if self.window is not None and self._painting is self.window.talk:
+            self._stop_painting()
         if self._back[0]:
             self._go_back()
         self._close_window()
@@ -343,6 +379,10 @@ class AskPicture(QObject):
         self._release(back=False)
         self._close_window()
         self._forget.stop()
+        self._stop_painting()
+        if self._painter is not None and self.c.engine.provider == "antigravity":
+            # agy's files go with it (the program ends without waiting for threads)
+            self._painter.join(4)
         self.last = self._failed = self._talk = None
 
     # ---- asking ----
@@ -371,6 +411,7 @@ class AskPicture(QObject):
         other = self.asking() and self._talk is not talk or c._reviewing == c._analyze_seq
         before = c._unanswered if c._is_analyzing and not other else ""
         question = "\n".join(p for p in (before, question) if p and p != picture_talk.NOTHING_ASKED)
+        self._stop_painting()
         self._question, self._talk, self._failed = question, talk, None
         c._stop_thinking()
         c._is_analyzing, c._unanswered = True, question or picture_talk.NOTHING_ASKED
@@ -382,8 +423,9 @@ class AskPicture(QObject):
         c.rate_limiter.user_engaged()
         c._opened_turn += 1                     # this answer opens and clicks nothing
         c._intent_region = c._click_shot = c._desktop_shot = c._system_for = None
-        image, turns, whole = talk.shot.image, list(talk.turns), talk.shot.whole
-        c.logger.info(f"主人定住画面问她（{'整屏' if whole else '框了一块'}，{image.width} × {image.height}）："
+        image, turns, whole, edited = talk.image, list(talk.turns), talk.shot.whole, talk.on_edited
+        self._about_edited = edited
+        c.logger.info(f"主人定住画面问她（{'她改过的图' if edited else '整屏' if whole else '框了一块'}，{image.width} × {image.height}）："
                       + (f"\"{without_secrets(question)}\"" if question else "（没说话）"))
         if self.window is not None and self.window.talk is talk:
             self.window.looking(question)
@@ -391,7 +433,8 @@ class AskPicture(QObject):
         def worker():
             try:
                 picture, size = picture_talk.fit(image, whole)
-                answer = c.engine.ask_about_picture(picture, size, question, turns, whole=whole, wanted=lambda: seq == c._analyze_seq)
+                answer = c.engine.ask_about_picture(picture, size, question, turns, whole=whole, edited=edited,
+                                                    wanted=lambda: seq == c._analyze_seq)
             except Exception as e:
                 c.logger.error(f"看图出错: {e}")
                 answer = picture_talk.Answer("[shocked] 喵呜，网络开小差了，刚才没看成…", (), True)
@@ -418,8 +461,13 @@ class AskPicture(QObject):
                 self._forget.start(KEEP_MINUTES * 60000)
                 self._tell(answer.text, "", AGAIN)
             return
-        talk.turns.append(picture_talk.Turn(self._question, words, answer.marks))
+        talk.turns.append(picture_talk.Turn(self._question, words, answer.marks, answer.edit))
+        if answer.edit:
+            self._paint(talk, answer.edit, talk.edited if self._about_edited else talk.shot.image)
+            self._tell(answer.text)
+            return
         if answer.marks:
+            talk.on_edited = self._about_edited         # (the user may have looked at the other one meanwhile)
             talk.marks = answer.marks
             c.logger.info(f"她在图上标了 {len(answer.marks)} 处。")
             self._keep(talk)
@@ -434,17 +482,85 @@ class AskPicture(QObject):
         if talk is not self.last:
             self._talk = None
 
+    # ---- changing the picture ----
+    def _paint(self, talk: Talk, wish: str, image):
+        c = self.c
+        self._keep(talk)
+        self._painting = talk
+        self._paint_no += 1
+        no = self._paint_no
+        c.logger.info(f"她去改图了：{without_secrets(wish)}")
+        if self.window is not None and self.window.talk is talk:
+            self.window.looking(self._question, "改图")
+
+        def worker():
+            try:
+                made = c.engine.edit_picture(image, wish, wanted=lambda: no == self._paint_no)
+            except NotWanted:
+                return
+            except picture_edit.Trouble as e:
+                c.logger.error(f"图没改成：{e}")
+                made = e
+            except Exception as e:
+                c.logger.error(f"改图出错: {type(e).__name__}: {e}")
+                made = picture_edit.Trouble(picture_edit.BROKEN)
+            self._painted.emit(no, made)
+        self._painter = threading.Thread(target=worker, daemon=True)
+        self._painter.start()
+
+    def _stop_painting(self):
+        """What she is making is not wanted any more."""
+        talk, self._painting = self._painting, None
+        self._paint_no += 1
+        if talk is not None:
+            self.c.logger.info("改到一半的图不要了。")
+            self._came(talk, "没改完，主人就不等了")
+
+    @staticmethod
+    def _came(talk: Talk, how: str):
+        talk.turns[-1] = talk.turns[-1]._replace(came=how)
+
+    def _on_painted(self, no: int, made):
+        if no != self._paint_no or self._painting is None:
+            return
+        talk, w = self._painting, self.window
+        w = w if w is not None and w.talk is talk else None
+        if w is None and self.c._is_analyzing:  # she is just about to say something else
+            QTimer.singleShot(1000, lambda: self._on_painted(no, made))
+            return
+        self._painting = None
+        self._talk = None
+        if isinstance(made, picture_edit.Trouble):
+            self._came(talk, "没改成")
+            if w is not None:
+                w.stopped(split_emotion(made.say)[1])
+                self._tell(made.say)
+            else:
+                self._failed = (talk, self._question)
+                self._tell(made.say, "", AGAIN)
+            return
+        self._came(talk, "已经改好了")
+        talk.edited, talk.on_edited, talk.marks = made, True, ()
+        self._keep(talk)
+        if w is not None:
+            w.edited()
+            self._tell("[happy] 改好了喵，看看行不行~")
+        elif not self._tell("[happy] 图改好了喵~", self._reminder(""), SEE):
+            self._late = True
+            if not self.c._game_hwnd:
+                self.tell_late()
+
     def tell_late(self):
         """Back from the game: an answer that the user can neither have seen nor heard there."""
         late, self._late = self._late, False
         if late and self.last is not None:
             self.show_last(in_front=False)
 
-    def _reminder(self) -> str:
+    def _reminder(self, done: str = "图上标好了，") -> str:
         if self.c.pet.isVisible() and not self.c._game_hwnd:
-            return "图上标好了，右键我就能看。"
+            return f"{done}右键我就能看。"
         key = self.c.config_mgr.get("picture_hotkey", "")
-        return f"图上标好了，再按 {key} 就能看。" if key else "图上标好了，回到桌面右键我就能看。"
+        return f"{done}再按 {key} 就能看。" if key else f"{done}回到桌面右键我就能看。"
 
     def _tell(self, text: str, reminder: str = "", button: str = "") -> bool:
         """Bubble and voice as ever; where she is not to be seen she stays unseen, and asleep she is quiet. False: the user

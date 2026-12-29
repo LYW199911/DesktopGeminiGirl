@@ -18,10 +18,11 @@ def opt(n): return a[a.index(n) + 1] if n in a else ""
 def out(**e): print(json.dumps(e), flush=True)
 def fail(m): out(event="result", result={"status": "ERROR", "error": m}); sys.exit(1)
 model, effort = opt("--model"), opt("--effort")
+TALK = "00000000-1111-2222-3333-444444444444"
 if model == "ancient": sys.exit("flag provided but not defined: -input-format")
 if model == "gone": fail("invalid model selection: gone is not recognized as a known model")
 if model == "plain" and effort: fail("invalid model selection: --effort is not supported")
-out(event="init", init={})
+out(event="init", conversation_id=TALK, init={})
 line = sys.stdin.readline()
 if not line: sys.exit(0)
 text = json.loads(line)["message"]["content"]
@@ -31,6 +32,19 @@ if "STUCK" in text:
     except FileExistsError: pass
     else: import time; time.sleep(30)
 if "QUOTA" in text: fail("quota exceeded")
+if "SLOWLY" in text:
+    import time
+    for i in range(8): time.sleep(0.5); out(event="step_update", step_update={"step_index": i, "state": "ACTIVE"})
+if "ImagePaths" in text:
+    def step(i, state): out(event="step_update", step_update={"step_index": i, "state": state, "step_type": "tool", "tool_name": "generate_image"})
+    source = re.search(r"ImagePaths: (\S+)", text).group(1)
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brain", TALK)
+    os.makedirs(folder)
+    step(3, "ACTIVE")
+    if "REFUSE" in text: step(3, "ERROR"); step(5, "ACTIVE"); import time; time.sleep(30)
+    with open(os.path.join(folder, "edited_1.jpg"), "wb") as f: f.write(open(source, "rb").read() + b"+" + str(sorted(os.listdir("."))).encode())
+    step(3, "DONE")
+    import time; time.sleep(30)
 m = re.search(r"@(\S+\.jpg)", text)
 seen = open(m.group(1), "rb").read().decode() if m else "-"
 out(event="result", result={"status": "SUCCESS", "response": "|".join([str(os.getpid()), model, effort, seen]) + "\n"})
@@ -40,12 +54,13 @@ out(event="result", result={"status": "SUCCESS", "response": "|".join([str(os.ge
 class Session(AgySession):
     def __init__(self, script):
         super().__init__(root=os.path.dirname(script))
-        self.script, self.starts = script, []
+        self.script, self.starts, self.agents = script, [], []
 
-    def _start(self, agy, choice):
+    def _start(self, agy, choice, agent="hagemi", folder=""):
         self.starts.append(choice)
+        self.agents.append(agent)
         args = [x for n, v in zip(("--model", "--effort"), choice) if v for x in (n, v)]
-        return _Process([sys.executable, self.script] + args, self._dir())
+        return _Process([sys.executable, self.script] + args, folder or self._dir())
 
 
 class Ask(unittest.TestCase):
@@ -128,6 +143,43 @@ class Ask(unittest.TestCase):
                 self.ask(prompt="HANG", quick=True, timeout=3)
             self.assertLess(time.time() - t, 5)
             self.assertEqual(len(self.s.starts), 4)
+
+    def test_slow_is_not_stuck(self):
+        with mock.patch.object(agy_session, "STALL_SECONDS", 3):          # longer than that in all, but there is always something
+            self.ask(prompt="SLOWLY", quick=True, timeout=15)
+        self.assertEqual(len(self.s.starts), 1)
+
+    def test_nobody_waits(self):
+        t = time.time()
+        with mock.patch.object(agy_session, "STALL_SECONDS", 3), self.assertRaises(agy_session.NotWanted):
+            self.ask(prompt="HANG", quick=True, timeout=15, wanted=lambda: time.time() - t < 0.5)
+        self.assertLess(time.time() - t, 2)
+        self.assertEqual(len(self.s.starts), 1)
+
+    def test_a_second_try_leaves_the_warm_one_alone(self):
+        with mock.patch.object(agy_session, "STALL_SECONDS", 1.5), mock.patch.object(self.s, "_take", side_effect=lambda key: self.s._start(*key)) as take:
+            self.ask(prompt="STUCK", quick=True, timeout=15)
+        take.assert_called_once()
+
+    def test_editing_a_picture(self):
+        root = os.path.dirname(self.s.script)
+        with mock.patch.object(agy_session, "TALKS", os.path.join(root, "brain")), mock.patch.object(agy_session.subprocess, "Popen", wraps=agy_session.subprocess.Popen) as run:
+            made = self.s.edit_picture("agy-that-is-not-there", "good", b"pixels", "加滤镜")
+            self.assertEqual(made, b"pixels+['.agents', 'picture.jpg']")        # nothing else was in its folder
+            self.assertEqual(self.s.agents, [agy_session.PAINTER])
+            self.assertEqual(run.call_args.args[0][1:], ["conversations", "clean", "--yes", "00000000-1111-2222-3333-444444444444"])
+            self.assertEqual([f for f in os.listdir(root) if f.startswith("hagemi_edit")] + os.listdir(os.path.join(root, "brain")), [])
+            t = time.time()
+            with self.assertRaises(RuntimeError):           # a second try of agy's own is not paid for
+                self.s.edit_picture("agy-that-is-not-there", "good", b"pixels", "REFUSE")
+            self.assertLess(time.time() - t, 15)
+        self.assertEqual([f for f in os.listdir(root) if f.startswith("hagemi_edit")] + os.listdir(os.path.join(root, "brain")), [])
+        self.assertEqual(self.s._talk_dir("..\\.."), "")
+
+    def test_the_painter_may_only_paint(self):
+        head = agy_session.PAINT_AGENT.split("---")[1]
+        self.assertEqual([x.strip() for x in head.split("tools:")[1].split("\n") if x.strip()], ["- generate_image"])
+        self.assertIn("excludeDefaultComponents: true", head)
 
     def test_long_thinking_is_not_cut_short(self):
         with mock.patch.object(agy_session, "STALL_SECONDS", 0.3):
