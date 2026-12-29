@@ -385,6 +385,36 @@ class Gravity(unittest.TestCase):
             self.steps(p, 5)
             self.assertEqual((p.y(), p.current_action_key), (p._ground_y(), "idle"))
 
+    def test_settings_saved_while_she_sits_or_sleeps(self):
+        """The drawings are loaded again then: she used to vanish from her seat, with only the bubble left."""
+        def seen(p):
+            i = p.grab().toImage()
+            return any(i.pixelColor(x, y).alpha() for x in range(0, i.width(), 8) for y in range(0, i.height(), 8))
+
+        def saved(p):
+            p.reload_textures()
+            p.set_sprite_enabled(True)
+        for style in ("floor", "floor_hug"):
+            p = self.pet()
+            self.assertTrue(p.trigger_floor_sit(style=style))
+            for n in (1, 90):                               # just sitting down, and sitting
+                self.steps(p, n)
+                key, size = p.current_action_key, p.size()
+                saved(p)
+                self.assertEqual((p.current_action_key, p._rig.action, p._rig.sit_style, p.size()), (key, key, style, size))
+                self.steps(p, 2)
+                self.assertTrue(seen(p))
+            p.set_sprite_enabled(False)                     # behind a game and back: she stands
+            p.set_sprite_enabled(True)
+            self.assertEqual((p.current_action_key, p._sit_state), ("idle", None))
+        p = self.pet()
+        p.enter_sleep_animation()
+        self.steps(p, 90)
+        saved(p)
+        self.assertIn(p.current_action_key, ("sleep_enter", "sleep_loop"))
+        self.steps(p, 2)
+        self.assertTrue(seen(p))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -403,12 +403,14 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
     # ---- Live2D real-time idle (layered parts drawn with QPainter, see ui/live2d_rig.py) ----
     def _load_rig(self):
-        self._rig = None
+        old, self._rig = self._rig, None
         if self.idle_style != "live2d_rt" or "idle" not in self.actions:
             return
         try:
             from ui.live2d_rig import HagemiRig
             self._rig = HagemiRig()
+            if old is not None:
+                self._rig.sit_style = old.sit_style         # (loaded again while she sits)
             self._apply_outfit()
         except Exception as e:  # missing / broken parts: fall back to the pre-rendered idle
             print(f"[DynamicPet] real-time rig unavailable, using pre-rendered idle: {e}")
@@ -1129,6 +1131,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def set_sprite_enabled(self, enabled: bool):
         """Enables or disables the pet sprite to save CPU/GPU/RAM while keeping tray & TTS active."""
         enabled = bool(enabled)
+        # Shown already (settings saved): she stays in her seat, or asleep; while she sits "idle" is not taken
+        key = self.current_action_key if self._sprite_enabled and self.current_action_key in SIT_KEYS + SLEEP_KEYS else "idle"
         self._sprite_enabled = enabled
         if not enabled:
             self._air = self._throw = None
@@ -1157,7 +1161,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         else:
             self._ensure_action_loaded("idle")
             self.current_action_key = ""
-            self.set_action("idle")             # (tells the live drawing, too)
+            self.set_action(key)                # (tells the live drawing, too)
             if not self.physics_timer.isActive():
                 self.physics_timer.start(16)
             if sys.platform == "darwin":
