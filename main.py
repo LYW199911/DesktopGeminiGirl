@@ -42,7 +42,7 @@ from perception.fullscreen import game_in_front
 from perception.screen_capture import capture_screen_jpeg, enlarge, last_capture_region, looks_changed
 from brain.emotions import split_emotion
 from brain.intent import parse_intent
-from brain import code_ideas, desktop_want, lm_studio, pet_duo, relationship, timers, web_search
+from brain import agy_cache, code_ideas, desktop_want, lm_studio, pet_duo, relationship, timers, web_search
 from brain.activity_log import ActivityLog, is_private, last_input_idle_seconds, process_stem, shows_keys
 from brain.user_profile import without_secrets
 from brain.quick_reply import parse_replies
@@ -230,6 +230,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.idle_think_timer = QTimer(self)
         self.idle_think_timer.timeout.connect(self._maybe_idle_think)
         self.idle_think_timer.start(30000)
+
+        # Once a day: what Antigravity kept of the days before goes to the folder the user picked (config: cache_dir)
+        self._cache_day = None
+        self.cache_timer = QTimer(self)
+        self.cache_timer.timeout.connect(self._move_cache)
+        self.cache_timer.start(300000)
 
         # Startup Log & Greet
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
@@ -1668,6 +1674,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.logger.info("鼠标穿透：" + ("开（在右下角托盘图标的右键菜单里关）" if on else "关"))
         self.pet.show_critique("好喵，现在点本喵会点到后面的东西。想恢复的话，右键右下角的托盘图标，再点一次「鼠标穿透」~" if on
                                else "本喵又能被摸到啦喵~", duration_ms=9000 if on else 4000)
+
+    def _move_cache(self):
+        today = time.strftime("%Y-%m-%d")
+        if self._cache_day != today and self.config_mgr.get("cache_dir", "") and not self._game_hwnd:
+            self._cache_day = today
+            agy_cache.move_older(self.engine.antigravity_helper._agy_bin, self.config_mgr.get("cache_dir", ""), self.logger)
 
     def _watch_fullscreen_game(self):
         if getattr(self, "picture", None) and self.picture.busy or not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):

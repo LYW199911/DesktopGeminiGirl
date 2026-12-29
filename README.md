@@ -96,6 +96,15 @@
 - **OpenAI 官方、OpenRouter**：按它们的画图价格另外收费。
 - **其他兼容接口、本机模型**：不支持改图，她会直接告诉你。在图上标记照样能用。
 
+### 系统盘越来越小，是她占的吗？
+用 Antigravity 时有可能：它的命令行会把每次对话和截图都存在系统盘的用户文件夹里，和桌宠装在哪个盘无关，也不会自己清。在设置中心 →「AI 模型」→「缓存」里能看到占了多少，还可以：
+
+- **换位置**：选别的盘的一个文件夹，旧的一起搬走，对话会压缩，截图可以直接翻看。以后每天自动把前一天及更早的搬过去。
+- **导出**：打成一个压缩包，原来的不动。
+- **清理**：全部删掉，找不回来。
+
+这些只管她的对话，你自己用 Antigravity 的对话不动。用别家的 AI 没有这种缓存。
+
 ### Mac 提示「已损坏，无法打开」怎么办？
 应用没有经过 Apple 签名公证。把它放进「应用程序」后，在终端执行 `xattr -cr /Applications/Ha-Gemi.app` 再打开。
 
@@ -309,6 +318,7 @@ DesktopGeminiGirl/
 │   ├── focus.py                # 专注计时的规则（本地）
 │   ├── self_orders.py          # 听懂「安静一会儿」「去睡觉」（本地）
 │   ├── computer_orders.py      # 听懂「音量调到30」「下一首」「截图」（本地）
+│   ├── agy_cache.py            # Antigravity 留下的对话和截图：统计、搬走、导出、清理
 │   ├── picture_talk.py         # 定住画面问她：问法、她画的标记怎么读
 │   ├── picture_edit.py         # 让她改图：各家的画图接口和模型名
 │   ├── weekly.py               # 每周总结的统计（本地）
@@ -339,6 +349,7 @@ DesktopGeminiGirl/
 │   ├── weekly_dialog.py        # 每周总结窗口
 │   ├── live_watch.py           # 陪看模式的总控（另有 live_badge.py 屏幕提示、live_watch_tab.py 设置页）
 │   ├── ask_picture.py          # 定住画面问她：从按键到回答（snip.py 定格、提问和框选，picture_window.py 看标记的小窗口）
+│   ├── cache_rows.py           # 设置里的「缓存」
 │   ├── tray_icon.py            # 系统托盘菜单
 │   ├── interaction_dialog.py   # 吐槽交互对话框
 │   └── img_utils.py            # 智能白色背景抠图转换工具

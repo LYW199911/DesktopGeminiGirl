@@ -18,6 +18,7 @@ from app_paths import ASSETS_DIR
 from version import VERSION
 from .hidpi import PictureLabel
 from .img_utils import remove_white_background
+from .cache_rows import CacheRows
 from .lm_studio_rows import LmStudioRows
 from .voice_model_row import VoiceModelRow
 from .companion_page import CompanionPage
@@ -286,6 +287,8 @@ class SettingsWindow(QMainWindow):
         self.row_balance = c.row("账户余额", self.lbl_api_balance, self.btn_check_balance)
         c.note("费用是估算，以平台账单为准。")
         lay.addWidget(c)
+        self.cache = CacheRows(self.config_mgr, self._agy_binary, self)
+        lay.addWidget(self.cache.card)
         lay.addStretch()
         return outside
 
@@ -926,7 +929,12 @@ class SettingsWindow(QMainWindow):
         self._refresh_log_display()
         self._sync_agy_models()
         self.lms.look()
+        self.cache.look()
         self.voice_model.look()
+
+    def _agy_binary(self) -> str:
+        from brain.gemini_client import AntigravityEngineHelper
+        return AntigravityEngineHelper(config_mgr=self.config_mgr)._find_agy_binary(self.input_agy_path.text().strip()) or "agy"
 
     # ==========================
     # Voice services on this computer

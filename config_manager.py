@@ -31,6 +31,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "antigravity_cli_path": "",
     "web_search_enabled": True,        # looks questions up on the web (Antigravity only); sends the question, no screenshot
     "antigravity_quick": True,         # think little before her own short lines
+    "cache_dir": "",                   # where agy's old talks and screenshots go ("": they stay with agy)
     "tencent_secret_id": "",
     "tencent_secret_key": "",
     "asr_provider": "tencent",
