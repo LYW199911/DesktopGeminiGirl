@@ -195,12 +195,55 @@ class Touch(unittest.TestCase):
         from ui.live2d_rig import TAIL_ENOUGH
         r = self.rig()
         self.stroke(r, "tail", TAIL_ENOUGH - 0.5)
-        self.assertFalse(r.pose["puff"])
+        self.assertEqual(r._tail_away, 0.0)
         self.stroke(r, "tail", 1.5)
-        self.assertTrue(r.pose["puff"])
+        self.assertEqual(r._tail_away, 1.0)
         r.touch("tail", "end")
         self.run_for(r, 6.0)
-        self.assertFalse(r.pose["puff"])
+        self.assertEqual(r._tail_away, 0.0)
+
+    def tail_pixels(self, r):
+        self.paint(r)
+        return sum(r.part_at(x, y) == "tail" for x in range(-40, 900, 12) for y in range(300, 1150, 12))
+
+    def test_the_tail_swings_to_both_sides(self):
+        for action in ("idle", "walk", "sit_loop"):
+            for clicks in (1, 2):
+                with self.subTest(action=action, clicks=clicks):
+                    r = self.rig(action)
+                    view, root, tip = r._view, [], []
+                    if clicks == 2:
+                        r._clicks["tail"] = [1, r.t]
+                    r.touch("tail", "click")
+
+                    def see(r):
+                        a = r._touched_tail(view, (0.0, 0.0, 0.0))
+                        root.append(a[0])
+                        tip.append(a[2])
+                    self.run_for(r, 1.6, see)
+                    self.assertGreater(max(root), 9.0)
+                    self.assertLess(min(root), -9.0)
+                    self.assertGreater(tip.index(max(tip)), root.index(max(root)))      # the tip comes later
+                    self.assertLess(max(map(abs, root[-20:])), max(map(abs, root)))
+                    self.run_for(r, 5.0)
+                    self.assertFalse(r.touching())
+
+    def test_cross_she_puts_her_tail_away(self):
+        for action, style in (("idle", "edge"), ("walk", "edge"), ("sit_loop", "edge"), ("sit_loop", "floor"),
+                              ("sit_loop", "floor_laptop"), ("jetpack_fly", "edge")):
+            for part, clicks in (("tail", 4), ("keep_off", 1)):
+                with self.subTest(action=action, style=style, part=part):
+                    r = self.rig(action, sit_style=style)
+                    before = self.tail_pixels(r)
+                    for _ in range(clicks):
+                        r.touch(part, "click")
+                        self.run_for(r, 0.1)
+                    self.run_for(r, 1.0, lambda r: self.assertIsNone(r._puff.name))      # not bristling as well
+                    self.assertLessEqual(self.tail_pixels(r), 0.15 * before)
+                    self.run_for(r, 1.8)
+                    self.assertEqual(r._tail_away, 1.0)
+                    self.run_for(r, 4.0)
+                    self.assertEqual(r._tail_away, 0.0)
 
     def test_hands_off(self):
         """She refuses, more firmly each time, and stroking gets no more than that."""

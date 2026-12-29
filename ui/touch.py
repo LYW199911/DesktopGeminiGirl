@@ -24,6 +24,8 @@ TIRED = {"keep_off": 3}     # from so many of them on she complains
 TIRED_ELSE = 4
 GAP, GAP_TIRED = 40.0, 12.0     # s she says nothing more about it
 SHOWN_MS = 4000
+ELSEWHERE = 2               # clicks in a row on other parts than the one she is speaking about: she drops that line for a new one
+HEARD = 2.0                 # s a line stays at least, before the next one takes its place
 
 # (now and then, when it goes on, while she is stroked). 「主人」 becomes whatever she calls the user.
 LINES = {
@@ -165,12 +167,15 @@ class Strokes:
 class Touch:
     def __init__(self, pet):
         self.pet = pet
-        self.say = lambda line: False       # listen() puts the way to her voice here; False: not now
+        self.say = lambda line, instead=False: False    # listen() puts the way to her voice here; False: not now
+        self.speaking = lambda: False       # and this: a line of hers about a touch can still be seen or heard
+        self.line = None                    # set by speak()
+        self._about, self._said_at, self._elsewhere, self._elsewhere_at = "", -99.0, 0, -99.0      # that line, and the clicks on other parts since
         self._strokes, self._was = Strokes(), None
         self._seen = self._looked = self._feeling = 0.0
         self._part, self._stroked_since, self._told = "", 0.0, False
         self._clicks, self._click_part, self._click_at = 0, "", -99.0
-        self._words = None                  # (when, part, kind): what she is about to say
+        self._words = None                  # (when, part, kind, instead of the line before): what she is about to say
         self._quiet = {"any": -99.0, "tired": -99.0}
         self._recent = deque(maxlen=6)
 
@@ -194,13 +199,29 @@ class Touch:
         if self.pet.touch_react(part, "click", 0.0, 0.0) is False:
             return                          # she takes no notice, so she says nothing either
         tired = self._clicks >= TIRED.get(part, TIRED_ELSE)
-        if tired or random.random() < (0.6 if part == "keep_off" else 0.25):
+        if self._moved_on(part, now):
+            self._words = max(now, self._said_at + HEARD), part, AGAIN if tired else ONCE, True
+        elif self._words and self._words[3]:
+            pass                            # (that one is still to come)
+        elif tired or random.random() < (0.6 if part == "keep_off" else 0.25):
             # (after the time for a second click: a double click is something else)
-            self._words = now + QApplication.doubleClickInterval() / 1000.0, part, AGAIN if tired else ONCE
+            self._words = now + QApplication.doubleClickInterval() / 1000.0, part, AGAIN if tired else ONCE, False
+
+    def _moved_on(self, part: str, now: float) -> bool:
+        """She is still speaking about one part, and the user keeps clicking elsewhere."""
+        if _name(part) == self._about or not self.speaking():
+            self._elsewhere = 0
+            return False
+        self._elsewhere = self._elsewhere + 1 if self._elsewhere and now - self._elsewhere_at < SAME else 1
+        self._elsewhere_at = now
+        return self._elsewhere >= ELSEWHERE
 
     def double(self, pos) -> bool:
         """The second click of a double click. True: it is one more poke, not a double click that pleases her."""
         now, part = time.perf_counter(), self.pet.touch_part(pos)
+        if part and part != "keep_off" and _name(part) != self._about and self.speaking():
+            self._clicked(part)             # quickly somewhere else while she speaks
+            return True
         if part == "keep_off" or part and self._clicks > 1 and part == self._click_part and now - self._click_at < SAME:
             self._clicked(part)
             return True
@@ -235,8 +256,8 @@ class Touch:
                 self.end()
             self._feel(t, None)
         if self._words and t >= self._words[0]:
-            (_, part, kind), self._words = self._words, None
-            self._speak(t, part, kind)
+            (_, part, kind, instead), self._words = self._words, None
+            self._speak(t, part, kind, instead)
 
     def _feel(self, t: float, where):
         part = self._strokes.part
@@ -254,7 +275,7 @@ class Touch:
             if notices and not self._told and t - self._stroked_since > 1.5:
                 self._told = True
                 if random.random() < 0.4:
-                    self._words = t, part, STROKED
+                    self._words = self._words or (t, part, STROKED, False)
 
     def end(self):
         """No more stroking (she is picked up, clicked, put to sleep)."""
@@ -272,16 +293,18 @@ class Touch:
         return bool(self._part)
 
     # ---- words ----
-    def _speak(self, t: float, part: str, kind: int):
+    def _speak(self, t: float, part: str, kind: int, instead: bool = False):
+        """instead: in place of her line about another part, however short ago that was."""
         stern = kind == AGAIN or part == "keep_off"
-        if t - self._quiet["tired"] < GAP_TIRED or not stern and t - self._quiet["any"] < GAP:
+        if not instead and (t - self._quiet["tired"] < GAP_TIRED or not stern and t - self._quiet["any"] < GAP):
             return
         said = lines(self.pet.touch_voice(), part, kind)
         fresh = [s for s in said if s not in self._recent] or list(said)
         if not fresh:
             return
         line = random.choice(fresh)
-        if self.say(line):
+        if self.say(line, True) if instead else self.say(line):
+            self._about, self._said_at, self._elsewhere = _name(part), t, 0
             self._recent.append(line)
             self._quiet = {"any": t, "tired": t}
 
@@ -290,11 +313,37 @@ class Touch:
 def listen(controller, pet):
     """She may speak when she is touched."""
     if hasattr(pet, "touch"):
-        pet.touch.say = lambda line: speak(controller, pet, line)
+        pet.touch.say = lambda line, instead=False: speak(controller, pet, line, instead)
+        pet.touch.speaking = lambda: hers_now(controller, pet)
 
 
-def free_to_speak(c, pet) -> bool:
-    """Nobody is talking, thinking or reading, and nothing is going on in which she keeps quiet."""
+def _name(part: str) -> str:
+    """Both ears are one part."""
+    return "ear" if part.startswith("ear") else part
+
+
+def _shown(pet) -> str:
+    """The last line in her bubble, also if bubbles are switched off."""
+    return pet.last_critique_text if hasattr(pet, "last_critique_text") else pet.bubble._full_text
+
+
+def hers_now(c, pet) -> bool:
+    """What can be seen in her bubble or heard now is her line about a touch, and nobody has said anything since."""
+    mine = pet.touch.line       # (her words, what the controller keeps as the last line)
+    if mine is None or _shown(pet) != mine[0]:
+        return False
+    if pet.bubble.isVisible() and pet.bubble._full_text != mine[0]:
+        return False
+    if pet is c.pet:
+        if c._last_line is not mine[1]:
+            return False
+        return bool(pet.bubble.isVisible() or c.speaker.is_playing())
+    return bool(pet.bubble.isVisible())
+
+
+def free_to_speak(c, pet, instead: bool = False) -> bool:
+    """Nobody is talking, thinking or reading, and nothing is going on in which she keeps quiet.
+    instead: her own line about a touch does not count."""
     from ui import companion
     keeper = getattr(c, "second_pet", None)
     other = getattr(keeper, "pet", None)
@@ -302,9 +351,9 @@ def free_to_speak(c, pet) -> bool:
     face = getattr(c.pet, "face_capture", None)
     return not (live and live.running or face and face.on or picture and picture.busy or c._game_hwnd or c._is_sleeping
                 or c._is_analyzing or c._voice_recording or c._voice_transcribing or c._code_dialog or c.click_consent.pending()
-                or c.speaker.is_playing() or companion.keeps_quiet(c) or getattr(c.pet, "_api_thinking", False)
+                or c.speaker.is_playing() and not (instead and pet is c.pet) or companion.keeps_quiet(c) or getattr(c.pet, "_api_thinking", False)
                 or keeper is not None and (keeper._next or keeper._asking)
-                or any(p.bubble.isVisible() or p.interaction_dialog.isVisible() for p in (c.pet, pet, other) if p is not None))
+                or any(p.bubble.isVisible() and not (instead and p is pet) or p.interaction_dialog.isVisible() for p in (c.pet, pet, other) if p is not None))
 
 
 def costs_nothing(cfg) -> bool:
@@ -315,9 +364,16 @@ def costs_nothing(cfg) -> bool:
     return engine in ("edge_tts", "hachimic")
 
 
-def speak(c, pet, line: str) -> bool:
-    if not free_to_speak(c, pet):
+def speak(c, pet, line: str, instead: bool = False) -> bool:
+    """instead: her line about another part, if she is still at it, makes way."""
+    instead = instead and hers_now(c, pet)
+    if not free_to_speak(c, pet, instead):
         return False
+    if instead:
+        if pet is c.pet:
+            c.speaker.cut_off()
+        if hasattr(pet, "stop_speaking"):
+            pet.stop_speaking()
     text = relationship.say(line, c.config_mgr.get)
     second = pet is not c.pet
     c.logger.critique(f"[{'第二只' if second else '被摸'}] {text}")
@@ -329,6 +385,7 @@ def speak(c, pet, line: str) -> bool:
         c._last_line = (text, time.time())
         if costs_nothing(c.config_mgr):
             c.speaker.speak_async(text)
+    pet.touch.line = text, None if second else c._last_line
     return True
 
 

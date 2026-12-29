@@ -22,6 +22,7 @@ NONE = Qt.MouseButton.NoButton if HAS_QT else None
 class TouchTest(Pets):
     def pet(self, second=False, part="head", **cfg):
         p = super().pet(second=second, **cfg)
+        self.clock.monotonic = self.clock.perf_counter
         patch = mock.patch.object(touch, "time", self.clock)
         patch.start()
         self.addCleanup(patch.stop)
@@ -30,11 +31,31 @@ class TouchTest(Pets):
             p._rig.part_at = lambda x, y: self.part(x, y) if callable(self.part) else self.part
             p._rig.touch = lambda part, how, dx=0.0, dy=0.0: self.did.append((part, how, dx, dy))
             p._rig.touching = lambda: False
-        p.touch.say = lambda line: (self.said.append(line), True)[1]
+        p.touch.say = lambda line, instead=False: (self.said.append(line), True)[1]
         self.dice = mock.patch.object(touch.random, "random", lambda: 0.0)      # she always wants to say something
         self.dice.start()
         self.addCleanup(self.dice.stop)
         self.at = p.x() + p.width() / 2, p.y() + p.height() * 0.4
+        return p
+
+    def controller(self, pet, **cfg):
+        c = types.SimpleNamespace(
+            pet=pet, live=None, picture=None, companion=None, second_pet=None, _game_hwnd=0, _is_sleeping=False, _is_analyzing=False,
+            _voice_recording=False, _voice_transcribing=False, _code_dialog=None, click_consent=mock.Mock(), speaker=mock.Mock(),
+            logger=mock.Mock(), config_mgr=cfg, _last_line=("", 0.0))
+        c.click_consent.pending.return_value = False
+        c.speaker.is_playing.return_value = False
+        return c
+
+    def still(self):
+        p = types.SimpleNamespace(set_speaking=mock.Mock(), stop_speaking=mock.Mock(), _api_thinking=False, last_critique_text="",
+                                  touch=types.SimpleNamespace(line=None),
+                                  bubble=mock.Mock(isVisible=lambda: False, _full_text=""), interaction_dialog=mock.Mock(isVisible=lambda: False))
+
+        def show(text, duration_ms=None, replies=None):
+            p.last_critique_text = p.bubble._full_text = text
+            p.bubble.isVisible = lambda: True
+        p.show_critique = mock.Mock(side_effect=show)
         return p
 
     def hows(self):
@@ -295,7 +316,7 @@ class Words(TouchTest):
         p = self.pet()
         p.touch.say = lambda line: False
         self.click(p, 60)
-        p.touch.say = lambda line: self.said.append(line) or True
+        p.touch.say = lambda line, instead=False: self.said.append(line) or True
         self.ticks(p, 600)
         self.assertEqual(self.said, [])
 
@@ -327,19 +348,6 @@ class Words(TouchTest):
         self.assertEqual(self.said, ["别动尾巴。"])
 
     # ---- whether she may speak ----
-    def controller(self, pet, **cfg):
-        c = types.SimpleNamespace(
-            pet=pet, live=None, picture=None, companion=None, second_pet=None, _game_hwnd=0, _is_sleeping=False, _is_analyzing=False,
-            _voice_recording=False, _voice_transcribing=False, _code_dialog=None, click_consent=mock.Mock(), speaker=mock.Mock(),
-            logger=mock.Mock(), config_mgr=cfg, _last_line=("", 0.0))
-        c.click_consent.pending.return_value = False
-        c.speaker.is_playing.return_value = False
-        return c
-
-    def still(self):
-        return types.SimpleNamespace(show_critique=mock.Mock(), set_speaking=mock.Mock(), _api_thinking=False,
-                                     bubble=mock.Mock(isVisible=lambda: False), interaction_dialog=mock.Mock(isVisible=lambda: False))
-
     def test_she_does_not_interrupt(self):
         def ok(c): pass
         def speaking(c): c.speaker.is_playing.return_value = True
@@ -375,6 +383,107 @@ class Words(TouchTest):
         other.show_critique.assert_called_once()
         c.pet.show_critique.assert_not_called()
         c.speaker.speak_async.assert_not_called()
+
+
+@unittest.skipUnless(HAS_QT, "needs PyQt6")
+class Instead(TouchTest):
+    """Clicked somewhere else while she still speaks about the last touch: the new line takes its place."""
+
+    def speaker_of(self, second=False, **cfg):
+        """(pet, controller): the real way from her Touch to the bubble; her line about her tail is on."""
+        p = self.pet(second=second, part="tail", **cfg)
+        c = self.controller(self.still() if second else p, **cfg)
+        c.config_mgr = p.config_mgr
+        if second:
+            c.second_pet = types.SimpleNamespace(pet=p, _next=[], _asking="", _speaks_until=0.0)
+        touch.listen(c, p)
+        self.click(p, 40)
+        self.assertIn(p.last_critique_text, self.of(p, "tail"))
+        self.assertTrue(p.bubble.isVisible())
+        c.speaker.is_playing.return_value = not second
+        c.speaker.reset_mock()
+        self.addCleanup(p.bubble.hide_bubble)
+        return p, c
+
+    def of(self, p, part):
+        from brain import relationship
+        return [relationship.say(s, p.config_mgr.get) for kind in (0, 1) for s in touch.lines(p.touch_voice(), part, kind)]
+
+    def test_clicks_elsewhere_replace_it(self):
+        for second in (False, True):
+            p, c = self.speaker_of(second)
+            self.part = "hand"
+            self.click(p, 20)
+            self.click(p, 200)
+            self.assertIn(p.last_critique_text, self.of(p, "hand"))
+            self.assertEqual(p.bubble._full_text, p.last_critique_text)
+            names = [x[0] for x in c.speaker.method_calls if x[0] != "is_playing"]
+            self.assertEqual(names, [] if second else ["cut_off", "speak_async"])
+
+    def test_a_quick_double_click_elsewhere_too(self):
+        p, _ = self.speaker_of()
+        self.part = "head"
+        self.double(p)
+        self.assertEqual(p.current_action_key, "idle")      # not the happy hop: it goes with what she says
+        self.ticks(p, 200)
+        self.assertIn(p.last_critique_text, self.of(p, "head"))
+
+    def test_one_click_elsewhere_or_more_on_the_same_part_do_not(self):
+        p, c = self.speaker_of()
+        line = p.last_critique_text
+        self.part = "hand"
+        self.click(p, 200)
+        self.part = "tail"
+        for _ in range(8):
+            self.click(p, 10)
+        self.ticks(p, 200)
+        self.assertEqual(p.last_critique_text, line)
+        c.speaker.cut_off.assert_not_called()
+
+    def test_not_one_line_after_the_other(self):
+        p, _ = self.speaker_of()
+        lines = [p.last_critique_text]
+        for i in range(60):                     # 5 clicks a second for 12 s, always somewhere else
+            self.part = ("hand", "hand", "head", "head", "leg", "leg")[i % 6]
+            self.click(p, 8)
+            if p.last_critique_text != lines[-1]:
+                lines.append(p.last_critique_text)
+        self.assertTrue(3 <= len(lines) <= 7, lines)
+
+    def test_what_others_say_is_left_alone(self):
+        def ai(p, c):
+            c._last_line = ("别的话", 0.0)
+            p.show_critique("别的话")
+        def ai_only_heard(p, c): c._last_line = ("别的话", 0.0)
+        def shown_only(p, c): p.show_critique("提醒")
+        def live(p, c): c.live = types.SimpleNamespace(running=True)
+        def recording(p, c): c._voice_recording = True
+        def thinking(p, c): c._is_analyzing = True
+        def buddy(p, c): c.second_pet = types.SimpleNamespace(pet=None, _next=[1], _asking="")
+        for how in (ai, ai_only_heard, shown_only, live, recording, thinking, buddy):
+            for late in (False, True):          # before the clicks, or between them and her line
+                p, c = self.speaker_of()
+                if not late:
+                    how(p, c)
+                line = p.last_critique_text
+                self.part = "hand"
+                self.click(p, 2)
+                self.click(p, 2)
+                if late:
+                    how(p, c)
+                    line = p.last_critique_text
+                self.ticks(p, 200)
+                self.assertEqual(p.last_critique_text, line, (how.__name__, late))
+                c.speaker.cut_off.assert_not_called()
+
+    def test_the_main_pets_words_are_not_cut_by_the_second(self):
+        p, c = self.speaker_of(second=True)
+        c.speaker.is_playing.return_value = True
+        line, self.part = p.last_critique_text, "hand"
+        self.click(p, 20)
+        self.click(p, 200)
+        self.assertEqual(p.last_critique_text, line)
+        c.speaker.cut_off.assert_not_called()
 
 
 @unittest.skipUnless(HAS_QT, "needs PyQt6")

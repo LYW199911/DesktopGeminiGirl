@@ -276,6 +276,11 @@ TOUCH_AGAIN = 4.0                      # s within which another click counts as 
 NO_AGAIN = 10.0                        # s she remembers that she said no
 STROKE_GAP = 0.35                      # s without a stroke after which the hand has stopped
 TAIL_ENOUGH = 4.0                      # s of stroking her tail puts up with
+TAIL_WAG = {"front": (27.0, 19.0, 19.0), "side": (20.0, 15.0, 15.0)}     # deg each piece swings to both sides
+TAIL_WAG_LAG = 0.75                    # rad each piece is behind the one before it
+TAIL_WAG_TIME = 2.6                    # s it takes to calm down
+TAIL_CROSS = 3.5                       # s the tail stays put away once she is cross
+TAIL_AWAY = {"front": (-125.0, -12.0, -10.0), "side": (105.0, 12.0, 10.0)}      # put away: up behind her back and hair
 TOUCH_IGNORED = ("sleep_enter", "sleep_loop", "sleep_wake", "dangling")
 CALM_ACTIONS = ("idle", "sit_loop", "sleep_loop", "thinking", "peek")      # see lively()
 
@@ -711,7 +716,9 @@ class HagemiRig:
         self._wink = {"L": 0.0, "R": 0.0}          # s an eye stays shut
         self._touch_blush = 0.0
         self._touch_heart = 0.0
-        self._tail_sore = 0.0          # s for which her tail stays out of reach
+        self._tail_sore = 0.0          # s for which her tail stays put away
+        self._tail_away = 0.0          # 0..1: how far it is put away
+        self._wag, self._wag_ph, self._wag_left = 0.0, 0.0, 0.0      # wagging: how much, where in the swing, s to go
         self.sweep = {"L": _Air(60.0, 5.0), "R": _Air(60.0, 5.0)}      # long hair pushed aside (deg)
         self.leg_l_angle = 0.0   # hip rotation (deg), driven by actions such as dangling / walking
         self.leg_r_angle = 0.0
@@ -1493,6 +1500,7 @@ class HagemiRig:
             return
         n = self._no[0] + 1 if self.t - self._no[1] < NO_AGAIN else 1
         self._no = [min(3, n), self.t]
+        self._tail_sore = TAIL_CROSS
         self._start(NO[min(3, n) - 1], n)
 
     def _start(self, name: str, turn: int = 0):
@@ -1533,12 +1541,13 @@ class HagemiRig:
             self.ahoge.v += 0.6 * push
             self._start("glance", n)
         elif part == "tail":
-            self.tail.v += rng.uniform(95.0, 125.0) * (1.0 if n % 2 else -1.0)
-            self.tail3.v -= rng.uniform(110.0, 150.0) * (1.0 if n % 2 else -1.0)      # the tip curls the other way
-            if n >= 4:
-                self._tail_sore = 2.5
+            if n >= 4 or self._tail_sore > 0.0:
+                self._tail_sore = TAIL_CROSS
                 self._start("tail_off", n)
             else:
+                if self._wag < 0.05:
+                    self._wag_ph = 0.0 if n % 2 else math.pi
+                self._wag_left = TAIL_WAG_TIME
                 self._start("tail_look", n)
         elif not free:
             self._start("glance", n)
@@ -1602,7 +1611,7 @@ class HagemiRig:
             tilt = 2.5 * env
         elif name == "tail_off":
             gaze = (0.6, -0.3) if u < 0.8 else (-0.5, 0.1)
-            expr = "surprised" if u < 0.45 else "puffed"
+            expr = "puffed"
             pz["ears"] = "flat"
         elif name in NO:
             # Hands off: a step aside and a turned head; then feet and hips; then she will not even look
@@ -1617,8 +1626,6 @@ class HagemiRig:
                 gesture = "hips"
                 lift_l += 24.0 * max(0.0, math.sin((u - 0.5) / 0.3 * math.pi)) if 0.5 < u < 0.8 else 0.0
                 tilt += 2.5 * math.sin(u * 11.0) * env            # a shake of the head
-            if hard == 2 and on:
-                pz["puff"] = True
             if hard and not pz["fx"]:
                 pz["fx"] = [("fx_anger", FRONT_SIGN[0], FRONT_SIGN[1], env, 1.15 * (0.8 + 0.2 * env))]
         if on and pz["expr"] is None and self.face is None and expr:
@@ -1633,12 +1640,12 @@ class HagemiRig:
 
     def _add_touch(self, pz: dict, dt: float) -> dict:
         """What touching her adds to the pose of this frame. Returns what goes to the springs further down."""
-        out = {"L": 0.0, "R": 0.0, "roll": 0.0, "tail": 0.0}
+        out = {"L": 0.0, "R": 0.0, "roll": 0.0}
         if self.action in TOUCH_IGNORED or self.carried:
             self._react = self._stroke = None
         free = self.action == "idle" and self._view == "front" and self.face is None
         calm = self.action in ("idle", "sit_loop") and self.face is None
-        blush = heart = 0.0
+        blush = heart = wag = 0.0
         fold = {"L": 0.0, "R": 0.0}
         want = [0.0] * 6
         r = self._react
@@ -1687,10 +1694,10 @@ class HagemiRig:
                     if self._tail_sore > 0.0 or st[2] > TAIL_ENOUGH:
                         if self._tail_sore <= 0.0:
                             self._start("tail_off")
-                        self._tail_sore = 3.0
+                        self._tail_sore = TAIL_CROSS
                     else:
                         content, blush = 0.35 * _ease(st[2] / 0.6), 0.4
-                        pz["tail_amp"], pz["tail_freq"] = pz["tail_amp"] + 0.9, pz["tail_freq"] * 0.8
+                        wag = 0.65 * _ease(st[2] / 0.5)
                 elif part == "hand" and free:
                     blush = 0.5
                     if r is None:
@@ -1705,12 +1712,15 @@ class HagemiRig:
                     self._start("tuck")
                 if content and pz["expr"] is None and self.face is None:
                     pz["closed"] = max(pz["closed"], content)
-        # The tail out of reach
-        self._tail_sore = max(0.0, self._tail_sore - dt)
-        if self._tail_sore > 0.0:
-            pz["puff"] = True
-            out["tail"] = -20.0
-            pz["tail_freq"] = pz["tail_freq"] * 1.6
+        # The tail: wags to both sides and calms down, or is put away until she is no longer cross
+        self._tail_sore = 0.0 if self.action in TOUCH_IGNORED or self.carried else max(0.0, self._tail_sore - dt)
+        self._wag_left = 0.0 if self._tail_sore else max(0.0, self._wag_left - dt)
+        self._tail_away = min(1.0, self._tail_away + dt / 0.6) if self._tail_sore else max(0.0, self._tail_away - dt / 1.3)
+        wag = max(wag, _ease(self._wag_left / (0.8 * TAIL_WAG_TIME)))
+        self._wag = _smooth(self._wag, wag, 14.0, dt)
+        if not wag and self._wag < 0.004:
+            self._wag = 0.0
+        self._wag_ph += dt * 2.0 * math.pi * (0.8 + 0.6 * self._wag)
         # Ears: pressed down, or two quick twitches
         for s_ in "LR":
             self._ear_fold[s_] = _smooth(self._ear_fold[s_], fold[s_], 12.0, dt)
@@ -1750,8 +1760,15 @@ class HagemiRig:
         self._touched = bool(self._react or self._stroke or self._tail_sore or self._touch_blush or self._touch_heart
                              or any(self._react_pose) or any(self._ear_fold.values()) or any(self._wink.values())
                              or any(f >= 0.0 for f in self._ear_flick.values()) or any(sp.x or sp.v for sp in self.sweep.values())
-                             or abs(self.tail.v) > 60.0)
+                             or self._wag or self._wag_left or self._tail_away)
         return out
+
+    def _touched_tail(self, view: str, rots: tuple) -> tuple:
+        """Angles of the three pieces of her tail (deg) with the wagging, or with the tail put away."""
+        way = 1.0 if view == "front" else -1.0
+        k = _ease(self._tail_away)
+        return tuple((r + way * self._wag * TAIL_WAG[view][i] * math.sin(self._wag_ph - TAIL_WAG_LAG * i)) * (1.0 - k)
+                     + TAIL_AWAY[view][i] * k for i, r in enumerate(rots))
 
     def set_expression(self, name: str | None, seconds: float | None = None):
         """Show a v2 expression (see EXPRESSIONS) for `seconds`, or until cleared with None."""
@@ -1885,7 +1902,7 @@ class HagemiRig:
         ears = pz["ears"] or ("flat" if self.pat_amt > 0.3 or shown in ("shock", "surprised", "angry", "puffed")
                               else "droop" if shown in ("worry", "shy", "cry", "sad", "sleepy", "teary", "guilty", "dizzy") else None)
         self._ear_shape.step(ears if "ear_flat_R" in self.gest else None, dt, 0.16, 0.26)
-        self._puff.step("puff" if (pz["puff"] or shown in ("shock", "surprised")) and "tail_puff" in self.gest else None,
+        self._puff.step("puff" if (pz["puff"] or shown in ("shock", "surprised")) and "tail_puff" in self.gest and not self._tail_away else None,
                         dt, 0.12, 0.35)
         g = GESTURES.get(pz["gesture"])
         ok = g is not None and all(g[s_] in self.gest for s_ in ("L", "R", "both") if s_ in g)
@@ -2107,7 +2124,7 @@ class HagemiRig:
         self.bangs.step(-self.roll.x * 0.25, dt)
         self._tail_ph += dt * (2 * math.pi / 2.8) * pz["tail_freq"] * self.pace
         tail_to = pz["tail_amp"] * (7.0 * math.sin(self._tail_ph) + 3.0 * math.sin(t * 1.1 + 0.6))
-        self.tail.step(tail_to + by_hand["tail"] if by_hand else tail_to, dt)
+        self.tail.step(tail_to, dt)
         ear_base = pat_amt * 14.0 + pz["ear"]
         walks = pz["side"] and pz.get("sit") is None        # (seated she is seen from the side as well)
         walk_ear_n = 5.5 * math.sin(2.0 * self._walk_ph - 0.55) if walks else 0.0
@@ -2769,6 +2786,15 @@ class HagemiRig:
             legs = self._side_legs(body, stride_scale=move_k, is_ninja=ninja, lean=lean)
 
         order = self.side_order
+
+        def tail(parent, *rots):
+            if self._touched:
+                rots = self._touched_tail("side", rots)
+            out = []
+            for pid, rot in zip(("tail_1", "tail_2", "tail_3"), rots):
+                parent = _about(*j[pid], rot=rot) * parent
+                out.append(parent)
+            return out
         if fly > 0.01:
             # Flying: leaning into it from the hips, legs trailing, one arm ahead and one swept back
             k, t = fly, self.t
@@ -2789,9 +2815,8 @@ class HagemiRig:
             fore_f = _about(*j["elbow_far"], rot=-8.0 * k) * arm_f
             hand_f = _about(*j["wrist_far"], rot=-8.0 * k) * fore_f
             head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.75 - 5.0 * vy * k) * body
-            t1 = _about(*j["tail_1"], rot=16.0 * k - self.tail.x * 0.5) * body
-            t2 = _about(*j["tail_2"], rot=5.0 * k - self.tail2.x * 0.6) * t1
-            t3 = _about(*j["tail_3"], rot=4.0 * k - self.tail3.x * 0.7) * t2
+            t1, t2, t3 = tail(body, 16.0 * k - self.tail.x * 0.5,
+                              5.0 * k - self.tail2.x * 0.6, 4.0 * k - self.tail3.x * 0.7)
             skirt = _about(455.0, 690.0, rot=(5.0 + 5.0 * vx + 1.2 * math.sin(t * 7.0)) * k + 0.5 * self.skirt.x) * body
             back_hair_rot = (3.0 + 8.0 * vx + 1.3 * math.sin(t * 5.7)) * k + self.hair.x * 0.4
             ahoge_rot = 10.0 * vx * k + self.ahoge.x * 0.6
@@ -2828,9 +2853,8 @@ class HagemiRig:
                           + 0.8 * breathe + 0.06 * (swing["near"] - swing["far"])) * torso
             # The tail hangs (edge) or lies along the floor, and its tip curls and flicks slowly
             flick = math.sin(self.t * 1.3)
-            t1 = _about(*j["tail_1"], rot=P["tail"] * k + 4.0 * flick * k - self.tail.x * 0.4) * pelvis
-            t2 = _about(*j["tail_2"], rot=(-8.0 + 6.0 * flick) * k - self.tail2.x * 0.5) * t1
-            t3 = _about(*j["tail_3"], rot=(-14.0 + 12.0 * flick) * k - self.tail3.x * 0.6) * t2
+            t1, t2, t3 = tail(pelvis, P["tail"] * k + 4.0 * flick * k - self.tail.x * 0.4,
+                              (-8.0 + 6.0 * flick) * k - self.tail2.x * 0.5, (-14.0 + 12.0 * flick) * k - self.tail3.x * 0.6)
             skirt = _about(455.0, 690.0, rot=P["skirt"] * k + 0.5 * self.skirt.x, sy=1.0 - (1.0 - P["skirt_sy"]) * k) * pelvis
             # Her hair hangs down by its weight, however far the head is bent over
             back_hair_rot = (P["hair"] - P["head"] - LAP_HEAD * self._down - 0.65 * P["lean"]) * k + self.hair.x * 0.45
@@ -2847,9 +2871,8 @@ class HagemiRig:
             fore_f = _about(*j["elbow_far"], rot=-12.0 * reach) * arm_f
             hand_f = _about(*j["wrist_far"], rot=-35.0 * reach) * fore_f
             head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.8) * body
-            t1 = _about(*j["tail_1"], rot=6.0 * reach - self.tail.x * 0.6) * body
-            t2 = _about(*j["tail_2"], rot=-self.tail2.x * 0.7) * t1
-            t3 = _about(*j["tail_3"], rot=-self.tail3.x * 0.8) * t2
+            t1, t2, t3 = tail(body, 6.0 * reach - self.tail.x * 0.6,
+                              -self.tail2.x * 0.7, -self.tail3.x * 0.8)
             skirt = _about(455.0, 690.0, rot=0.5 * self.skirt.x + 3.0 * reach) * body
             back_hair_rot = self.hair.x * 0.45 + 3.0 * reach
             ahoge_rot = self.ahoge.x
@@ -2866,9 +2889,8 @@ class HagemiRig:
             fore_f = _about(*j["elbow_far"], rot=10.0 * move_k) * arm_f
             hand_f = _about(*j["wrist_far"], rot=8.0 * move_k) * fore_f
             head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.72 + (1.2 + 0.6 * math.sin(2.0 * self._walk_ph)) * move_k) * body
-            t1 = _about(*j["tail_1"], rot=14.0 * move_k - self.tail.x * 0.4) * body
-            t2 = _about(*j["tail_2"], rot=4.0 * move_k - self.tail2.x * 0.5) * t1
-            t3 = _about(*j["tail_3"], rot=3.0 * move_k - self.tail3.x * 0.6) * t2
+            t1, t2, t3 = tail(body, 14.0 * move_k - self.tail.x * 0.4,
+                              4.0 * move_k - self.tail2.x * 0.5, 3.0 * move_k - self.tail3.x * 0.6)
             skirt = _about(455.0, 690.0, rot=8.0 * move_k + 0.5 * self.skirt.x) * body
             back_hair_rot = 10.0 * move_k + self.hair.x * 0.4
             ahoge_rot = 12.0 * move_k + self.ahoge.x * 0.6
@@ -2885,9 +2907,8 @@ class HagemiRig:
             fore_f = _about(*j["elbow_far"], rot=(2.0 - 2.0 * max(0.0, -legs["far"]["fwd"])) * move_k) * arm_f
             hand_f = _about(*j["wrist_far"], rot=2.0 * legs["far"]["fwd"] * move_k) * fore_f
             head = _about(*j["neck"], rot=0.4 * self.roll.x - lean * 0.75 - 1.2 * move_k + 0.5 * math.sin(2.0 * self._walk_ph) * move_k) * body
-            t1 = _about(*j["tail_1"], rot=-self.tail.x * 0.6) * body
-            t2 = _about(*j["tail_2"], rot=-self.tail2.x * 0.7) * t1
-            t3 = _about(*j["tail_3"], rot=-self.tail3.x * 0.8) * t2
+            t1, t2, t3 = tail(body, -self.tail.x * 0.6,
+                              -self.tail2.x * 0.7, -self.tail3.x * 0.8)
             skirt = _about(455.0, 690.0, rot=0.5 * self.skirt.x - 0.6 * legs["near"]["fwd"] * move_k) * body
             back_hair_rot = self.hair.x * 0.45
             ahoge_rot = self.ahoge.x
@@ -3212,9 +3233,12 @@ class HagemiRig:
 
         air, air_hair, air_tail = self.air.at(), self.air_hair.at(), self.air_tail.at()
         if "tail_1" in parts:
-            t1 = _about(*piv("tail_1"), rot=self.tail.x * 0.6 - 5.0 * air_hair) * body_t
-            t2 = _about(*piv("tail_2"), rot=self.tail2.x * 0.7 - 5.0 * air_tail) * t1 if "tail_2" in parts else t1
-            t3 = _about(*piv("tail_3"), rot=self.tail3.x * 0.8 - 7.0 * air_tail) * t2 if "tail_3" in parts else t2
+            r1, r2, r3 = self.tail.x * 0.6 - 5.0 * air_hair, self.tail2.x * 0.7 - 5.0 * air_tail, self.tail3.x * 0.8 - 7.0 * air_tail
+            if self._touched:
+                r1, r2, r3 = self._touched_tail("front", (r1, r2, r3))
+            t1 = _about(*piv("tail_1"), rot=r1) * body_t
+            t2 = _about(*piv("tail_2"), rot=r2) * t1 if "tail_2" in parts else t1
+            t3 = _about(*piv("tail_3"), rot=r3) * t2 if "tail_3" in parts else t2
             chain.update({"tail_1": t1, "tail_2": t2, "tail_3": t3})
         for side in ("L", "R"):
             if "arm_%s_upper" % side in parts:
