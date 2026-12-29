@@ -95,8 +95,7 @@ class MenuAndSettings(unittest.TestCase):
         seen = []
 
         def shown(menu, *_):
-            sub = next(a.menu() for a in menu.actions() if a.text() == "快捷开关")
-            act = next(a for a in sub.actions() if "移动" in a.text())
+            act = next(a for a in menu.actions() if "移动" in a.text())
             seen.append(act.text())
             if click:
                 act.trigger()

@@ -219,7 +219,7 @@ class SettingsWindow(QMainWindow):
         self.combo_provider = Combo(("Google Gemini（AI Studio）", "gemini"), ("Antigravity 会员（不用 Key）", "antigravity"),
                                     ("Google Cloud Vertex AI", "vertex"), ("OpenRouter / OpenAI 兼容接口", "openai_compatible"))
         self.combo_provider.currentIndexChanged.connect(self._on_provider_changed)
-        c.row("用哪家的 AI", self.combo_provider)
+        self.row_provider = c.row("用哪家的 AI", self.combo_provider)
         self.input_api_url = QLineEdit()
         self.input_api_url.setPlaceholderText(tr("https://openrouter.ai/api/v1 或中转站地址"))
         self.row_api_url = c.row("接口地址", self.input_api_url)
@@ -262,9 +262,9 @@ class SettingsWindow(QMainWindow):
         self.lms = LmStudioRows(c, lambda: self.input_api_url.text().strip(), lambda: self.combo_model.currentText().strip(),
                                 lambda: str(self.config_mgr.get("model", "") or ""), self._open_url, self)
         self.chk_agy_quick = Switch()
-        self.row_agy_quick = c.row("回话更快", self.chk_agy_quick, hint="说话前少想一点，大约快一倍，也更省额度。模型名带 -low / -high 时以它为准。")
+        self.row_agy_quick = c.row("回话更快", self.chk_agy_quick, hint="说话前少想一点，大约快一倍，也更省额度。")
         self.chk_web_search = Switch()
-        self.row_web_search = c.row("联网搜索", self.chk_web_search, hint="说「搜一下…」她就上网查，约十几秒；聊天时拿不准的，她先回你，查到再补一句。每天还会自己学一次新梗。不带截图和记忆。")
+        self.row_web_search = c.row("联网搜索", self.chk_web_search, hint="说「搜一下…」就去查，拿不准的也会查，每天学一次新梗。不带截图和记忆。")
         c.row("试一下能不能用", button("测试连接", self._test_api_connection))
         lay.addWidget(c)
 
@@ -282,9 +282,6 @@ class SettingsWindow(QMainWindow):
         col.addWidget(self.progress_budget)
         col.addWidget(self.lbl_budget)
         c.wide(col)
-        self.input_budget_rmb = QLineEdit("50")
-        self.input_budget_rmb.textChanged.connect(lambda _: self._refresh_token_stats_label())
-        c.row("每月预算（元）", self.input_budget_rmb, hint="只用来显示进度，超过了也不会停。")
         self.combo_price_mode = Combo(("自动参考价", "auto"), ("自己填", "custom"))
         self.combo_price_mode.currentIndexChanged.connect(lambda _: self._on_price_source())
         self.input_price_in, self.input_price_out = QLineEdit(), QLineEdit()
@@ -316,9 +313,8 @@ class SettingsWindow(QMainWindow):
         c = Card("什么时候说话")
         self.chk_auto = Switch()
         c.row("自动感知", self.chk_auto, hint="她会不时看一眼屏幕，有感想就说。关掉后只在你叫她时说。")
-        self.slider_cooldown, _ = c.slider("两次之间至少隔", 15, 120, lambda v: tr("{v} 秒", v=v))
-        self.chk_smart_talk = Switch()
-        c.row("看情况说话", self.chk_smart_talk, hint="没有新鲜事就少说，你离开电脑就先不说。")
+        self.slider_cooldown, self.row_cooldown = c.slider("两次之间至少隔", 15, 120, lambda v: tr("{v} 秒", v=v))
+        self.chk_auto.toggled.connect(self.row_cooldown.setVisible)
         self.combo_capture_mode = Combo(("主屏幕", "primary"), ("所有屏幕", "all_screens"), ("第二块屏幕", "monitor_2"),
                                         ("只看当前窗口", "active_window"), ("自己框一块区域", "custom_region"))
         self.combo_capture_mode.currentIndexChanged.connect(lambda _: self._show_region())
@@ -329,14 +325,14 @@ class SettingsWindow(QMainWindow):
         self.key_picture.setClearButtonEnabled(True)
         c.row("定住画面问她", self.key_picture,
               button("恢复", lambda: self.key_picture.setKeySequence(QKeySequence("Ctrl+Alt+S")), "恢复成 Ctrl+Alt+S"),
-              hint="框一块问她，或让她改图；全屏时不框也行。清空就不用快捷键。改图用现在这家 AI 画，除了 Antigravity 都要另外付费。")
+              hint="框一块问她，或让她改图；全屏时不框也行。改图除了 Antigravity 都要另外付费。")
         lay.addWidget(c)
 
         c = Card("在桌面上活动")
         self.chk_walk_enabled, self.chk_jetpack_enabled, self.chk_ai_idle_think = Switch(), Switch(), Switch()
         self.rows_dynamic = [
             c.row("走来走去", self.chk_walk_enabled),
-            c.row("背着喷气背包飞", self.chk_jetpack_enabled, hint="重力在右键菜单「快捷开关」里选。"),
+            c.row("背着喷气背包飞", self.chk_jetpack_enabled, hint="想让她停在半空，右键「快捷开关」里打开「反重力」。"),
             c.row("没人理她时自己找事做", self.chk_ai_idle_think, hint="会多发少量纯文字请求。")]
         self.card_moves = c
         lay.addWidget(c)
@@ -346,16 +342,16 @@ class SettingsWindow(QMainWindow):
         c.row("记住聊过的事", button("她记得的事…", self._show_long_memory), self.chk_memory,
               hint="只保存在这台电脑上，随时可以查看和删除。")
         self.chk_memory_all.clicked.connect(self._on_memory_all)
-        self.chk_memory.toggled.connect(self.chk_memory_all.setEnabled)
-        c.row("什么都记", button("说明…", lambda: QMessageBox.information(self, tr("什么都记 · 说明与免责声明"), tr(EVERYTHING_CONSENT))),
-              self.chk_memory_all, hint="也记她在屏幕上看到的，和你告诉她的个人信息。")
+        self.row_memory_all = c.row("什么都记", button("说明…", lambda: QMessageBox.information(self, tr("什么都记 · 说明与免责声明"), tr(EVERYTHING_CONSENT))),
+                                    self.chk_memory_all, hint="也记她在屏幕上看到的，和你告诉她的个人信息。")
+        self.chk_memory.toggled.connect(self.row_memory_all.setVisible)
         lay.addWidget(c)
 
         c = Card("帮你动手（实验功能）")
         self.chk_dev_agent_enabled = Switch()
         self.chk_dev_agent_enabled.toggled.connect(self._on_dev_agent_toggled)
         c.row("允许她操作电脑", button("她能做什么…", self._show_dev_disclaimer_readonly), self.chk_dev_agent_enabled,
-              hint="点开想看的东西、按播放器按钮、发弹幕、打开桌面图标、调音量等。")
+              hint="点开视频、发弹幕、打开桌面图标、调音量等。")
         self.combo_dev_permission = Combo(("只看不点：圈出位置就好", "observe_only"), ("每次都先问我", "confirm_each"),
                                           ("倒数 3 秒自动点，可以取消", "trusted_auto"))
         self.row_permission = c.row("要点的时候", self.combo_dev_permission, hint="发弹幕、不熟悉的软件和脚本总是先问你。")
@@ -401,10 +397,11 @@ class SettingsWindow(QMainWindow):
         c = self.card_bubble = Card("气泡")
         self.chk_enable_bubble, self.chk_quick_replies = Switch(), Switch()
         c.row("显示气泡", self.chk_enable_bubble)
-        self.chk_enable_bubble.toggled.connect(self.chk_quick_replies.setEnabled)
-        c.row("快捷回复", self.chk_quick_replies, hint="她说话时给出两三句现成的回话，点一下就能接着聊。")
-        self.slider_bubble_scale, _ = c.slider("气泡大小", 50, 250, lambda v: f"{v}%")
-        self.slider_bubble_font, _ = c.slider("文字大小", 7, 28, lambda v: f"{v} pt")
+        row = c.row("快捷回复", self.chk_quick_replies, hint="给出两三句现成的回话，点一下就能接着聊。")
+        self.slider_bubble_scale, row1 = c.slider("气泡大小", 50, 250, lambda v: f"{v}%")
+        self.slider_bubble_font, row2 = c.slider("文字大小", 7, 28, lambda v: f"{v} pt")
+        self.rows_bubble = [row, row1, row2]
+        self.chk_enable_bubble.toggled.connect(self._show_bubble_rows)
         for s in (self.slider_height, self.slider_bubble_scale, self.slider_bubble_font):
             s.valueChanged.connect(lambda _v: self._schedule_appearance_preview())
         lay.addWidget(c)
@@ -457,7 +454,8 @@ class SettingsWindow(QMainWindow):
                                       ("HachiMic 哈基麦（本机，免费）", "hachimic"),
                                       ("自定义（若娜瓦、CosyVoice、GPT-SoVITS…）", "openai_tts"))
         self.combo_tts_engine.currentIndexChanged.connect(self._on_tts_engine_changed)
-        c.row("语音引擎", self.combo_tts_engine)
+        self.row_engine = c.row("语音引擎", self.combo_tts_engine)
+        self.chk_tts.toggled.connect(self._show_voice_rows)
         self.row_service = c.row("本机语音服务", button("选择文件夹…", self._browse_service), button("打开网页", self._open_service),
                                  button("启动", self._launch_service))
         self.input_tts_url = QLineEdit()
@@ -486,7 +484,7 @@ class SettingsWindow(QMainWindow):
         self.combo_asr_provider = Combo(("本机识别（SenseVoice）", "local_asr"), ("Gemini 听写（用你的 Gemini Key）", "gemini_audio"),
                                         ("腾讯云一句话识别", "tencent"))
         self.combo_asr_provider.currentIndexChanged.connect(lambda _: self._sync_asr())
-        c.row("语音识别", self.combo_asr_provider, hint="本机识别不占显存，声音不出电脑，要先下载模型。")
+        c.row("语音识别", self.combo_asr_provider, hint="本机识别时声音不出电脑，要先下载模型。")
         self.voice_model = VoiceModelRow(c, self._open_url, self)
         self.combo_asr_language = Combo(("只认中文，写成简体", "zh"), ("只认英语", "en"), ("只认日语", "ja"),
                                         ("自动判断（会说英文时选）", "auto"))
@@ -564,7 +562,7 @@ class SettingsWindow(QMainWindow):
         lay.addWidget(c)
 
         c = Card("更多选项")
-        c.row("不常用的选项", button("打开…", self._open_more_options), hint="气泡停留多久、哪些场合主动说话、重力、帧率、更新方式等。")
+        c.row("不常用的选项", button("打开…", self._open_more_options), hint="哪些场合主动说话、重力、帧率、每月预算等。")
         lay.addWidget(c)
         lay.addStretch()
         return outside
@@ -572,7 +570,7 @@ class SettingsWindow(QMainWindow):
     def _open_more_options(self):
         from .options_dialog import OptionsDialog
         self.config_mgr.take_edits()
-        d = OptionsDialog(self.config_mgr, self)
+        d = OptionsDialog(self.config_mgr, self, self._values())
         for w in d.findChildren((QSlider, QComboBox)):
             w.installEventFilter(self._no_wheel_filter)
         if not d.exec() or not d.changed:
@@ -585,6 +583,7 @@ class SettingsWindow(QMainWindow):
         self.settings_applied.emit()
         self._sync_look()
         self._show_price()
+        self._refresh_token_stats_label()
         self.logger.info("用户在「更多选项」里改了设置，已经生效。")
 
     # ==========================
@@ -629,6 +628,8 @@ class SettingsWindow(QMainWindow):
         self.voice_model.set_visible(self.combo_asr_provider.currentData() == "local_asr")
         for r in self.rows_tencent:
             r.setVisible(self.combo_asr_provider.currentData() == "tencent")
+        if self.input_tencent_secret_id.text().strip() and self.input_tencent_secret_key.text().strip():
+            self.rows_tencent[-1].hide()        # 还没有密钥？
 
     def _show_region(self):
         self.row_region.setVisible(self.combo_capture_mode.currentData() == "custom_region")
@@ -647,6 +648,10 @@ class SettingsWindow(QMainWindow):
         for w in (*self.rows_sprite, self.card_bubble):
             w.setVisible(on)
         self._sync_look()
+
+    def _show_bubble_rows(self, on: bool):
+        for r in self.rows_bubble:
+            r.setVisible(on)
 
     # ==========================
     # Loading
@@ -685,8 +690,7 @@ class SettingsWindow(QMainWindow):
         self.input_vertex_creds.setText(cfg.get("vertex_credentials_file", ""))
         self._on_provider_changed()
         self._models, self._place = dict(cfg.get("models_by_provider") or {}), self._model_place()
-        if self.input_key.isEnabled():          # with Antigravity it shows a status in clear text
-            self.input_key.setText(cfg.get("api_key", ""))
+        self.input_key.setText(cfg.get("api_key", ""))
         self.combo_model.setCurrentText(cfg.get("model", "gemini-3.8-flash"))
         if cfg.get("api_key", "").strip() and self.combo_provider.currentData() != "antigravity":
             QTimer.singleShot(300, lambda: self._refresh_models_async(silent=True))
@@ -696,21 +700,20 @@ class SettingsWindow(QMainWindow):
         self._pick(self.combo_price_mode, cfg.get("token_price_mode", "auto"))
         self.input_price_in.setText(f"{cfg.get('token_custom_input_price', 0.15)}")
         self.input_price_out.setText(f"{cfg.get('token_custom_output_price', 0.60)}")
-        self.input_budget_rmb.setText(f"{float(cfg.get('token_budget_rmb', 50.0) or 50.0):g}")
         self._show_price()
         self._refresh_token_stats_label()
 
         # Talking
         self.chk_auto.setChecked(bool(cfg.get("auto_mode", True)))
         self.slider_cooldown.setValue(self._number(cfg.get("cooldown_seconds", 45), 45))
-        self.chk_smart_talk.setChecked(bool(cfg.get("smart_talk_enabled", True)))
+        self.row_cooldown.setVisible(self.chk_auto.isChecked())
         self._custom_capture_rect = cfg.get("custom_capture_rect", [])
         self._pick(self.combo_capture_mode, cfg.get("capture_mode", "primary"))
         self._show_region()
         self.chk_ai_idle_think.setChecked(bool(cfg.get("ai_idle_think_enabled", False)))
         self.chk_memory.setChecked(bool(cfg.get("enable_persistent_memory", True)))
         self.chk_memory_all.setChecked(bool(cfg.get("memory_everything_enabled", False)))
-        self.chk_memory_all.setEnabled(self.chk_memory.isChecked())
+        self.row_memory_all.setVisible(self.chk_memory.isChecked())
         self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
         self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
         self.chk_window_play.setChecked(bool(cfg.get("window_interaction_enabled", False) or cfg.get("window_carry_enabled", False)))
@@ -723,7 +726,7 @@ class SettingsWindow(QMainWindow):
         self.chk_enable_sprite.setChecked(sprite_on)
         self.chk_enable_bubble.setChecked(sprite_on and bool(cfg.get("enable_bubble", True)))
         self.chk_quick_replies.setChecked(bool(cfg.get("quick_replies_enabled", True)))
-        self.chk_quick_replies.setEnabled(self.chk_enable_bubble.isChecked())
+        self._show_bubble_rows(self.chk_enable_bubble.isChecked())
         self._show_sprite_rows(sprite_on)
         self.slider_height.setValue(self._number(cfg.get("target_height", 250), 250))
         self.slider_bubble_scale.setValue(self._number(cfg.get("bubble_scale", 100), 100))
@@ -754,11 +757,11 @@ class SettingsWindow(QMainWindow):
         self.slider_volume.setValue(self._number(cfg.get("tts_volume", 100), 100))
         self._pick(self.combo_asr_provider, cfg.get("asr_provider", "tencent"))
         self._pick(self.combo_asr_language, cfg.get("asr_language", "zh"))
-        self._sync_asr()
         self.key_voice_hotkey.setKeySequence(QKeySequence(cfg.get("voice_hotkey", "Ctrl+F1") or "Ctrl+F1"))
         self.key_picture.setKeySequence(QKeySequence(cfg.get("picture_hotkey", "Ctrl+Alt+S") or ""))
         self.input_tencent_secret_id.setText(cfg.get("tencent_secret_id", ""))
         self.input_tencent_secret_key.setText(cfg.get("tencent_secret_key", ""))
+        self._sync_asr()
 
         # Persona
         self.input_name.setText(cfg.get("pet_name", "") or lang.info().pet_name)
@@ -807,7 +810,7 @@ class SettingsWindow(QMainWindow):
         v = {
             "api_provider": self.combo_provider.currentData(),
             "custom_api_url": self.input_api_url.text().strip() or "https://openrouter.ai/api/v1",
-            "api_key": self.input_key.text().strip() if self.input_key.isEnabled() else self.config_mgr.get("api_key", ""),
+            "api_key": self.input_key.text().strip(),
             "vertex_project_id": self.input_vertex_project.text().strip(),
             "vertex_location": self.combo_vertex_loc.currentText().strip() or "global",
             "vertex_credentials_file": self.input_vertex_creds.text().strip(),
@@ -820,11 +823,9 @@ class SettingsWindow(QMainWindow):
             "token_price_mode": self.combo_price_mode.currentData(),
             "token_custom_input_price": price(self.input_price_in, "token_custom_input_price"),
             "token_custom_output_price": price(self.input_price_out, "token_custom_output_price"),
-            "token_budget_rmb": self._get_budget_rmb(),
 
             "auto_mode": self.chk_auto.isChecked(),
             "cooldown_seconds": self.slider_cooldown.value(),
-            "smart_talk_enabled": self.chk_smart_talk.isChecked(),
             "capture_mode": self.combo_capture_mode.currentData(),
             "custom_capture_rect": self._custom_capture_rect,
             "walk_enabled": self.chk_walk_enabled.isChecked(),
@@ -1032,17 +1033,23 @@ class SettingsWindow(QMainWindow):
         self._pick(self.combo_voice, chosen)
         self.combo_voice.blockSignals(False)
         self._show_language_hint()
-        self.row_voice.setVisible(bool(voices))
         self.btn_refresh_hachimic.setVisible(engine == "hachimic")
         self.row_voice.set_hint("")
-        self.row_custom_voice.setVisible(engine == "edge_tts" and self.combo_voice.currentData() == "custom")
-        for r in self.rows_edge:
-            r.setVisible(engine == "edge_tts")
-        for r in self.rows_custom_tts:
-            r.setVisible(engine == "openai_tts")
-        self.row_service.setVisible(engine in self.SERVICES)
         if engine in self.SERVICES:
             self._show_service()
+        self._show_voice_rows()
+
+    def _show_voice_rows(self, *_):
+        """What fits the engine; with her voice off only the volume, which 陪看模式 uses too."""
+        on, engine = self.chk_tts.isChecked(), self.combo_tts_engine.currentData() or "edge_tts"
+        self.row_engine.setVisible(on)
+        self.row_voice.setVisible(on and engine != "openai_tts")
+        self.row_custom_voice.setVisible(on and engine == "edge_tts" and self.combo_voice.currentData() == "custom")
+        for r in self.rows_edge:
+            r.setVisible(on and engine == "edge_tts")
+        for r in self.rows_custom_tts:
+            r.setVisible(on and engine == "openai_tts")
+        self.row_service.setVisible(on and engine in self.SERVICES)
 
     def _on_voice_changed(self):
         engine, cur = self.combo_tts_engine.currentData() or "edge_tts", self.combo_voice.currentData()
@@ -1052,7 +1059,7 @@ class SettingsWindow(QMainWindow):
             self._saved_hachimic_voice = cur
         elif engine == "edge_tts" and cur:
             self._saved_edge_voice = cur
-        self.row_custom_voice.setVisible(engine == "edge_tts" and cur == "custom")
+        self._show_voice_rows()
         self._show_language_hint()
 
     def _on_price_source(self):
@@ -1077,6 +1084,7 @@ class SettingsWindow(QMainWindow):
 
     def _show_price(self):
         own = self.combo_price_mode.currentData() == "custom"
+        self.row_price.setVisible(own or self.combo_provider.currentData() != "antigravity")    # (nothing to pay per token there)
         self.input_price_in.setVisible(own)
         self.input_price_out.setVisible(own)
         yuan = str(self.config_mgr.get("token_price_currency", "USD")).upper() in ("CNY", "RMB")
@@ -1401,16 +1409,10 @@ class SettingsWindow(QMainWindow):
         self.row_agy_quick.setVisible(is_agy)
         self.row_web_search.setVisible(is_agy)
         self.row_agy_path.setVisible(False)
-        self.row_key.set_hint("" if is_agy else "只保存在这台电脑上。")
-
-        # Restore key inputs if moving away from antigravity
-        if not is_agy:
-            had_status = not self.input_key.isEnabled()
-            self.input_key.setEnabled(True)
-            self.btn_show_key.setVisible(True)
-            if had_status:
-                self.input_key.setText(self.config_mgr.get("api_key", ""))
-                self.input_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.row_key.setVisible(not is_agy)
+        if is_agy and self.input_key.echoMode() == QLineEdit.EchoMode.Normal:
+            self._toggle_key_visibility()
+        self.row_provider.set_hint("")
 
         if is_gemini:
             self.row_key.label.setText("Gemini API Key")
@@ -1448,12 +1450,8 @@ class SettingsWindow(QMainWindow):
             probe_helper = AntigravityEngineHelper(config_mgr=self.config_mgr)
             found_bin = probe_helper._find_agy_binary(self.input_agy_path.text().strip())
             self.row_agy_path.setVisible(not found_bin)
-            status_tip = tr("已找到本机的 Antigravity（{file}），不用 Key", file=os.path.basename(found_bin)) if found_bin else tr("没有找到 agy")
-            self.row_key.label.setText(tr("登录状态"))
-            self.input_key.setEnabled(False)
-            self.input_key.setEchoMode(QLineEdit.EchoMode.Normal)
-            self.input_key.setText(status_tip)
-            self.btn_show_key.setVisible(False)
+            if found_bin:
+                self.row_provider.set_hint(tr("已找到本机的 Antigravity（{file}）。", file=os.path.basename(found_bin)))
             items = list(self._agy_models or AGY_MODELS)
             self.combo_model.addItems(items)
             if curr_text in items:
@@ -1546,7 +1544,7 @@ class SettingsWindow(QMainWindow):
     def _refresh_models_async(self, silent: bool = False):
         prov = self.combo_provider.currentData()
         key = self.input_key.text().strip()
-        if not key or not self.input_key.isEnabled():
+        if not key:
             key = self.config_mgr.get("api_key", "").strip()
         base_url = self.input_api_url.text().strip() or "https://openrouter.ai/api/v1"
 
@@ -1651,16 +1649,6 @@ class SettingsWindow(QMainWindow):
                 if curr_text and curr_text not in models else ""
             QMessageBox.information(self, tr("刷新成功"), tr("已同步 {n} 个当前可用的模型！", n=len(models)) + gone)
 
-    def _get_budget_rmb(self) -> float:
-        raw = self.input_budget_rmb.text().strip()
-        if not raw:
-            return 50.0
-        try:
-            val = float(raw)
-            return val if val > 0 else 50.0
-        except Exception:
-            return 50.0
-
     def _refresh_token_stats_label(self):
         try:
             from brain.token_tracker import TokenTracker
@@ -1674,8 +1662,8 @@ class SettingsWindow(QMainWindow):
 
             month_s = s if scope == "month" else tracker.get_summary("month")
             month_rmb = float(month_s.get("estimated_cost_usd", 0.0)) * 7.25
-            budget_rmb = self._get_budget_rmb()
-            pct = (month_rmb / budget_rmb) * 100.0 if budget_rmb > 0 else 0.0
+            budget_rmb = float(self.config_mgr.get("token_budget_rmb", 50.0) or 50.0)
+            pct = month_rmb / budget_rmb * 100.0
             self.progress_budget.setValue(min(1000, int(round(pct * 10))))
             self.lbl_budget.setText(tr("本月已用 ¥{used:.2f} / ¥{budget:g}（{share:.0f}%）", used=month_rmb, budget=budget_rmb, share=pct))
         except Exception:
@@ -1687,8 +1675,6 @@ class SettingsWindow(QMainWindow):
         self.lbl_api_balance.setText(tr("正在查…"))
         provider = self.combo_provider.currentData() or "gemini"
         key = self.input_key.text().strip()
-        if not self.input_key.isEnabled():
-            key = self.config_mgr.get("api_key", "")
         custom_url = self.input_api_url.text().strip()
         import threading
 
@@ -1719,8 +1705,6 @@ class SettingsWindow(QMainWindow):
     def _test_api_connection(self):
         prov = self.combo_provider.currentData()
         key = self.input_key.text().strip()
-        if not self.input_key.isEnabled():
-            key = self.config_mgr.get("api_key", "")
         model = self.combo_model.currentText().strip()
         custom_url = self.input_api_url.text().strip()
         vertex_loc = self.combo_vertex_loc.currentText().strip() or "global"
@@ -1801,8 +1785,6 @@ class SettingsWindow(QMainWindow):
         model = self.input_tts_model.text().strip()
 
         gemini_key = self.input_key.text().strip()
-        if not self.input_key.isEnabled():
-            gemini_key = self.config_mgr.get("api_key", "")
         if not gemini_key:
             gemini_key = self.config_mgr.get("api_key", "")
 

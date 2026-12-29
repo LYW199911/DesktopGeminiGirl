@@ -52,22 +52,6 @@ class DesktopPetTray(QSystemTrayIcon):
             }
         """
 
-        header_title = entry("哈Gemi 赛博桌宠")
-        header_title.setEnabled(False)
-        menu.addAction(header_title)
-
-        menu.addSeparator()
-
-        act_settings = entry("控制台与设置中心")
-        act_settings.triggered.connect(self.open_settings.emit)
-        menu.addAction(act_settings)
-
-        act_update = entry("检查更新与最新公告...")
-        act_update.triggered.connect(self.open_update_dialog.emit)
-        menu.addAction(act_update)
-
-        menu.addSeparator()
-
         act_picture = entry("定住画面问她")
         act_picture.triggered.connect(self.ask_picture.emit)
         menu.addAction(act_picture)
@@ -77,18 +61,23 @@ class DesktopPetTray(QSystemTrayIcon):
         self.act_seen.setVisible(False)
         menu.addAction(self.act_seen)
 
+        menu.addSeparator()
+
         self.act_vis = entry("打开/关闭立绘")
         self.act_vis.triggered.connect(self.toggle_pet_visibility.emit)
         menu.addAction(self.act_vis)
-
-        self.act_tts = entry("开启/关闭语音 (Ctrl+F10)")
-        self.act_tts.triggered.connect(self.toggle_tts.emit)
-        menu.addAction(self.act_tts)
 
         self.act_through = entry("鼠标穿透（点不到她）")
         self.act_through.setCheckable(True)
         self.act_through.triggered.connect(self.toggle_click_through.emit)
         menu.addAction(self.act_through)
+
+        self.tts_on = lambda: True              # the controller puts the live state here
+        self.act_tts = entry("语音播报 (Ctrl+F10)")
+        self.act_tts.setCheckable(True)
+        self.act_tts.triggered.connect(self.toggle_tts.emit)
+        menu.aboutToShow.connect(lambda: self.act_tts.setChecked(bool(self.tts_on())))
+        menu.addAction(self.act_tts)
 
         self.act_sleep = entry("睡眠模式 (关闭立绘与感知)")
         self.act_sleep.setCheckable(True)
@@ -96,6 +85,14 @@ class DesktopPetTray(QSystemTrayIcon):
         menu.addAction(self.act_sleep)
 
         menu.addSeparator()
+
+        act_update = entry("检查更新…")
+        act_update.triggered.connect(self.open_update_dialog.emit)
+        menu.addAction(act_update)
+
+        act_settings = entry("设置中心")
+        act_settings.triggered.connect(self.open_settings.emit)
+        menu.addAction(act_settings)
 
         act_quit = entry("退出程序")
         act_quit.triggered.connect(self.quit_requested.emit)
@@ -119,7 +116,7 @@ class DesktopPetTray(QSystemTrayIcon):
             self.setToolTip(tr("哈Gemi · 睡眠模式中\n右键托盘图标可随时唤醒"))
         else:
             self.act_sleep.setText(tr("睡眠模式 (关闭立绘与感知)"))
-            self.setToolTip(tr("Gemini 赛博猫娘 · 哈Gemi\n双击打开控制台与设置中心"))
+            self.setToolTip(tr("Gemini 赛博猫娘 · 哈Gemi\n双击打开设置中心"))
 
     def _on_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:

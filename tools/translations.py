@@ -32,7 +32,6 @@ TABLES = {
     "ui/memory_dialog.py": ["PAGES", "EVERYTHING_CONSENT"],
     "ui/options_dialog.py": ["GRAVITY", "UPDATES"],
     "ui/palette_dialog.py": ["PRESETS"],
-    "ui/pet_gravity.py": ["MODE_TITLES"],
     "ui/pet_widget.py": ["OUTFIT_LABELS"],
     "ui/screens.py": ["SIDES"],
     "ui/settings_window.py": ["LANGUAGE_HINT", "PERSONA_PRESETS", "SERVICES", "TTS_VOICES", "GEMINI_TTS_VOICES"],

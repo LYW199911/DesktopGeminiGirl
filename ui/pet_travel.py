@@ -193,7 +193,7 @@ class TravelMixin(StaysInSight):
     def send_to_screen(self, key: str) -> bool:
         """Chosen in the menu. What she is doing (sitting, sleeping, peeking) she ends first."""
         if self._move_locked:
-            self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能去别的屏幕喵~", duration_ms=4000)
+            self.show_critique("现在是「禁止移动」，先右键点「恢复移动」才能去别的屏幕喵~", duration_ms=4000)
             return False
         if self._air == "hover" and not self._is_sleeping_anim:
             return self.travel(key, asked=True)

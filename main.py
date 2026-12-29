@@ -191,6 +191,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.tray.open_update_dialog.connect(self.settings_win.open_update_dialog)
         self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
         self.tray.toggle_tts.connect(self.toggle_tts)
+        self.tray.tts_on = lambda: self.speaker.enabled
         self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
         self.tray.toggle_click_through.connect(self.toggle_click_through)
         self.tray.ask_picture.connect(self.picture.from_menu)

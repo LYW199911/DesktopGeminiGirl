@@ -17,7 +17,7 @@ KEY = "AIza" + "x" * 30
 
 @unittest.skipUnless(HAS_QT, "needs PyQt6")
 class KeyField(unittest.TestCase):
-    """With Antigravity the key field shows a status in clear text, never the saved key."""
+    """With Antigravity the key field is not there; the saved key stays, and is never in clear text."""
 
     def test_key(self):
         from config_manager import ConfigManager
@@ -36,8 +36,9 @@ class KeyField(unittest.TestCase):
                 with mock.patch.object(AntigravityEngineHelper, "_find_agy_binary", lambda *a, **k: found):
                     w = SettingsWindow()
                     self.addCleanup(w.deleteLater)
-                    self.assertNotIn(KEY, w.input_key.text())
-                    self.assertTrue(w.input_key.text())
+                    self.assertTrue(w.row_key.isHidden())
+                    self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
+                    self.assertEqual("agy.exe" in w.row_provider.hint.text(), bool(found))
                     self.assertFalse(w.row_agy_quick.isHidden())
                     self.assertEqual(w.row_agy_path.isHidden(), bool(found))
                     w.save_and_apply()
@@ -46,6 +47,9 @@ class KeyField(unittest.TestCase):
                     self.assertEqual(w.input_key.text(), KEY)
                     self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
                     self.assertTrue(w.row_agy_quick.isHidden())
+                    w.btn_show_key.click()
+                    w.combo_provider.setCurrentIndex(w.combo_provider.findData("antigravity"))
+                    self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
 
     def test_agy_model_list(self):
         """The list comes from agy, and never changes the model that the user picked."""

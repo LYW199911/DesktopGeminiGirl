@@ -15,7 +15,7 @@ from app_paths import ASSETS_DIR
 from brain.emotions import known
 from config_manager import ConfigManager
 from lang import later, room, styled, tr
-from ui import companion
+from ui import pet_menu
 from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.face_capture import FaceCapture
@@ -24,7 +24,7 @@ from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
 from ui.touch import Touch, by_height
-from ui.pet_gravity import GravityMixin, JET_KEYS, MODE_TITLES
+from ui.pet_gravity import GravityMixin, JET_KEYS
 from ui.pet_travel import TravelMixin
 from ui.screens import nearest, now, of, saved_screen, spot, window_box, windows_here
 
@@ -1075,7 +1075,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         sitting, asleep, peeking or on her way somewhere, she finishes that first and then does it."""
         sitting = self._sit_state is not None
         if self._move_locked and (key == "take_off" or self._air == "hover"):
-            self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
+            self.show_critique("现在是「禁止移动」，先右键点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
             return False
         if sitting and self._sit_state["edge"] == "floor" and key == self._rig.sit_style:
             self._sit_state["until"] = time.perf_counter() + random.uniform(20.0, 60.0)  # already doing it
@@ -2418,25 +2418,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             }
         """))
 
-        critique_act = QAction(tr("呼叫锐评 (Ctrl+F9)"), self)
-        critique_act.triggered.connect(self.request_critique.emit)
-        menu.addAction(critique_act)
-
-        act_reopen = QAction(tr("打开刚才的评论"), self)
-        act_reopen.triggered.connect(self.reopen_last_bubble)
-        menu.addAction(act_reopen)
-
-        act_live = QAction(tr("结束陪看") if self.switch_states().get("live") else tr("开始陪看（看屏幕、聊天）"), self)
-        act_live.triggered.connect(self.toggle_live_watch.emit)
-        menu.addAction(act_live)
-
-        companion.add_menu(menu, self)
-        play_menu = menu.addMenu(tr("互动"))
-        act_picture = QAction(tr("定住画面问她") + (f" ({key})" if (key := self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")) else ""), self)
-        act_picture.triggered.connect(self.ask_picture.emit)
-        play_menu.addAction(act_picture)
-        if seen := self.switch_states().get("seen"):
-            play_menu.addAction(seen).triggered.connect(lambda _checked=False: self.see_picture.emit())
+        play_menu = pet_menu.begin(menu, self)
         if self._rig_handles("wave"):
             pose_menu = play_menu.addMenu(tr("摆个动作"))
             for k in GESTURE_KEYS:
@@ -2458,6 +2440,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         a.triggered.connect(lambda _checked=False, up=not self.is_flying(): self.request_flight(up))
         play_menu.addAction(a)
         self.add_screen_entries(play_menu)
+        if self._rig is not None:
+            self.face_capture.fill(play_menu)
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             self._add_window_entries(play_menu)
 
@@ -2477,59 +2461,11 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             a.triggered.connect(lambda checked=False: self.set_outfit(scarf=checked))
             wear_menu.addAction(a)
             wear_menu.addSeparator()
-            a = QAction(tr("调色盘（瞳色 / 头发 / 衣服 / RGB）…"), self)
+            a = QAction(tr("调色盘…"), self)
             a.triggered.connect(lambda _checked=False: self.open_palette())
             wear_menu.addAction(a)
 
-        if self._rig is not None:
-            self.face_capture.fill(menu)
-
-        menu.addSeparator()
-
-        state = self.switch_states()
-        switch_menu = menu.addMenu(tr("快捷开关"))
-        for title, on, sig in ((tr("语音播报 (Ctrl+F10)"), state["tts"], self.toggle_tts),
-                               (tr("自动感知"), state["auto"], self.toggle_auto)):
-            a = QAction(title, self)
-            a.setCheckable(True)
-            a.setChecked(bool(on))
-            a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
-            switch_menu.addAction(a)
-        if sys.platform == "win32":
-            a = QAction(tr("全屏游戏时退到后台"), self)
-            a.setCheckable(True)
-            a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
-            a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
-            switch_menu.addAction(a)
-        a = QAction(tr("鼠标穿透（点不到她）"), self)
-        a.triggered.connect(lambda _checked=False: self.toggle_click_through.emit())
-        switch_menu.addAction(a)
-        air_menu = switch_menu.addMenu(tr("重力"))
-        for mode, title in MODE_TITLES.items():
-            a = QAction(tr(title), self)
-            a.setCheckable(True)
-            a.setChecked(mode == self.gravity_mode())
-            a.triggered.connect(lambda _checked=False, m=mode: self.set_gravity_mode(m))
-            air_menu.addAction(a)
-        # Says what a click does; still = walking and flying both unticked in the settings
-        move_act = QAction(tr("禁止移动") if any(self.config_mgr.move_settings()) else tr("恢复移动"), self)
-        move_act.triggered.connect(self.toggle_lock_move.emit)
-        switch_menu.addAction(move_act)
-
-        settings_act = QAction(tr("设置中心"), self)
-        settings_act.triggered.connect(self.open_settings.emit)
-        menu.addAction(settings_act)
-
-        sleep_act = QAction(tr("睡眠模式 (关闭立绘与感知)"), self)
-        sleep_act.triggered.connect(self.enter_sleep_mode.emit)
-        menu.addAction(sleep_act)
-
-        menu.addSeparator()
-
-        quit_act = QAction(tr("退出程序"), self)
-        quit_act.triggered.connect(self.quit_app.emit)
-        menu.addAction(quit_act)
-
+        pet_menu.end(menu, self)
         menu.exec(global_pos)
 
     def _add_window_entries(self, menu):

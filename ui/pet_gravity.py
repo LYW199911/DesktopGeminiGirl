@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import QApplication
 from ui import screens
 
 MODES = ("normal", "anti")
-MODE_TITLES = {"normal": "正常重力（松手会落回地面）", "anti": "反重力（拖到哪里就站在哪里）"}
 JET_KEYS = ("jetpack_start", "jetpack_fly", "jetpack_end")
 FEET_Y = 323.0                      # frame row her soles rest on, in every action pack and the rig
 FALL_G, FALL_MAX = 2600.0, 1900.0   # px/s^2, px/s
@@ -288,7 +287,7 @@ class GravityMixin:
         if up:
             self.request_pose("take_off")
         elif self._move_locked:
-            self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
+            self.show_critique("现在是「禁止移动」，先右键点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
         elif self._nav_state == "jetpack_start" and self._on_ground():
             self._nav_target = (self.x(), self._ground_y())     # not off the ground yet
         else:

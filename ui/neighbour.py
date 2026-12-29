@@ -181,7 +181,7 @@ class NeighbourCard(Card):
         super().__init__("别家的桌宠")
         self.chk_on = Switch()
         self.chk_on.toggled.connect(self._fit)
-        self.row("和它们打招呼", self.chk_on, hint="桌面上有别的软件的桌宠时，她会打招呼、走过去说说话，站到一起了会让开。只有她这边在动，对方不会回应；不用 AI。")
+        self.row("和它们打招呼", self.chk_on, hint="桌面上有别的软件的桌宠时，她会走过去说说话。对方不会回应。")
         self.combo_program = Combo()
         self.row_program = self.row("哪一个是桌宠", self.combo_program, hint="认不出来时，先把那只桌宠打开，再到这里选它。")
         self._fit()

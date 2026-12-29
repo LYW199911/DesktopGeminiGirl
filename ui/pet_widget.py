@@ -6,8 +6,8 @@ from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QMenu, QApplication
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QTimer
 from PyQt6.QtGui import QAction, QImage, QImageReader, QPainter, QPixmap
-from lang import info, styled, tr
-from . import companion
+from lang import styled, tr
+from . import pet_menu
 from .bubble_place import PlacesBubble
 from .bubble_widget import SpeechBubble
 from .hidpi import for_screen
@@ -461,32 +461,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
             }
         """))
 
-        act_settings = QAction(tr("控制台与设置中心"), self)
-        act_settings.triggered.connect(self.open_settings.emit)
-        menu.addAction(act_settings)
-
-        menu.addSeparator()
-
-        pet_name = self.config_mgr.get("pet_name", "") or info().pet_name
-        act_critique = QAction(tr("呼叫{pet_name}锐评 (Ctrl+F9)", pet_name=pet_name), self)
-        act_critique.triggered.connect(self.request_critique.emit)
-        menu.addAction(act_critique)
-
-        act_picture = QAction(tr("定住画面问她") + (f" ({key})" if (key := self.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")) else ""), self)
-        act_picture.triggered.connect(self.ask_picture.emit)
-        menu.addAction(act_picture)
-        if seen := self.switch_states().get("seen"):
-            menu.addAction(seen).triggered.connect(lambda _checked=False: self.see_picture.emit())
-
-        act_reopen = QAction(tr("打开刚才的评论"), self)
-        act_reopen.triggered.connect(self.reopen_last_bubble)
-        menu.addAction(act_reopen)
-
-        companion.add_menu(menu, self)
-
-        act_live = QAction(tr("结束陪看") if self.switch_states().get("live") else tr("开始陪看（实时看屏幕、聊天）"), self)
-        act_live.triggered.connect(self.toggle_live_watch.emit)
-        menu.addAction(act_live)
+        play_menu = pet_menu.begin(menu, self)
+        self.add_screen_entries(play_menu)
 
         # Outfit submenu
         outfit_menu = menu.addMenu(tr("切换造型 (滚轮/中键/Ctrl+F11)"))
@@ -501,39 +477,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
             action.setChecked(self.current_filename == fn)
             action.triggered.connect(lambda checked=False, target_fn=fn: self.change_outfit(target_fn))
             outfit_menu.addAction(action)
-        self.add_screen_entries(menu)
 
-        menu.addSeparator()
-
-        state = self.switch_states()
-        switch_menu = menu.addMenu(tr("快捷开关"))
-        switch_menu.setStyleSheet(menu.styleSheet())
-        for title, on, sig in ((tr("语音播报 (Ctrl+F10)"), state["tts"], self.toggle_tts), (tr("自动感知"), state["auto"], self.toggle_auto)):
-            a = QAction(title, self)
-            a.setCheckable(True)
-            a.setChecked(bool(on))
-            a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
-            switch_menu.addAction(a)
-        if sys.platform == "win32":
-            a = QAction(tr("全屏游戏时退到后台"), self)
-            a.setCheckable(True)
-            a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
-            a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
-            switch_menu.addAction(a)
-        a = QAction(tr("鼠标穿透（点不到她）"), self)
-        a.triggered.connect(lambda _checked=False: self.toggle_click_through.emit())
-        switch_menu.addAction(a)
-
-        act_sleep = QAction(tr("睡眠模式 (关闭立绘与感知)"), self)
-        act_sleep.triggered.connect(self.enter_sleep_mode.emit)
-        menu.addAction(act_sleep)
-
-        menu.addSeparator()
-
-        act_quit = QAction(tr("退出程序"), self)
-        act_quit.triggered.connect(self.quit_app.emit)
-        menu.addAction(act_quit)
-
+        pet_menu.end(menu, self)
         menu.exec(pos)
 
     def closeEvent(self, event):

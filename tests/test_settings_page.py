@@ -283,13 +283,47 @@ class Page(unittest.TestCase):
                 elif hasattr(c, "setValue"):
                     c.setValue(c.minimum() + 1)
                 else:
-                    c.setText(" other ")
+                    c.setText(" 7 " if key == "token_budget_rmb" else " other ")
                 d.save()
             self.assertEqual(self.more(w, act), 1, key)
             after = self.disk()
             self.assertEqual({k for k in after if after[k] != before[k]}, {key})
             w.save_and_apply()                          # the page behind it changes nothing back
             self.assertEqual(self.disk(), after, key)
+
+    def test_more_options_show_what_fits(self):
+        """What belongs to something switched off is not shown, and 恢复默认 leaves it alone."""
+        from ui.options_dialog import OptionsDialog
+        mine = {"live_watch_frame_seconds": 9, "hachimic_url": "http://x", "window_carry_enabled": True, "token_budget_rmb": 120.0, "gravity_mode": "anti"}
+        w = self.window(**mine)
+        d = OptionsDialog(w.config_mgr)
+        self.addCleanup(d.deleteLater)
+        self.assertEqual({k for k in mine if d.rows[k].isHidden()}, set(mine) - {"token_budget_rmb", "gravity_mode"})
+        d._defaults()
+        d.save()
+        self.assertEqual({k: self.disk()[k] for k in mine}, {**mine, "token_budget_rmb": 50.0, "gravity_mode": "normal"})
+        for wrong in ("abc", "-3", "0", "nan", "inf"):
+            d.controls["token_budget_rmb"].setText(wrong)
+            self.assertEqual(d.values()["token_budget_rmb"], 50.0, wrong)
+        d = OptionsDialog(w.config_mgr, None, {"tts_engine": "hachimic", "dev_desktop_agent_enabled": True})   # chosen, not saved yet
+        self.addCleanup(d.deleteLater)
+        self.assertEqual([d.rows[k].isHidden() for k in ("hachimic_url", "window_carry_enabled", "gemini_tts_model")], [False, False, True])
+
+    def test_rows_of_what_is_off_are_hidden(self):
+        w = self.window()
+        pairs = ((w.chk_auto, [w.row_cooldown]), (w.chk_memory, [w.row_memory_all]), (w.chk_enable_bubble, w.rows_bubble),
+                 (w.chk_tts, [w.row_engine, w.row_voice, *w.rows_edge]), (w.page_companion.controls["agent_watch_enabled"], [w.page_companion.row_words]))
+        before = w._values()
+        for on in (False, True, False):
+            for switch, rows in pairs:
+                switch.setChecked(on)
+                self.assertEqual({r.isHidden() for r in rows}, {not on})
+        w.save_and_apply()
+        again = self.window(**self.disk())              # and so when the window is opened anew
+        for r in (again.row_cooldown, again.row_memory_all, *again.rows_bubble, again.row_engine, again.row_voice, again.page_companion.row_words):
+            self.assertTrue(r.isHidden())
+        off = {"auto_mode", "enable_persistent_memory", "enable_bubble", "enable_tts", "agent_watch_enabled"}
+        self.assertEqual({k for k, v in again._values().items() if before[k] != v} - off, set())
 
     def test_more_options_cancel_defaults_and_unsaved_pages(self):
         w = self.window(gravity_mode="anti", api_timeout=90)

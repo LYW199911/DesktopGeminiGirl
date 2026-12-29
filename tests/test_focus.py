@@ -206,13 +206,53 @@ class RealPets(Base):
         _, w = self.pet(dynamic_idle_style="live2d_rt", dev_desktop_agent_enabled=True)
         self.menu(w)
         top = [a.text() for a in self.keep.actions() if not a.isSeparator()]
-        self.assertLessEqual(len(top), 11, top)
+        self.assertLessEqual(len(top), 10, top)
         play = next(a.menu() for a in self.keep.actions() if a.text() == "互动")
         inside = [a.text() for a in play.actions()]
         for title in ("起飞", "扛着窗口跑一段", "推一下当前窗口", "去窗口边上坐着", "恢复被移动的窗口原位", "紧急停止"):
             self.assertIn(title, inside)
         switches = next(a.menu() for a in self.keep.actions() if a.text() == "快捷开关")
-        self.assertIn("重力", [a.text() for a in switches.actions()])
+        self.assertIn("反重力（拖到哪里就站在哪里）", [a.text() for a in switches.actions()])
+
+    def test_the_menus_of_both_pets_are_alike(self):
+        kinds = []
+        for kind in ({"dynamic_idle_style": "live2d_rt"}, {"dynamic_idle_style": "classic"}, {"static": True}):
+            _, w = self.pet(**kind)
+            asked = []
+            w.add_screen_entries = lambda menu: asked.append(menu.title())
+            self.menu(w)
+            self.assertEqual(asked, ["互动"])
+            kinds.append([a.text() for a in self.keep.actions() if not a.isSeparator()])
+            sub = next(a.menu() for a in self.keep.actions() if a.text() == "快捷开关")
+            self.assertIn("睡眠模式 (关闭立绘与感知)", [a.text() for a in sub.actions()])
+        own = {"装扮", "切换造型 (滚轮/中键/Ctrl+F11)", "禁止移动", "恢复移动"}
+        self.assertEqual(len({tuple(t for t in top if t not in own) for top in kinds}), 1, kinds)
+        for top in kinds:
+            self.assertEqual(top[-2:], ["设置中心", "退出程序"])
+            self.assertIn("鼠标穿透（点不到她）", top)
+
+    def test_the_tray_ticks_what_is_on(self):
+        from ui.tray_icon import DesktopPetTray
+        tray = DesktopPetTray(icon_path="")
+        self.addCleanup(tray.deleteLater)
+        titles = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
+        self.assertEqual(titles[-2:], ["设置中心", "退出程序"])
+        self.assertIn("鼠标穿透（点不到她）", titles)
+        for on in (True, False):
+            tray.tts_on = lambda: on
+            tray.menu.aboutToShow.emit()
+            self.assertEqual(tray.act_tts.isChecked(), on)
+
+    def test_one_click_for_anti_gravity(self):
+        _, w = self.pet(dynamic_idle_style="live2d_rt", gravity_mode="normal")
+        w.show_critique = lambda *a, **k: None
+        for want in ("anti", "normal"):
+            self.menu(w)
+            sub = next(a.menu() for a in self.keep.actions() if a.text() == "快捷开关")
+            a = next(a for a in sub.actions() if a.text().startswith("反重力"))
+            self.assertEqual(a.isChecked(), want == "normal")
+            a.trigger()
+            self.assertEqual(w.gravity_mode(), want)
 
     def test_a_menu_without_a_companion(self):
         _, w = self.pet()
