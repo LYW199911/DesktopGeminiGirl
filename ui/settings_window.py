@@ -21,6 +21,7 @@ from .img_utils import remove_white_background
 from .lm_studio_rows import LmStudioRows
 from .voice_model_row import VoiceModelRow
 from .companion_page import CompanionPage
+from .dynamic_pet_widget import resolve_idle_style
 from .memory_dialog import EVERYTHING_CONSENT
 from .relation_card import RelationCard
 from .second_pet_settings import SecondPetCard
@@ -365,7 +366,7 @@ class SettingsWindow(QMainWindow):
         self.chk_enable_sprite = Switch()
         self.chk_enable_sprite.toggled.connect(self._on_sprite_toggle_changed)
         c.row("显示她", self.chk_enable_sprite, hint="关掉后只留托盘图标和声音，更省电。")
-        self.combo_look = Combo(("动态 WebP 立绘", "dynamic/classic"), ("Live2D 待机（呼吸、眨眼、摇尾）", "dynamic/live2d"),
+        self.combo_look = Combo(("动态 WebP 立绘", "dynamic/classic"),
                                 ("Live2D 实时（换装、调色、新动作）", "dynamic/live2d_rt"), ("经典静态立绘", "static"))
         self.combo_look.currentIndexChanged.connect(lambda _: self._sync_look())
         self.rows_sprite = [c.row("立绘", self.combo_look)]
@@ -687,7 +688,7 @@ class SettingsWindow(QMainWindow):
         self.chk_window_play.setChecked(bool(cfg.get("window_interaction_enabled", False) or cfg.get("window_carry_enabled", False)))
 
         # Look
-        style = str(cfg.get("dynamic_idle_style", "classic") or "classic").strip().lower()
+        style = resolve_idle_style(cfg.get("dynamic_idle_style", "classic"))
         static = str(cfg.get("pet_mode", "dynamic")).strip().lower() == "static"
         self._pick(self.combo_look, "static" if static else f"dynamic/{style}")
         sprite_on = bool(cfg.get("enable_pet_sprite", True))

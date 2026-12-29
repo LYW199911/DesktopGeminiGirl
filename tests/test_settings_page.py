@@ -202,7 +202,7 @@ class Page(unittest.TestCase):
             elif isinstance(c, QSlider):
                 c.setValue((c.minimum() + c.maximum()) // 3)
         w._dev_disclaimer_accepted = True
-        w.combo_look.setCurrentIndex(2)
+        w.combo_look.setCurrentIndex(w.combo_look.findData("dynamic/live2d_rt"))
         w.combo_tts_engine.setCurrentIndex(0)
         w.combo_voice.setCurrentIndex(3)
         w.input_name.setText("小哈")
@@ -211,6 +211,18 @@ class Page(unittest.TestCase):
         self.addCleanup(again.deleteLater)
         self.assertEqual(again._values(), w._values())
         self.assertEqual((self.disk()["pet_mode"], self.disk()["dynamic_idle_style"], self.disk()["pet_name"]), ("dynamic", "live2d_rt", "小哈"))
+
+    def test_the_old_pre_rendered_choice_is_the_real_time_one_now(self):
+        w = self.window(dynamic_idle_style="live2d")
+        self.assertEqual([w.combo_look.itemData(i) for i in range(w.combo_look.count())],
+                         ["dynamic/classic", "dynamic/live2d_rt", "static"])
+        self.assertEqual(w.combo_look.currentData(), "dynamic/live2d_rt")
+        self.assertEqual(w._changed(), {})                      # nobody is asked about a change they did not make
+        w.combo_look.setCurrentIndex(0)
+        w.save_and_apply()
+        self.assertEqual(self.disk()["dynamic_idle_style"], "classic")
+        for style in ("classic", "live2d_rt"):
+            self.assertEqual(self.window(dynamic_idle_style=style).combo_look.currentData(), f"dynamic/{style}")
 
     def test_edits_by_hand_are_kept(self):
         w = self.window()
@@ -396,7 +408,7 @@ class Page(unittest.TestCase):
             e = w.combo_tts_engine.currentData()
             self.assertEqual((shown(w.row_voice), shown(w.rows_edge[0]), shown(w.rows_custom_tts[0]), shown(w.row_service)),
                              (e != "openai_tts", e == "edge_tts", e == "openai_tts", e in ("hachimic", "openai_tts")))
-        w.combo_look.setCurrentIndex(3)
+        w.combo_look.setCurrentIndex(w.combo_look.findData("static"))
         self.assertEqual((shown(w.card_outfits), shown(w.card_moves)), (True, False))
         w.chk_enable_sprite.setChecked(False)
         self.assertEqual((shown(w.card_outfits), shown(w.card_bubble), w.chk_tts.isChecked()), (False, False, True))

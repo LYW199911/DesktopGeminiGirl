@@ -2,6 +2,7 @@
 
 Five screens side by side stand for 100 % to 200 % scaling. That needs a Qt application of its own, so run this
 module by itself (python -m unittest tests.test_hidpi); together with other Qt tests it is skipped."""
+import contextlib
 import json
 import os
 import sys
@@ -84,8 +85,10 @@ class Pets(unittest.TestCase):
             p = DesktopPetWidget(target_height=height)
             p._anim_timer.stop()
         else:
-            ConfigManager().config["dynamic_idle_style"] = style
-            p = dpw.DynamicDesktopPetWidget()
+            broken = style == "broken rig"          # the parts cannot be read: the pre-rendered idle stands in
+            ConfigManager().config["dynamic_idle_style"] = "live2d_rt" if broken else style
+            with mock.patch("ui.live2d_rig.HagemiRig", side_effect=OSError("no parts")) if broken else contextlib.nullcontext():
+                p = dpw.DynamicDesktopPetWidget()
             p.physics_timer.stop()
             p.eviction_timer.stop()
             p.update_size(height)
@@ -118,7 +121,7 @@ class Pets(unittest.TestCase):
 
 
 class NothingMoves(Pets):
-    SIZE = {"static": (162, 264), "classic": (451, 266), "live2d": (451, 266), "live2d_rt": (451, 266)}
+    SIZE = {"static": (162, 264), "classic": (451, 266), "live2d_rt": (451, 266)}
 
     def test_size_place_feet_and_bubble_are_the_same_on_every_screen(self):
         for style, size in self.SIZE.items():
@@ -212,7 +215,7 @@ class Sharp(Pets):
             self.assertAlmostEqual(p._rig._pix_scale / want, 1.0, delta=0.09)
 
     def test_animations_follow_the_screen_and_the_size(self):
-        for style in ("classic", "live2d"):
+        for style in ("classic", "broken rig"):
             p = self.pet(style)
             for i, h in ((0, 250), (4, 250), (2, 320), (1, 150), (0, 250)):
                 p.update_size(h)
@@ -232,14 +235,26 @@ class Sharp(Pets):
             with mock.patch.object(hidpi.Job, "run", lambda job, fn: None):         # it is still being made
                 self.assertGreater(drawn(p, 2.0)[3], 200)
 
+    def test_without_the_rig_the_pre_rendered_idle_stands_in(self):
+        for low in (True, False):
+            ConfigManager().config["dynamic_low_memory_mode"] = low
+            p, q = self.pet("broken rig"), self.pet("live2d_rt")
+            self.assertIsNone(p._rig)
+            self.assertIsNotNone(q._rig)
+            self.assertTrue(p.actions["idle"]["webp_path"].endswith("_live2d.webp"))
+            self.assertEqual(p.size(), q.size())
+            self.put(p, 0)
+            self.assertGreater(drawn(p, 1.0)[3], 200)
+
     def test_low_memory_mode_saves_memory(self):
         for i in (0, 4):
             size = {}
             for low in (True, False):
                 ConfigManager().config["dynamic_low_memory_mode"] = low
-                p = self.pet("live2d")
+                p = self.pet("classic")
+                p.set_action("walk_slow")               # (there with 12 and with 24 pictures a second)
                 self.put(p, i)
-                size[low] = p.actions["idle"]["frames"].bytes()
+                size[low] = p.actions["walk_slow"]["frames"].bytes()
             self.assertLess(size[True], 0.6 * size[False])
 
 

@@ -76,17 +76,11 @@ ACTION_DEFS = {
     "tea": {"file": "待机呼吸休闲", "loop": False, "title": "喝热可可"},
 }
 
-# 待机动画风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
-# live2d_rt 实时绘制分件模型（ui/live2d_rig.py），预渲染的 live2d 包只用来定尺寸并在加载失败时兜底。
+# 立绘风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
+# live2d_rt 实时绘制分件模型（ui/live2d_rig.py），预渲染的 _live2d 包只用来定尺寸并在加载失败时兜底。
 IDLE_STYLE_FILES = {
     "classic": "待机呼吸休闲",
-    "live2d": "待机呼吸休闲_live2d",
     "live2d_rt": "待机呼吸休闲_live2d",
-}
-IDLE_STYLE_TITLES = {
-    "classic": "原版动态立绘",
-    "live2d": "Live2D 待机（预渲染）",
-    "live2d_rt": "Live2D 实时（实验性）",
 }
 
 # Real-time rig placement: rig canvas px -> logical frame px, matching the pre-rendered packs
@@ -126,6 +120,8 @@ RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek",
 
 def resolve_idle_style(raw) -> str:
     style = str(raw or "classic").strip().lower()
+    if style == "live2d":           # the pre-rendered idle was a choice of its own until 1.8.1
+        return "live2d_rt"
     return style if style in IDLE_STYLE_FILES else "classic"
 
 class FloatingParticle:
@@ -377,7 +373,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 "loop": info["loop"],
                 "title": info["title"]
             }
-        self._load_gaze_pack()
         self._load_rig()
         # Only load the primary 'idle' action at startup (saves ~550 MB RAM immediately)
         self._ensure_action_loaded("idle")
@@ -398,97 +393,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             return False
 
         act["frames"] = FramePack(wp, act["columns"], act["rows"], act["count"])
-
-        if key == "idle":
-            self._ensure_gaze_loaded()
         return True
-
-    # ---- Live2D idle: mouse gaze follow (pre-rendered eye overlays, see tools/live2d_idle) ----
-    def _load_gaze_pack(self):
-        self._gaze_pack = None
-        self._gaze_idx = None  # (ix, iy) currently shown
-        if self.idle_style != "live2d" or not bool(self.config_mgr.get("live2d_gaze_follow", True)):
-            return
-        idle = self.actions.get("idle")
-        if not idle or "CropX" not in idle["meta"]:
-            return  # classic fallback pack in use
-        base = IDLE_STYLE_FILES["live2d"] + "_gaze"
-        jp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json")
-        wp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")
-        if not (os.path.exists(jp) and os.path.exists(wp)):
-            return
-        try:
-            with open(jp, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-            gx, gy = list(meta["GazeX"]), list(meta["GazeY"])
-            self._gaze_pack = {
-                "meta": meta, "webp_path": wp, "frames": None,
-                "gx": gx, "gy": gy, "center": (gx.index(0), gy.index(0)),
-            }
-            self._gaze_idx = self._gaze_pack["center"]
-        except (OSError, ValueError, KeyError) as e:
-            print(f"[DynamicPet] gaze pack ignored: {e}")
-            self._gaze_pack = None
-
-    def _ensure_gaze_loaded(self):
-        gp = getattr(self, "_gaze_pack", None)
-        if gp and not gp["frames"]:
-            meta = gp["meta"]
-            gp["frames"] = FramePack(gp["webp_path"], meta["Columns"], meta["Rows"], meta["Columns"] * meta["Rows"])
-
-    def _update_gaze(self) -> None:
-        gp = getattr(self, "_gaze_pack", None)
-        if not gp:
-            return
-        if self.current_action_key != "idle" or self.is_dragging:
-            self._gaze_idx = gp["center"]
-            return
-        meta = gp["meta"]
-        ex, ey = meta.get("EyeCenterLogical", [320.0, 128.0])
-        sf = self.scale_factor
-        lx = 15 + ex * sf
-        if self._facing_left:
-            lx = self.width() - lx
-        eye = self.mapToGlobal(QPoint(int(lx), int(15 + ey * sf)))
-        cur = self._gaze_point(True)
-        if cur is None:
-            self._gaze_idx = gp["center"]
-            return
-        dx, dy = cur.x() - eye.x(), cur.y() - eye.y()
-        # Soft saturation: near the face the eyes move a little, far away they hit the corner
-        nx = dx / (abs(dx) + 260.0)
-        ny = dy / (abs(dy) + 200.0)
-        if self._facing_left:
-            nx = -nx  # sprite is drawn mirrored
-        tx = nx * float(meta.get("ScreenSignX", 1)) * 1.15
-        ty = -ny * float(meta.get("ScreenSignYUp", 1)) * 1.15
-
-        def pick(values, target, current):
-            best = min(range(len(values)), key=lambda i: abs(values[i] - target))
-            # Hysteresis: only move when clearly closer, so the eyes don't flicker on a boundary
-            if best != current and abs(values[best] - target) < abs(values[current] - target) - 0.07:
-                return best
-            return current
-
-        ix0, iy0 = self._gaze_idx or gp["center"]
-        self._gaze_idx = (pick(gp["gx"], tx, ix0), pick(gp["gy"], ty, iy0))
-
-    def _paint_gaze(self, painter, act):
-        gp = getattr(self, "_gaze_pack", None)
-        if not gp or self.current_action_key != "idle" or not self._gaze_idx or self._gaze_idx == gp["center"]:
-            return
-        frames = gp["frames"]
-        if not frames:
-            return
-        meta = gp["meta"]
-        n = int(meta["FrameCount"])
-        j = int(self.current_frame * float(meta.get("SampleFps", 12)) / float(act["base_fps"])) % n
-        ix, iy = self._gaze_idx
-        r = iy * len(gp["gx"]) + ix
-        sf = self.scale_factor
-        dst = QRectF(15 + meta["LogicalX"] * sf, 15 + meta["LogicalY"] * sf, meta["LogicalW"] * sf, meta["LogicalH"] * sf)
-        frames.fit(dst.width() * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
-        frames.paint(painter, r * int(meta["Columns"]) + j, dst)
 
     # ---- Live2D real-time idle (layered parts drawn with QPainter, see ui/live2d_rig.py) ----
     def _load_rig(self):
@@ -628,7 +533,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             return
         rig.facing_left = self._facing_left
         rig.face = self.face_capture.face()
-        # Gaze: same soft saturation as the pre-rendered overlay, but continuous
+        # Gaze, softly saturated: near the face the eyes move a little, far away they reach the corner
         cur = self._gaze_point(bool(self.config_mgr.get("live2d_gaze_follow", True)))
         if cur is not None:
             c = self._rig_transform().map(QPointF(
@@ -725,23 +630,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self.current_frame = 0
         self._ensure_action_loaded(self.current_action_key)
         self.update()
-
-    @staticmethod
-    def _idle_style_available(style: str) -> bool:
-        base = IDLE_STYLE_FILES.get(style)
-        ok = bool(base) and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")) \
-            and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json"))
-        if ok and style == "live2d_rt":
-            ok = os.path.exists(os.path.join(ASSETS_DIR, "live2d_rig", "hagemi", "rig.json"))
-        return ok
-
-    def set_idle_style(self, style: str):
-        """Switch idle animation between the classic pack and the Live2D render; persisted to config."""
-        style = resolve_idle_style(style)
-        self.config_mgr.save({"dynamic_idle_style": style})
-        self.reload_textures()
-        gc.collect()
-        self.show_critique(f"待机动画已切换为【{IDLE_STYLE_TITLES[style]}】喵~", 2500)
 
     def _apply_size(self):
         act = self.actions.get(self.current_action_key)
@@ -2230,7 +2118,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         if self.particles:
             self.particles = [p for p in self.particles if p.update()]
 
-        self._update_gaze()
         self._step_rig(dt)
         self._skip = not self._skip and self._standing_still()
         if not self._skip:
@@ -2689,7 +2576,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         frames = act["frames"]
         frames.fit(crop_w * sf * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
         frames.paint(painter, self.current_frame, QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf))
-        self._paint_gaze(painter, act)
         painter.resetTransform()
 
     def _paint_overlays(self, painter):
