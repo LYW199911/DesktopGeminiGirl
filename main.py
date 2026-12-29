@@ -233,10 +233,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.idle_think_timer.timeout.connect(self._maybe_idle_think)
         self.idle_think_timer.start(30000)
 
-        # Once a day: what Antigravity kept of the days before goes to the folder the user picked (config: cache_dir)
-        self._cache_day = None
+        # What Antigravity has kept is deleted every half hour, if the user wants that (config: cache_autoclear)
+        self._cache_cleared = 0.0
         self.cache_timer = QTimer(self)
-        self.cache_timer.timeout.connect(self._move_cache)
+        self.cache_timer.timeout.connect(self._clear_cache)
         self.cache_timer.start(300000)
 
         # Startup Log & Greet
@@ -1677,11 +1677,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.pet.show_critique("好喵，现在点本喵会点到后面的东西。想恢复的话，右键右下角的托盘图标，再点一次「鼠标穿透」~" if on
                                else "本喵又能被摸到啦喵~", duration_ms=9000 if on else 4000)
 
-    def _move_cache(self):
-        today = time.strftime("%Y-%m-%d")
-        if self._cache_day != today and self.config_mgr.get("cache_dir", "") and not self._game_hwnd:
-            self._cache_day = today
-            agy_cache.move_older(self.engine.antigravity_helper._agy_bin, self.config_mgr.get("cache_dir", ""), self.logger)
+    def _clear_cache(self):
+        if (self.config_mgr.get("cache_autoclear", False) and not self._game_hwnd and not self._is_analyzing
+                and time.time() - self._cache_cleared > 1800):
+            self._cache_cleared = time.time()
+            agy_cache.clear_quietly(self.engine.antigravity_helper._agy_bin, self.logger)
 
     def _watch_fullscreen_game(self):
         if getattr(self, "picture", None) and self.picture.busy or not self._game_hwnd and not self.config_mgr.get("fullscreen_step_back", False):
