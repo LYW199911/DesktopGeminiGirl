@@ -383,7 +383,8 @@ class TravelMixin(StaysInSight):
         scrs = screens.now()
         here = self._here(scrs)
         edge = here.avail[0] if side == "left" else here.avail[0] + here.avail[2]
-        if any(abs(o.center().x() - edge) < 1.5 * o.width() and here.holds(o.center().x(), o.center().y()) for o in self.company()):
+        if any(abs(o.center().x() - edge) < 1.5 * o.width() and here.holds(o.center().x(), o.center().y())
+               for o in [*self.company(), *self.neighbours()]):
             return False                            # another pet is there already
         return len(scrs) < 2 or screens.open_edge(scrs, here, side, self.y() + self.height() / 2)
 
@@ -412,7 +413,7 @@ class TravelMixin(StaysInSight):
     def _clear_of_others(self, x: int, y: int) -> int:
         """She does not go and stand where another pet is standing, but beside her."""
         mine = self._bubble_anchor()[1].translated(x - self.x(), y - self.y())
-        for o in self.company():
+        for o in [*self.company(), *self.neighbours()]:
             if mine.intersects(o) and abs(mine.center().x() - o.center().x()) < 0.45 * (mine.width() + o.width()):
                 aside = self.beside(o)
                 return x if aside is None else aside

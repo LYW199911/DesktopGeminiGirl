@@ -2,6 +2,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
+from perception.other_pets import is_other_pet
 from perception.window_tracker import (
     CURRENT_PID,
     SELF_PROCESS_NAMES,
@@ -118,7 +119,7 @@ def _occluder_rect(h: int):
                                                 ctypes.byref(r), ctypes.sizeof(r)) == 0
         if not got and not _user32.GetWindowRect(h, ctypes.byref(r)):
             return None
-        if r.right - r.left < 2 or r.bottom - r.top < 2:
+        if r.right - r.left < 2 or r.bottom - r.top < 2 or is_other_pet(h):
             return None
         return (r.left, r.top, r.right, r.bottom)
     except Exception:
@@ -203,7 +204,7 @@ def list_interactable_windows(screen_geom=None, limit: int = 8) -> List[Dict[str
             if _kernel32.QueryFullProcessImageNameW(h_proc, 0, pbuf, ctypes.byref(psize)):
                 proc_name = os.path.basename(pbuf.value).lower()
             _kernel32.CloseHandle(h_proc)
-        if proc_name in SELF_PROCESS_NAMES:
+        if proc_name in SELF_PROCESS_NAMES or is_other_pet(int(hwnd)):
             return True
 
         rect = get_window_rect(hwnd)
@@ -378,7 +379,7 @@ def get_interactable_window(screen_geom=None) -> Optional[Dict[str, Any]]:
 
     hwnd = int(info.get("hwnd") or 0)
     if IS_WIN and hwnd:
-        if not is_window_movable_win32(hwnd):
+        if not is_window_movable_win32(hwnd) or is_other_pet(hwnd):
             return None
     elif screen_geom is not None:
         # Cross-platform maximized heuristic

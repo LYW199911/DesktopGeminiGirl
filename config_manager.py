@@ -56,6 +56,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "second_pet_character": "sunny",  # brain/pet_duo.py CHARACTERS; "custom": second_pet_character_text
     "second_pet_character_text": "",
     "second_pet_talk": "some",        # brain/pet_duo.py TALK: how often she joins in; "local": without the AI
+    "neighbour_enabled": True,        # ui/neighbour.py: she greets the desktop pets of other programs
+    "neighbour_program": "",          # which program is one ("mypet", without .exe); "": those known by name
     "move_locked": False,             # 右键「禁止移动」：漫步和飞行都已取消勾选，并且原地不动
     "move_restore": None,             # 上次开着的 [漫步, 飞行]，右键「恢复移动」时还原
     "dev_desktop_agent_enabled": False,

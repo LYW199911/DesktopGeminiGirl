@@ -26,6 +26,7 @@ from .dynamic_pet_widget import resolve_idle_style
 from .memory_dialog import EVERYTHING_CONSENT
 from .relation_card import RelationCard
 from .second_pet_settings import SecondPetCard
+from .neighbour import NeighbourCard
 from .settings_kit import SIDE, STYLE, Card, Combo, Switch, button, hint_label, page, TitleBar
 
 DEFAULT_CATCHPHRASES = ("喵~", "喵？！", "哼~", "盯——")
@@ -385,6 +386,9 @@ class SettingsWindow(QMainWindow):
 
         self.card_second = SecondPetCard(self.config_mgr)
         lay.addWidget(self.card_second)
+        self.card_neighbour = NeighbourCard()
+        lay.addWidget(self.card_neighbour)
+        self.card_neighbour.setVisible(sys.platform == "win32")
 
         c = self.card_bubble = Card("气泡")
         self.chk_enable_bubble, self.chk_quick_replies = Switch(), Switch()
@@ -713,6 +717,7 @@ class SettingsWindow(QMainWindow):
             card["filename"] = (cfg.get("outfits") or {}).get(emo, card["default_fn"])
             self._refresh_avatar_preview(emo, card["filename"])
         self.card_second.load(cfg)
+        self.card_neighbour.load(cfg)
 
         # Voice
         self.chk_tts.setChecked(bool(cfg.get("enable_tts", True)))
@@ -855,6 +860,7 @@ class SettingsWindow(QMainWindow):
             v["dynamic_idle_style"] = self.combo_look.currentData().split("/")[1]
         v.update(self.card_relation.values(), **self.page_companion.values())
         v.update(self.card_second.values())
+        v.update(self.card_neighbour.values())
         return v
 
     def _starts(self) -> tuple:

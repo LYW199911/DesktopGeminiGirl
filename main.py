@@ -63,6 +63,7 @@ from ui.helping_hands import HelpingHands
 from ui.web_answers import WebAnswers
 from ui.live_watch import LiveWatch, live_of
 from ui.second_pet import SecondPetKeeper
+from ui.neighbour import NeighbourKeeper
 from ui.click_consent import ASK_SECONDS, COUNTDOWN, OTHER, ClickConsent
 from perception.desktop_actor import BROWSERS, PLAYERS, DesktopActor, has_danmu, judge, judge_danmu
 from perception import desktop_items, private_view, system_actions
@@ -199,6 +200,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.settings_win.settings_applied.connect(self.reload_settings)
         self.settings_win.appearance_preview.connect(self._on_appearance_preview)
         self.second_pet = SecondPetKeeper(self)      # another pet beside her, if the settings want one
+        self.neighbour = NeighbourKeeper(self)       # pets of other programs
 
         # Global Hotkeys
         self.hotkeys = GlobalHotkeyManager(
@@ -1741,6 +1743,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         except Exception:
             pass
         self.second_pet.close()
+        self.neighbour.close()
         self.companion.close()
         if self.pet:
             if hasattr(self.pet, "face_capture"):

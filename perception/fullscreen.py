@@ -6,6 +6,7 @@ import sys
 from typing import Any, Dict, List, Tuple
 
 from brain.activity_log import process_stem
+from perception.other_pets import is_other_pet
 
 # Cover the screen for a moment, or belong to Windows
 _SHELL = {"explorer", "lockapp", "logonui", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost",
@@ -71,7 +72,7 @@ def game_in_front(pet_hwnd: int, before: int = 0) -> int:
         return 0
     info = _info(front)
     stem = process_stem(info.get("process", ""))
-    if info.get("is_self") or info.get("scene") == "video" or stem in _SHELL or stem in _WATCHING:
+    if info.get("is_self") or info.get("scene") == "video" or stem in _SHELL or stem in _WATCHING or is_other_pet(front):
         return 0
     return front
 
@@ -110,6 +111,8 @@ def is_fullscreen(info: Dict[str, Any], areas=None) -> bool:
     """info: perception.window_tracker.get_foreground_window_info()"""
     r = info.get("rect") or {}
     if info.get("is_self") or info.get("process", "").lower() in SHELL or not r.get("width") or not r.get("height"):
+        return False
+    if sys.platform == "win32" and is_other_pet(info.get("hwnd") or 0):
         return False
     window = (r["left"], r["top"], r["width"], r["height"])
     return any(all(abs(a - b) <= SLACK for a, b in zip(window, s)) for s in (screens() if areas is None else areas))

@@ -124,6 +124,7 @@ class PlacesBubble:
     LOOK_MS = 700
     company = staticmethod(lambda: ())      # the bodies of other pets (ui/second_pet.py)
     speech = staticmethod(lambda: ())       # and their bubbles
+    neighbours = staticmethod(lambda: ())   # the bodies of other programs' pets (ui/neighbour.py)
 
     def _bubble_anchor(self) -> Tuple[QPoint, QRect]:
         raise NotImplementedError
@@ -136,7 +137,8 @@ class PlacesBubble:
         if new or now - getattr(self, "_windows_at", 0.0) > self.LOOK_MS / 1000:
             self._windows_seen, self._windows_at = windows_on(screen), now
         s = choose((bw, bh), head, body, screen.availableGeometry(), self._windows_seen,
-                   "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None, self.company(), self.speech())
+                   "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None,
+                   [*self.company(), *self.neighbours()], self.speech())
         self._bubble_side = s.side
         self.bubble.set_tail(s.side, s.tail)
         if new:
