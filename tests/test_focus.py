@@ -242,6 +242,22 @@ class RealPets(Base):
             tray.tts_on = lambda: on
             tray.menu.aboutToShow.emit()
             self.assertEqual(tray.act_tts.isChecked(), on)
+            tray.voice_only = tray.stepped_back = lambda: on
+            tray.menu.aboutToShow.emit()
+            self.assertEqual((tray.act_voice_only.isChecked(), tray.act_back.isVisible()), (on, on))
+
+    def test_voice_only_is_in_her_menu(self):
+        from PyQt6.QtWidgets import QMenu
+        from ui import pet_menu
+        for on in (True, False):
+            _, w = self.pet(enable_pet_sprite=not on)
+            menu, asked = QMenu(), []
+            w.toggle_voice_only.connect(lambda: asked.append(1))
+            pet_menu.end(menu, w)
+            entry = next(a for m in (menu, *(b.menu() for b in menu.actions() if b.menu())) for a in m.actions() if a.text().startswith("只听声音"))
+            self.assertEqual(entry.isChecked(), on)
+            entry.trigger()
+            self.assertEqual(asked, [1])
 
     def test_one_click_for_anti_gravity(self):
         _, w = self.pet(dynamic_idle_style="live2d_rt", gravity_mode="normal")

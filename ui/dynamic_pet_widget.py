@@ -184,6 +184,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
     toggle_auto = pyqtSignal()
     toggle_step_back = pyqtSignal()
     toggle_click_through = pyqtSignal()
+    toggle_voice_only = pyqtSignal()
     toggle_live_watch = pyqtSignal()
     toggle_lock_move = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
@@ -408,10 +409,11 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         if self.idle_style != "live2d_rt" or "idle" not in self.actions:
             return
         try:
-            from ui.live2d_rig import HagemiRig
-            self._rig = HagemiRig()
-            if old is not None:
-                self._rig.sit_style = old.sit_style         # (loaded again while she sits)
+            if old is not None:                 # settings saved: a new one would start out standing
+                self._rig = old
+            else:
+                from ui.live2d_rig import HagemiRig
+                self._rig = HagemiRig()
             self._apply_outfit()
         except Exception as e:  # missing / broken parts: fall back to the pre-rendered idle
             print(f"[DynamicPet] real-time rig unavailable, using pre-rendered idle: {e}")
@@ -664,8 +666,8 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         for act in self.actions.values():
             act["frames"] = None
         self._load_actions()
-        self.current_frame = 0
         self._ensure_action_loaded(self.current_action_key)
+        self.current_frame %= max(1, self.actions.get(self.current_action_key, {}).get("count", 1))
         self.update()
 
     def _apply_size(self):
@@ -1166,9 +1168,13 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
     def set_sprite_enabled(self, enabled: bool):
         """Enables or disables the pet sprite to save CPU/GPU/RAM while keeping tray & TTS active."""
         enabled = bool(enabled)
+        if enabled and self._sit_state and self._rig is None:   # other drawings were chosen: they cannot sit there
+            self._sit_state = self._sit_nav = None
+            self._unwatch_sit_window()
+            self.current_action_key = ""
         # Shown already (settings saved): she stays in her seat, or asleep; while she sits "idle" is not taken
         key = self.current_action_key if self._sprite_enabled and self.current_action_key in SIT_KEYS + SLEEP_KEYS else "idle"
-        peeks = self._sprite_enabled and self._is_peeking       # (she just goes on)
+        goes_on = self._sprite_enabled and self._ensure_action_loaded(self.current_action_key)     # with what she is doing
         self._sprite_enabled = enabled
         if not enabled:
             self._air = self._throw = None
@@ -1197,9 +1203,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
             gc.collect()
         else:
             self._ensure_action_loaded("idle")
-            if peeks:
-                self._ensure_action_loaded(self.current_action_key)
-            else:
+            if not goes_on:
                 self.current_action_key = ""
                 self.set_action(key)            # (tells the live drawing, too)
             if not self.physics_timer.isActive():

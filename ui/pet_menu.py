@@ -45,6 +45,7 @@ def end(menu, pet):
     add(menu, pet, tr("鼠标穿透（点不到她）"), pet.toggle_click_through.emit)
     more = menu.addMenu(tr("快捷开关"))
     add(more, pet, tr("语音播报 (Ctrl+F10)"), pet.toggle_tts.emit, state["tts"])
+    add(more, pet, tr("只听声音（藏起立绘和气泡）"), pet.toggle_voice_only.emit, not pet.config_mgr.get("enable_pet_sprite", True))
     add(more, pet, tr("自动感知"), pet.toggle_auto.emit, state["auto"])
     if sys.platform == "win32":
         add(more, pet, tr("全屏游戏时退到后台"), pet.toggle_step_back.emit, pet.config_mgr.get("fullscreen_step_back", False))

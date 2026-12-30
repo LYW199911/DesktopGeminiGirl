@@ -159,7 +159,6 @@ class Page(unittest.TestCase):
         w = self.window(**ODD)
         may_go_together = [{"walk_enabled", "wandering_enabled"}, {"jetpack_fly_enabled", "wandering_enabled"},
                            {"window_interaction_enabled", "window_carry_enabled"}, {"pet_mode", "dynamic_idle_style"},
-                           {"enable_pet_sprite", "enable_bubble", "enable_tts"},
                            {"persona_style", "catchphrases"}, {"api_provider", "model", "models_by_provider"}]
         # These have a file or nothing of their own behind them; a new language builds the window anew (test_languages)
         others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope", "combo_language"}
@@ -197,7 +196,7 @@ class Page(unittest.TestCase):
         from ui.settings_window import SettingsWindow
         w = self.window()
         for name, c in list(vars(w).items()):
-            if isinstance(c, QCheckBox) and name != "chk_enable_sprite":
+            if isinstance(c, QCheckBox):
                 c.setChecked(not c.isChecked())
             elif isinstance(c, QSlider):
                 c.setValue((c.minimum() + c.maximum()) // 3)
@@ -311,7 +310,7 @@ class Page(unittest.TestCase):
 
     def test_rows_of_what_is_off_are_hidden(self):
         w = self.window()
-        pairs = ((w.chk_auto, [w.row_cooldown]), (w.chk_memory, [w.row_memory_all]), (w.chk_enable_bubble, w.rows_bubble),
+        pairs = ((w.chk_auto, [w.row_cooldown]), (w.chk_memory, [w.row_memory_all]),
                  (w.chk_tts, [w.row_engine, w.row_voice, *w.rows_edge]), (w.page_companion.controls["agent_watch_enabled"], [w.page_companion.row_words]))
         before = w._values()
         for on in (False, True, False):
@@ -320,9 +319,9 @@ class Page(unittest.TestCase):
                 self.assertEqual({r.isHidden() for r in rows}, {not on})
         w.save_and_apply()
         again = self.window(**self.disk())              # and so when the window is opened anew
-        for r in (again.row_cooldown, again.row_memory_all, *again.rows_bubble, again.row_engine, again.row_voice, again.page_companion.row_words):
+        for r in (again.row_cooldown, again.row_memory_all, again.row_engine, again.row_voice, again.page_companion.row_words):
             self.assertTrue(r.isHidden())
-        off = {"auto_mode", "enable_persistent_memory", "enable_bubble", "enable_tts", "agent_watch_enabled"}
+        off = {"auto_mode", "enable_persistent_memory", "enable_tts", "agent_watch_enabled"}
         self.assertEqual({k for k, v in again._values().items() if before[k] != v} - off, set())
 
     def test_more_options_cancel_defaults_and_unsaved_pages(self):
@@ -444,9 +443,15 @@ class Page(unittest.TestCase):
                              (e != "openai_tts", e == "edge_tts", e == "openai_tts", e in ("hachimic", "openai_tts")))
         w.combo_look.setCurrentIndex(w.combo_look.findData("static"))
         self.assertEqual((shown(w.card_outfits), shown(w.card_moves)), (True, False))
-        w.chk_enable_sprite.setChecked(False)
-        self.assertEqual((shown(w.card_outfits), shown(w.card_bubble), w.chk_tts.isChecked()), (False, False, True))
         self.assertTrue(w.row_code.isHidden())
+
+    def test_voice_only_from_the_menus_is_not_undone(self):
+        w = self.window(enable_tts=False)
+        w.config_mgr.save({"enable_pet_sprite": False, "enable_bubble": False, "enable_tts": True})
+        w.sync_voice()
+        w.input_name.setText("小哈")
+        w.save_and_apply()
+        self.assertEqual([self.disk()[k] for k in ("enable_pet_sprite", "enable_bubble", "enable_tts", "pet_name")], [False, False, True, "小哈"])
 
 
 if __name__ == "__main__":

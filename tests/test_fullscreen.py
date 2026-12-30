@@ -110,7 +110,7 @@ class Controller(unittest.TestCase):
                                            logger=mock.Mock(), pet=mock.Mock())
         c.config_mgr = types.SimpleNamespace(get=lambda k, d=None: self.cfg.get(k, d), save=self.cfg.update)
         c.pet.winId.return_value = PET
-        for n in ("_sprite_on", "_step_back"):
+        for n in ("_sprite_on", "_step_back", "_show_her", "_voice_only"):
             setattr(c, n, types.MethodType(getattr(self.C, n), c))
 
     def see(self, *games):
@@ -137,9 +137,30 @@ class Controller(unittest.TestCase):
 
     def test_called_back_from_the_tray(self):
         self.see(GAME, GAME)
-        self.C.toggle_visibility(self.c)
+        self.C.call_back(self.c)
         self.assertEqual(self.see(0, GAME, GAME, GAME), [False, True])     # stays for this game
         self.assertEqual(self.see(9, 9), [False, True, False])             # not for the next one
+
+    def test_voice_only(self):
+        c, shown = self.c, self.c.pet.set_sprite_enabled
+        c.speaker, c.settings_win, c.critique_ready = mock.Mock(enabled=False), mock.Mock(), mock.Mock()
+        self.C.toggle_voice_only(c)
+        self.assertEqual([self.cfg[k] for k in ("enable_pet_sprite", "enable_bubble", "enable_tts")], [False, False, True])
+        self.assertTrue(c.speaker.enabled and c._voice_only())
+        shown.assert_called_once_with(False)
+        self.see(GAME, GAME, 0, 0)                                          # a game changes nothing about it
+        self.assertNotIn(mock.call(True), shown.call_args_list)
+        self.C.toggle_voice_only(c)
+        self.assertEqual([self.cfg[k] for k in ("enable_pet_sprite", "enable_bubble", "enable_tts")], [True, True, True])
+        shown.assert_called_with(True)
+        self.assertEqual(c.critique_ready.emit.call_count, 2)
+        self.C.toggle_voice_only(c)                                         # switched off during a game: after it
+        self.see(GAME, GAME)
+        shown.reset_mock()
+        self.C.toggle_voice_only(c)
+        shown.assert_not_called()
+        self.see(0, 0)
+        shown.assert_called_once_with(True)
 
     def test_drawing_switched_off_or_asleep(self):
         self.cfg["enable_pet_sprite"] = False

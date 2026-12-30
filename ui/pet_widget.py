@@ -51,6 +51,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     toggle_auto = pyqtSignal()
     toggle_step_back = pyqtSignal()
     toggle_click_through = pyqtSignal()
+    toggle_voice_only = pyqtSignal()
     toggle_live_watch = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
     quit_app = pyqtSignal()

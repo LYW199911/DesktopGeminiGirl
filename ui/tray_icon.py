@@ -7,7 +7,8 @@ from lang import styled, tr
 class DesktopPetTray(QSystemTrayIcon):
     open_settings = pyqtSignal()
     open_update_dialog = pyqtSignal()
-    toggle_pet_visibility = pyqtSignal()
+    call_back = pyqtSignal()
+    toggle_voice_only = pyqtSignal()
     toggle_tts = pyqtSignal()
     ask_picture = pyqtSignal()
     see_picture = pyqtSignal()
@@ -63,16 +64,26 @@ class DesktopPetTray(QSystemTrayIcon):
 
         menu.addSeparator()
 
-        self.act_vis = entry("打开/关闭立绘")
-        self.act_vis.triggered.connect(self.toggle_pet_visibility.emit)
-        menu.addAction(self.act_vis)
+        self.stepped_back = lambda: False       # the controller puts the live states here
+        self.act_back = entry("叫她回来（全屏时也显示）")
+        self.act_back.triggered.connect(self.call_back.emit)
+        self.act_back.setVisible(False)
+        menu.aboutToShow.connect(lambda: self.act_back.setVisible(bool(self.stepped_back())))
+        menu.addAction(self.act_back)
+
+        self.voice_only = lambda: False
+        self.act_voice_only = entry("只听声音（藏起立绘和气泡）")
+        self.act_voice_only.setCheckable(True)
+        self.act_voice_only.triggered.connect(self.toggle_voice_only.emit)
+        menu.aboutToShow.connect(lambda: self.act_voice_only.setChecked(bool(self.voice_only())))
+        menu.addAction(self.act_voice_only)
 
         self.act_through = entry("鼠标穿透（点不到她）")
         self.act_through.setCheckable(True)
         self.act_through.triggered.connect(self.toggle_click_through.emit)
         menu.addAction(self.act_through)
 
-        self.tts_on = lambda: True              # the controller puts the live state here
+        self.tts_on = lambda: True
         self.act_tts = entry("语音播报 (Ctrl+F10)")
         self.act_tts.setCheckable(True)
         self.act_tts.triggered.connect(self.toggle_tts.emit)

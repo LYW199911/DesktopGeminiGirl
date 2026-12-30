@@ -377,15 +377,11 @@ class SettingsWindow(QMainWindow):
         self._preview_timer.timeout.connect(self._emit_appearance_preview)
 
         c = Card("形象")
-        self.chk_enable_sprite = Switch()
-        self.chk_enable_sprite.toggled.connect(self._on_sprite_toggle_changed)
-        c.row("显示她", self.chk_enable_sprite, hint="关掉后只留托盘图标和声音，更省电。")
         self.combo_look = Combo(("动态 WebP 立绘", "dynamic/classic"),
                                 ("Live2D 实时（换装、调色、新动作）", "dynamic/live2d_rt"), ("经典静态立绘", "static"))
         self.combo_look.currentIndexChanged.connect(lambda _: self._sync_look())
-        self.rows_sprite = [c.row("立绘", self.combo_look)]
-        self.slider_height, row = c.slider("大小", 80, 600, lambda v: f"{v} px")
-        self.rows_sprite.append(row)
+        c.row("立绘", self.combo_look, hint="只想听声音？右键任务栏的小图标，点「只听声音」。")
+        self.slider_height, _row = c.slider("大小", 80, 600, lambda v: f"{v} px")
         lay.addWidget(c)
 
         self.card_second = SecondPetCard(self.config_mgr)
@@ -394,14 +390,11 @@ class SettingsWindow(QMainWindow):
         lay.addWidget(self.card_neighbour)
         self.card_neighbour.setVisible(sys.platform == "win32")
 
-        c = self.card_bubble = Card("气泡")
-        self.chk_enable_bubble, self.chk_quick_replies = Switch(), Switch()
-        c.row("显示气泡", self.chk_enable_bubble)
-        row = c.row("快捷回复", self.chk_quick_replies, hint="给出两三句现成的回话，点一下就能接着聊。")
-        self.slider_bubble_scale, row1 = c.slider("气泡大小", 50, 250, lambda v: f"{v}%")
-        self.slider_bubble_font, row2 = c.slider("文字大小", 7, 28, lambda v: f"{v} pt")
-        self.rows_bubble = [row, row1, row2]
-        self.chk_enable_bubble.toggled.connect(self._show_bubble_rows)
+        c = Card("气泡")
+        self.chk_quick_replies = Switch()
+        c.row("快捷回复", self.chk_quick_replies, hint="给出两三句现成的回话，点一下就能接着聊。")
+        self.slider_bubble_scale, _row = c.slider("气泡大小", 50, 250, lambda v: f"{v}%")
+        self.slider_bubble_font, _row = c.slider("文字大小", 7, 28, lambda v: f"{v} pt")
         for s in (self.slider_height, self.slider_bubble_scale, self.slider_bubble_font):
             s.valueChanged.connect(lambda _v: self._schedule_appearance_preview())
         lay.addWidget(c)
@@ -613,7 +606,7 @@ class SettingsWindow(QMainWindow):
     def _sync_look(self):
         """Rows that only make sense with the chosen kind of drawing."""
         dyn = self.is_dynamic
-        self.card_outfits.setVisible(not dyn and self.chk_enable_sprite.isChecked())
+        self.card_outfits.setVisible(not dyn)
         self.card_moves.setVisible(dyn)
         self.rows_dynamic[2].setVisible(bool(self.config_mgr.get("ai_intent_enabled", True)))
         self._sync_dev_agent_controls()
@@ -635,23 +628,6 @@ class SettingsWindow(QMainWindow):
         self.row_region.setVisible(self.combo_capture_mode.currentData() == "custom_region")
         r = self._custom_capture_rect
         self.row_region.set_hint(tr("{w} × {h}，左上角在 {x}, {y}", w=r[2], h=r[3], x=r[0], y=r[1]) if isinstance(r, list) and len(r) == 4 else "还没有框。")
-
-    def _on_sprite_toggle_changed(self, on: bool):
-        if not on:
-            self.chk_tts.setChecked(True)       # with neither she could not say anything
-            self.chk_enable_bubble.setChecked(False)
-        elif not getattr(self, "_is_loading", False):
-            self.chk_enable_bubble.setChecked(True)
-        self._show_sprite_rows(on)
-
-    def _show_sprite_rows(self, on: bool):
-        for w in (*self.rows_sprite, self.card_bubble):
-            w.setVisible(on)
-        self._sync_look()
-
-    def _show_bubble_rows(self, on: bool):
-        for r in self.rows_bubble:
-            r.setVisible(on)
 
     # ==========================
     # Loading
@@ -722,12 +698,8 @@ class SettingsWindow(QMainWindow):
         style = resolve_idle_style(cfg.get("dynamic_idle_style", "classic"))
         static = str(cfg.get("pet_mode", "dynamic")).strip().lower() == "static"
         self._pick(self.combo_look, "static" if static else f"dynamic/{style}")
-        sprite_on = bool(cfg.get("enable_pet_sprite", True))
-        self.chk_enable_sprite.setChecked(sprite_on)
-        self.chk_enable_bubble.setChecked(sprite_on and bool(cfg.get("enable_bubble", True)))
         self.chk_quick_replies.setChecked(bool(cfg.get("quick_replies_enabled", True)))
-        self._show_bubble_rows(self.chk_enable_bubble.isChecked())
-        self._show_sprite_rows(sprite_on)
+        self._sync_look()
         self.slider_height.setValue(self._number(cfg.get("target_height", 250), 250))
         self.slider_bubble_scale.setValue(self._number(cfg.get("bubble_scale", 100), 100))
         self.slider_bubble_font.setValue(self._number(cfg.get("bubble_font_size", 11), 11))
@@ -780,6 +752,12 @@ class SettingsWindow(QMainWindow):
         self.chk_with_antigravity.setChecked(bool(antigravity_watch.registered_command()))
         self.chk_auto_update.setChecked(bool(cfg.get("auto_check_update", True)))
         self.sync_move_settings()
+
+    def sync_voice(self):
+        """Her voice has been switched on by 只听声音 in the menus."""
+        self.chk_tts.setChecked(bool(self.config_mgr.get("enable_tts", True)))
+        if self._as_loaded:
+            self._as_loaded["enable_tts"] = self.chk_tts.isChecked()
 
     def sync_move_settings(self):
         """Walking, flying and clicking as they are now: her menu and the bar that asks switch them too."""
@@ -841,10 +819,8 @@ class SettingsWindow(QMainWindow):
             "window_carry_enabled": self.chk_window_play.isChecked(),
             "code_folder": self.input_code_folder.text(),
 
-            "enable_pet_sprite": self.chk_enable_sprite.isChecked(),
             "pet_mode": "dynamic" if self.is_dynamic else "static",
             "target_height": self.slider_height.value(),
-            "enable_bubble": self.chk_enable_bubble.isChecked(),
             "quick_replies_enabled": self.chk_quick_replies.isChecked(),
             "bubble_scale": self.slider_bubble_scale.value(),
             "bubble_font_size": self.slider_bubble_font.value(),

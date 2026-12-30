@@ -385,6 +385,38 @@ class Gravity(unittest.TestCase):
             self.steps(p, 5)
             self.assertEqual((p.y(), p.current_action_key), (p._ground_y(), "idle"))
 
+    def test_settings_saved_while_she_works(self):
+        """She used to get up and sit down again."""
+        p = self.pet()
+        self.assertTrue(p.trigger_floor_sit(style="floor_laptop"))
+        self.steps(p, 90)
+        rig, pose = p._rig, dict(p._rig.pose)
+        self.assertEqual(p.current_action_key, "sit_loop")
+        p.reload_textures()
+        p.set_sprite_enabled(True)
+        self.steps(p, 1)
+        self.assertEqual((p.current_action_key, p._rig.sit_style), ("sit_loop", "floor_laptop"))
+        self.assertIs(p._rig, rig)
+        self.assertAlmostEqual(p._rig.pose["down"], pose["down"], delta=2.0)
+        p.config_mgr.config["dynamic_idle_style"] = "classic"       # these drawings cannot sit there: she stands
+        p.reload_textures()
+        p.set_sprite_enabled(True)
+        self.assertEqual((p.current_action_key, p._sit_state), ("idle", None))
+        for key in ("coding", "thinking"):                      # the drawn frames
+            p = self.pet(dynamic_idle_style="classic", live2d_rt_actions=False)
+            p.set_action(key)
+            self.steps(p, 40)
+            at = p.current_frame, p.pos()
+            p.reload_textures()
+            p.set_sprite_enabled(True)
+            self.assertEqual((p.current_action_key, (p.current_frame, p.pos())), (key, at))
+        p.config_mgr.config["dynamic_idle_style"] = "live2d_rt"     # another kind of drawing
+        p.reload_textures()
+        p.set_sprite_enabled(True)
+        self.steps(p, 30)
+        self.assertIsNotNone(p._rig)
+        self.assertTrue(p.current_action_key in p.actions)
+
     def test_settings_saved_while_she_sits_or_sleeps(self):
         """The drawings are loaded again then: she used to vanish from her seat, with only the bubble left."""
         def seen(p):

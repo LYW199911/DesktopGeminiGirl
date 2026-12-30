@@ -189,7 +189,10 @@ class DesktopPetController(QObject, VoiceInputMixin):
         # Tray signals (delegated through controller methods so pet hot-swap stays valid)
         self.tray.open_settings.connect(self.show_settings)
         self.tray.open_update_dialog.connect(self.settings_win.open_update_dialog)
-        self.tray.toggle_pet_visibility.connect(self.toggle_visibility)
+        self.tray.call_back.connect(self.call_back)
+        self.tray.stepped_back = lambda: bool(self._game_hwnd) and not self._voice_only()
+        self.tray.toggle_voice_only.connect(self.toggle_voice_only)
+        self.tray.voice_only = self._voice_only
         self.tray.toggle_tts.connect(self.toggle_tts)
         self.tray.tts_on = lambda: self.speaker.enabled
         self.tray.toggle_sleep_mode.connect(self.toggle_sleep_mode)
@@ -289,6 +292,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.toggle_auto.connect(self.toggle_auto)
         pet.toggle_step_back.connect(self.toggle_step_back)
         pet.toggle_click_through.connect(self.toggle_click_through)
+        pet.toggle_voice_only.connect(self.toggle_voice_only)
         if self._click_through:
             click_through.apply(pet, True)
         pet.toggle_live_watch.connect(lambda: self.live.toggle())
@@ -1666,6 +1670,30 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def _sprite_on(self) -> bool:
         return bool(self.config_mgr.get("enable_pet_sprite", True)) and not self._game_hwnd
 
+    def _voice_only(self) -> bool:
+        return not self.config_mgr.get("enable_pet_sprite", True)
+
+    def toggle_voice_only(self):
+        """Only her voice, or her drawing, her bubble and her voice."""
+        on = not self._voice_only()
+        self.config_mgr.save({"enable_pet_sprite": not on, "enable_bubble": not on, "enable_tts": True})
+        self.speaker.enabled = True
+        self.settings_win.sync_voice()
+        self.logger.info("只听声音：" + ("开（不显示立绘和气泡）" if on else "关"))
+        if on:
+            self.pet.interaction_dialog.hide()
+            self.pet.set_sprite_enabled(False)
+        else:
+            self._show_her()
+        if not self._is_sleeping:
+            self.critique_ready.emit(tr("本喵先藏起来，只出声喵。想看本喵，就右键任务栏的小图标~") if on else tr("本喵回来啦喵~"))
+
+    def _show_her(self):
+        if self._sprite_on() and not (self._is_sleeping and self.pet_mode != "dynamic"):
+            self.pet.set_sprite_enabled(True)
+            if self._is_sleeping:
+                self.pet.enter_sleep_animation()
+
     def toggle_step_back(self):
         on = not self.config_mgr.get("fullscreen_step_back", False)
         self.config_mgr.save({"fullscreen_step_back": on})
@@ -1715,24 +1743,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
         if game:
             self.pet.interaction_dialog.hide()
             self.pet.set_sprite_enabled(False)
-        elif self._sprite_on() and not (self._is_sleeping and self.pet_mode != "dynamic"):
-            self.pet.set_sprite_enabled(True)
-            if self._is_sleeping:
-                self.pet.enter_sleep_animation()
+        else:
+            self._show_her()
         if not game and getattr(self, "picture", None):
             self.picture.tell_late()
 
-    def toggle_visibility(self):
-        if self._game_hwnd:                     # called back from the tray: she stays for this game
+    def call_back(self):
+        """From the tray: she stays for this game."""
+        if self._game_hwnd:
             self._game_shown = self._game_hwnd
             self._step_back(0)
-            return
-        if self.pet.isVisible():
-            self.pet.hide()
-            self.pet.bubble.hide()
-            self.pet.interaction_dialog.hide()
-        else:
-            self.pet.show()
 
     def quit(self):
         if not self.settings_win.may_close():
@@ -1789,6 +1809,8 @@ def main():
 
     cfg_mgr = ConfigManager()
     first_start(cfg_mgr)
+    if bool(cfg_mgr.get("enable_bubble", True)) != bool(cfg_mgr.get("enable_pet_sprite", True)):
+        cfg_mgr.save({"enable_bubble": bool(cfg_mgr.get("enable_pet_sprite", True))})      # one switch now (toggle_voice_only)
     pet_mode = _resolve_initial_pet_mode(cfg_mgr)
 
     pet = create_pet_widget(pet_mode, cfg_mgr)
