@@ -105,13 +105,23 @@ class KeyField(unittest.TestCase):
                 mock.patch("antigravity_watch.set_enabled"):
             w = SettingsWindow()
             self.addCleanup(w.deleteLater)
-            self.assertFalse(w.chk_memory_all.isChecked())
-            w.chk_memory_all.click()                    # looks at the terms and closes them
-            self.assertFalse(w.chk_memory_all.isChecked())
+            only_chats = w.row_memory.hint.text()
+            self.assertTrue(w.chk_memory.isChecked())
+            self.assertFalse(w._explain_memory())       # looks at the terms and closes them: as before
+            self.assertTrue(w.chk_memory.isChecked())
+            w.chk_memory.click()
+            self.assertEqual(box.return_value.exec.call_count, 1)       # nothing to agree to for switching off
+            w.chk_memory.click()
+            self.assertFalse(w.chk_memory.isChecked() or w._values()["memory_everything_enabled"])
             self.assertIn("免责声明", box.return_value.setText.call_args[0][0])
             box.return_value.clickedButton.return_value = box.return_value.addButton.return_value
-            w.chk_memory_all.click()
-            self.assertTrue(w.chk_memory_all.isChecked())
+            w.chk_memory.click()
+            self.assertTrue(w.chk_memory.isChecked())
+            self.assertNotEqual(w.row_memory.hint.text(), only_chats)
+            asked = box.return_value.exec.call_count
+            w.chk_memory.click()
+            w.chk_memory.click()                        # agreed once is enough
+            self.assertEqual(box.return_value.exec.call_count, asked)
             w.save_and_apply()
         self.assertIs(saved["memory_everything_enabled"], True)
         self.assertNotIn("gravity_mode", saved)                 # not on the page any more: left as it is

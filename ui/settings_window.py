@@ -338,13 +338,10 @@ class SettingsWindow(QMainWindow):
         lay.addWidget(c)
 
         c = Card("记忆")
-        self.chk_memory, self.chk_memory_all = Switch(), Switch()
-        c.row("记住聊过的事", button("她记得的事…", self._show_long_memory), self.chk_memory,
-              hint="只保存在这台电脑上，随时可以查看和删除。")
-        self.chk_memory_all.clicked.connect(self._on_memory_all)
-        self.row_memory_all = c.row("什么都记", button("说明…", lambda: QMessageBox.information(self, tr("什么都记 · 说明与免责声明"), tr(EVERYTHING_CONSENT))),
-                                    self.chk_memory_all, hint="也记她在屏幕上看到的，和你告诉她的个人信息。")
-        self.chk_memory.toggled.connect(self.row_memory_all.setVisible)
+        self.chk_memory, self._memory_agreed = Switch(), False
+        self.chk_memory.clicked.connect(self._on_memory)
+        self.row_memory = c.row("让她记事", button("她记得的事…", self._show_long_memory), button("说明…", self._explain_memory), self.chk_memory,
+                                hint="聊过的、屏幕上看到的、你告诉她的个人信息都会记，保存在这台电脑上，随时可以查看和删除。")
         lay.addWidget(c)
 
         c = Card("帮你动手（实验功能）")
@@ -688,8 +685,8 @@ class SettingsWindow(QMainWindow):
         self._show_region()
         self.chk_ai_idle_think.setChecked(bool(cfg.get("ai_idle_think_enabled", False)))
         self.chk_memory.setChecked(bool(cfg.get("enable_persistent_memory", True)))
-        self.chk_memory_all.setChecked(bool(cfg.get("memory_everything_enabled", False)))
-        self.row_memory_all.setVisible(self.chk_memory.isChecked())
+        self._memory_agreed = bool(cfg.get("memory_everything_enabled", False))
+        self._show_memory_hint()
         self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
         self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
         self.chk_window_play.setChecked(bool(cfg.get("window_interaction_enabled", False) or cfg.get("window_carry_enabled", False)))
@@ -811,7 +808,7 @@ class SettingsWindow(QMainWindow):
             "wandering_enabled": self.chk_walk_enabled.isChecked() or self.chk_jetpack_enabled.isChecked(),
             "ai_idle_think_enabled": self.chk_ai_idle_think.isChecked(),
             "enable_persistent_memory": self.chk_memory.isChecked(),
-            "memory_everything_enabled": self.chk_memory_all.isChecked(),
+            "memory_everything_enabled": self._memory_agreed,
             "dev_desktop_agent_enabled": self.chk_dev_agent_enabled.isChecked() and self._dev_disclaimer_accepted,
             "dev_agent_disclaimer_accepted": self._dev_disclaimer_accepted,
             "dev_agent_permission_level": self.combo_dev_permission.currentData(),
@@ -1818,19 +1815,32 @@ class SettingsWindow(QMainWindow):
         self.logger.clear()
         self.log_browser.clear()
 
-    def _on_memory_all(self, on: bool):
+    def _on_memory(self, on: bool):
         """Switched on by the user: only after reading what it keeps and where it goes."""
-        if not on:
-            return
+        if on and not self._memory_agreed and not self._explain_memory():
+            self.chk_memory.setChecked(False)
+
+    def _explain_memory(self) -> bool:
+        """What she keeps; whoever has not agreed yet is asked, and until then she keeps only what was talked about."""
         msg = QMessageBox(self)
-        msg.setWindowTitle(tr("什么都记 · 说明与免责声明"))
+        msg.setWindowTitle(tr("记忆 · 说明与免责声明"))
         msg.setIcon(QMessageBox.Icon.Information)
         msg.setText(tr(EVERYTHING_CONSENT))
+        if self._memory_agreed:
+            msg.exec()
+            return True
         ok = msg.addButton(tr("我已知晓并同意"), QMessageBox.ButtonRole.AcceptRole)
         msg.setDefaultButton(msg.addButton(tr("取消"), QMessageBox.ButtonRole.RejectRole))
         msg.exec()
-        if msg.clickedButton() != ok:
-            self.chk_memory_all.setChecked(False)
+        if msg.clickedButton() == ok:
+            self._memory_agreed = True
+            self.chk_memory.setChecked(True)
+            self._show_memory_hint()
+        return self._memory_agreed
+
+    def _show_memory_hint(self):
+        self.row_memory.set_hint("聊过的、屏幕上看到的、你告诉她的个人信息都会记，保存在这台电脑上，随时可以查看和删除。" if self._memory_agreed else
+                                 "现在只记聊过的事。点「说明…」同意后，屏幕上看到的和个人信息也会记。")
 
     def _show_long_memory(self):
         from ui.memory_dialog import MemoryDialog

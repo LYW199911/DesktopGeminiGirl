@@ -30,7 +30,7 @@ SECRET_ITEM = re.compile(
 
 
 def may_keep(text: str, everything: bool = False) -> bool:
-    """everything: the user switched on "什么都记" and agreed to it, so only secrets are left out."""
+    """everything: the user agreed to "让她记事" (settings) keeping everything, so only secrets are left out."""
     return not SECRET_ITEM.search(text) if everything else bool(clean_items([text])) and not SECRET_ITEM.search(text)
 
 

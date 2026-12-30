@@ -198,7 +198,7 @@ class TagsTab(QWidget):
 
     def _update_state(self):
         if not self.config_mgr.get("enable_persistent_memory", True):
-            text = tr("「说话与互动」里的「记住聊过的事」关着，所以现在不会记录。")
+            text = tr("「说话与互动」里的「让她记事」关着，所以现在不会记录。")
         elif self.config_mgr.get("activity_log_enabled", False):
             text = tr("正在记录，只保存在这台电脑上。")
         else:

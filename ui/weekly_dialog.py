@@ -320,7 +320,7 @@ class WeeklyDialog(QDialog):
             ("下面是以前记下的。" if some else "") +
             ("总结要靠「我的标签」的记录：你用了什么软件、用了多久。现在没有开，所以没有新的数字可以给你看。\n"
              "记录只存在这台电脑上，不截图，也不发给 AI，随时可以关掉和清空。" if memory else
-             "「说话与互动」里的「记住聊过的事」关着，所以什么都不会记，也就没有总结。想要的话，先在设置里把它打开。"))
+             "「说话与互动」里的「让她记事」关着，所以什么都不会记，也就没有总结。想要的话，先在设置里把它打开。"))
 
     def _switch_on(self):
         if not self.config_mgr.get("enable_persistent_memory", True):
