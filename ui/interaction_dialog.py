@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QPoint
 from PyQt6.QtGui import QFont, QKeySequence, QShortcut
+from lang import fonts, tr
 
 class InteractionDialog(QWidget):
     user_replied = pyqtSignal(str)
@@ -40,7 +41,7 @@ class InteractionDialog(QWidget):
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(0, 0, 0, 0)
 
-        title_lbl = QLabel("与哈Gemi吐槽互动", self.card)
+        title_lbl = self.title_label = QLabel(self.card)
         t_font = QFont()
         t_font.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         t_font.setPointSize(10)
@@ -51,10 +52,9 @@ class InteractionDialog(QWidget):
 
         top_bar.addStretch()
 
-        close_btn = QPushButton("×", self.card)
+        close_btn = self.btn_close = QPushButton("×", self.card)
         close_btn.setFixedSize(20, 20)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.setToolTip("关闭互动框 (Esc)")
         close_btn.setStyleSheet("""
             QPushButton {
                 background-color: #f2edf7;
@@ -93,7 +93,7 @@ class InteractionDialog(QWidget):
         quote_layout.setContentsMargins(6, 4, 6, 4)
         quote_layout.setSpacing(2)
 
-        quote_title = QLabel("哈Gemi刚才说:", self.quote_frame)
+        quote_title = self.quote_title = QLabel(self.quote_frame)
         q_font = QFont()
         q_font.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         q_font.setPointSize(8)
@@ -119,7 +119,6 @@ class InteractionDialog(QWidget):
         input_bar.setSpacing(6)
 
         self.input_reply = QLineEdit(self.card)
-        self.input_reply.setPlaceholderText("跟哈Gemi吐槽互动...(Enter发送)")
         self.input_reply.setFont(body_font)
         self.input_reply.setStyleSheet("""
             QLineEdit {
@@ -137,8 +136,9 @@ class InteractionDialog(QWidget):
         self.input_reply.returnPressed.connect(self._send_reply)
         input_bar.addWidget(self.input_reply)
 
-        self.btn_send = QPushButton("发送", self.card)
-        self.btn_send.setFixedSize(48, 28)
+        self.btn_send = QPushButton(self.card)
+        self.btn_send.setFixedHeight(28)
+        self.btn_send.setMinimumWidth(48)
         self.btn_send.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send.setStyleSheet("""
             QPushButton {
@@ -148,6 +148,7 @@ class InteractionDialog(QWidget):
                 border-radius: 14px;
                 font-size: 11px;
                 font-weight: bold;
+                padding: 0 10px;
             }
             QPushButton:hover {
                 background-color: #ff689a;
@@ -164,10 +165,30 @@ class InteractionDialog(QWidget):
 
         # Shortcut: Esc to close
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.close)
+        self.name = ""
+        self.write_labels()
+
+    def set_name(self, name: str):
+        """Another pet than the main one is spoken to."""
+        self.name = name
+        self.write_labels()
+
+    def write_labels(self):
+        """In the language in use."""
+        name = self.name
+        self.title_label.setText(tr("和{name}说话", name=name) if name else tr("与哈Gemi吐槽互动"))
+        self.quote_title.setText(tr("{name}刚才说:", name=name) if name else tr("哈Gemi刚才说:"))
+        self.input_reply.setPlaceholderText(tr("跟{name}说点什么...(Enter发送)", name=name) if name else tr("跟哈Gemi吐槽互动...(Enter发送)"))
+        self.btn_send.setText(tr("发送"))
+        self.btn_close.setToolTip(tr("关闭互动框 (Esc)"))
+        for w in (self.title_label, self.quote_title, self.quote_label, self.input_reply):
+            f = w.font()
+            f.setFamilies(fonts("PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"))
+            w.setFont(f)
 
     def open_for_critique(self, critique_text: str, pet_pos: QPoint):
         if not critique_text or not critique_text.strip():
-            critique_text = "（还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！）"
+            critique_text = tr("（还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！）")
 
         self.quote_label.setText(critique_text)
         self.input_reply.clear()

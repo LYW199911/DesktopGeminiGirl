@@ -3,6 +3,7 @@ from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
+from lang import fonts, tr
 from .bubble_place import Tail
 from .quick_replies import QuickReplyBar
 
@@ -11,6 +12,8 @@ class SpeechBubble(Tail, QWidget):
     clicked = pyqtSignal()
     quick_reply = pyqtSignal(str)
     TAIL = (10, 16, 18, 12, 2.5)
+    name = ""                   # another pet than the main one says it
+    SIDES = 56
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -54,7 +57,7 @@ class SpeechBubble(Tail, QWidget):
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(2, 0, 0, 0)
 
-        self.title_label = QLabel("哈Gemi", self.card)
+        self.title_label = QLabel(self.card)
         t_font = QFont()
         t_font.setFamilies(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         t_font.setPointSize(9)
@@ -69,7 +72,7 @@ class SpeechBubble(Tail, QWidget):
         self.close_btn = QPushButton("×", self.card)
         self.close_btn.setFixedSize(20, 20)
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.close_btn.setToolTip("关闭气泡")
+
         self.close_btn.setStyleSheet("""
             QPushButton {
                 background-color: #f2edf7;
@@ -145,12 +148,16 @@ class SpeechBubble(Tail, QWidget):
                 self._bubble_scale = 1.0
                 self._bubble_font_size = 11
         self._style_loaded = True
+        self.title_label.setText(self.name or tr("哈Gemi"))
+        self.close_btn.setToolTip(tr("关闭气泡"))
 
         lbl_font = self.label.font()
+        lbl_font.setFamilies(fonts("PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", "sans-serif"))
         lbl_font.setPointSize(self._bubble_font_size)
         self.label.setFont(lbl_font)
 
         t_font = self.title_label.font()
+        t_font.setFamilies(lbl_font.families())
         t_font.setPointSize(max(9, self._bubble_font_size - 1))
         self.title_label.setFont(t_font)
 
@@ -208,15 +215,8 @@ class SpeechBubble(Tail, QWidget):
         self._full_text = text
         self._current_index = 0
 
-        target_width, target_height = self.calculate_size(text)
-        avail_w = target_width - 56
-
-        # Lock exact dimensions before typewriter typing begins
-        self.label.setFixedWidth(avail_w)
-        self.setFixedSize(target_width, target_height)
-
-        # Clear text immediately so old text is NEVER shown on screen!
-        self.label.setText("")
+        # Old text goes at once, and the exact dimensions are locked before typewriter typing begins
+        self.fit(text)
 
         if sys.platform == "darwin":
             from ui.macos_window import apply_macos_always_on_top

@@ -7,20 +7,25 @@ from typing import Callable
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from brain import lm_studio
+from lang import sentences, tr
 from .settings_kit import Card, Switch, button
 
+DOWNLOAD = "https://lmstudio.ai/download"
 GOOD, BAD = "#7ee2a8", "#ff9c9c"
 
 
 class LmStudioRows(QObject):
     _told = pyqtSignal(str, str, bool)          # hint, its colour, whether a click is done
 
-    def __init__(self, card: Card, url: Callable[[], str], model: Callable[[], str], saved_model: Callable[[], str], parent=None):
+    def __init__(self, card: Card, url: Callable[[], str], model: Callable[[], str], saved_model: Callable[[], str],
+                 open_url: Callable[[str], None], parent=None):
         super().__init__(parent)
         self.url, self.model, self.saved_model = url, model, saved_model
         self.busy = False
         self.btn_load, self.btn_unload = button("启动并加载", self.load), button("卸载", self.unload)
-        self.row = card.row("LM Studio", self.btn_load, self.btn_unload)
+        self.btn_get = button("去官网下载", lambda: open_url(DOWNLOAD), DOWNLOAD)
+        self.row = card.row("LM Studio", self.btn_get, self.btn_load, self.btn_unload)
+        self._offer()
         self.chk_auto = Switch()
         self.row_auto = card.row("开桌宠时自动加载", self.chk_auto, hint="模型会一直占着显存，打游戏前可以点「卸载」。")
         self._told.connect(self._show)
@@ -29,18 +34,29 @@ class LmStudioRows(QObject):
         self.row.setVisible(on)
         self.row_auto.setVisible(on)
 
+    def _offer(self) -> bool:
+        """Its own page instead of the buttons while it is not on this computer."""
+        here = bool(lm_studio.find())
+        self.btn_get.setVisible(not here)
+        self.btn_load.setVisible(here)
+        self.btn_unload.setVisible(here)
+        return here
+
     def look(self):
         """What it is doing now."""
         if self.busy or self.row.isHidden():
+            return
+        if not self._offer():
+            self.row.set_hint("这台电脑上还没有。装好后先打开它一次，再回到这里。")
             return
         url, model = self.url(), self.model()
 
         def worker():
             now = lm_studio.state(url)
             if model in now.loaded:
-                self._told.emit(f"{model} 已经加载好了。", GOOD, False)
+                self._told.emit(tr("{model} 已经加载好了。", model=model), GOOD, False)
             else:
-                self._told.emit("服务开着，模型还没加载。" if now.running else "还没启动。", "", False)
+                self._told.emit(tr("服务开着，模型还没加载。") if now.running else tr("还没启动。"), "", False)
         threading.Thread(target=worker, daemon=True).start()
 
     def load(self):
@@ -48,12 +64,12 @@ class LmStudioRows(QObject):
 
         def work():
             ok, said = lm_studio.load(model, url, instead_of=saved)
-            return ok, said + ("点「保存」后她就换成它。" if ok and model != saved else "")
-        self._work("正在启动并加载，大概要十几秒到一分钟…", work)
+            return ok, sentences(said, tr("点「保存」后她就换成它。") if ok and model != saved else "")
+        self._work(tr("正在启动并加载，大概要十几秒到一分钟…"), work)
 
     def unload(self):
         url, models = self.url(), (self.model(), self.saved_model())
-        self._work("正在卸载…", lambda: lm_studio.unload(models, url))
+        self._work(tr("正在卸载…"), lambda: lm_studio.unload(models, url))
 
     def _work(self, meanwhile: str, work: Callable):
         if self.busy:
@@ -67,7 +83,7 @@ class LmStudioRows(QObject):
             try:
                 ok, said = work()
             except Exception as e:              # the buttons must come back
-                ok, said = False, f"出错了：{e}"
+                ok, said = False, tr("出错了：{e}", e=e)
             self._told.emit(said, GOOD if ok else BAD, True)
         threading.Thread(target=worker, daemon=True).start()
 

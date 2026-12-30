@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,20 +27,32 @@ class Clock:
     time = perf_counter
 
 
+class Reader:
+    """Reads the frame packs in place of the threads: the clock of the tests runs far faster than the disk.
+    later: so many times "not yet" first."""
+
+    def __init__(self, later=0):
+        self.later = later
+
+    def submit(self, read, *sheet):
+        left = iter(range(self.later))
+        return SimpleNamespace(done=lambda: next(left, None) is None, result=lambda: read(*sheet))
+
+
 @unittest.skipUnless(HAS_QT, "needs PyQt6")
 class Gravity(unittest.TestCase):
     def pet(self, **cfg):
         from config_manager import ConfigManager
         import ui.dynamic_pet_widget as dpw
         import ui.pet_gravity as pg
-        self.app = QApplication.instance() or QApplication([])
+        self.app = Gravity.app = QApplication.instance() or QApplication([])
         self.clock = Clock()
         base = {"gravity_mode": "normal", "move_locked": False, "walk_enabled": False, "jetpack_fly_enabled": False,
                 "dev_desktop_agent_enabled": False, "window_interaction_enabled": False,
                 "dynamic_idle_style": "live2d_rt", "pet_pos_x": None, "pet_pos_y": None, "target_height": 240}
         for p in (mock.patch.object(ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),
                   mock.patch.object(ConfigManager, "load", lambda s: s.config),      # (never the user's own file)
-                  mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock)):
+                  mock.patch.object(dpw, "_reader", Reader()), mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock)):
             p.start()
             self.addCleanup(p.stop)
         patch = mock.patch.dict(ConfigManager().config, {**base, **cfg})     # before she loads her drawings
@@ -91,7 +104,7 @@ class Gravity(unittest.TestCase):
 
     @staticmethod
     def feet(p):
-        return p.y() + p.height() - round(12 * p.scale_factor)
+        return p.y() + p._soles()
 
     def test_on_a_window_edge_at_every_scaling(self):
         for k in (1.0, 1.25, 1.5, 2.0):
@@ -107,6 +120,48 @@ class Gravity(unittest.TestCase):
                 self.steps(p, 30)
                 self.assertAlmostEqual(p.x(), x + 120 / k, delta=1.5)
                 self.assertAlmostEqual(self.feet(p), 540 / k, delta=1)
+
+    def test_no_gap_between_her_and_the_window(self):
+        p = self.on_a_window(1.0)
+        self.steps(p, 30)
+        im = p.grab().toImage()
+        k = im.devicePixelRatio()
+        low = max(y for y in range(im.height()) if sum(im.pixelColor(x, y).alpha() > 120 for x in range(im.width())) > 6)
+        self.assertAlmostEqual(p.y() + low / k, 600, delta=5)
+
+    def test_her_window_goes_while_she_sits_on_it(self):
+        import perception.window_interaction as wi
+        p = self.on_a_window(1.0)
+        p._sit_state = {"hwnd": 0, "edge": "floor", "rel": 0.0, "dpr": 1.0, "until": 1e12, "tick": 0, "detached": False}
+        with mock.patch.object(wi, "get_window_rect", lambda h: None):
+            self.steps(p, 200)
+        self.assertIsNone(p._sit_state)
+        self.assertIsNone(p._air)                               # (not hanging there and struggling)
+        self.assertNotEqual(p.current_action_key, "dangling")
+        self.assertEqual(p.y(), p._ground_y())
+
+    def test_moves_in_the_same_instant_as_the_window(self):
+        import perception.window_interaction as wi
+        hooks, n = {}, iter(range(1, 9))
+
+        def watch(hwnd, call):
+            k = next(n)
+            hooks[k] = hwnd, call
+            return k
+        with mock.patch.object(wi, "watch_window_moves", watch), mock.patch.object(wi, "unwatch_window_moves", lambda h: hooks.pop(h, None)):
+            p = self.on_a_window(1.0)
+            self.steps(p, 2)
+            (hwnd, moved), = hooks.values()
+            self.assertEqual(hwnd, 77)
+            x, y = p.x(), p.y()
+            for i in range(1, 30):                              # dragged along, no step of her own in between
+                self.rect.update(left=150 + 7 * i, top=600 - 3 * i)
+                moved()
+                self.assertEqual((p.x() - x, p.y() - y), (7 * i, -3 * i))
+            self.mouse(p, QEvent.Type.MouseButtonPress, p.x() + p.width() // 2, p.y() + p.height() // 2)
+            self.steps(p, 2)
+            self.assertEqual(hooks, {})                         # taken off it: she does not look after it any more
+            self.mouse(p, QEvent.Type.MouseButtonRelease, p.x() + p.width() // 2, p.y() + p.height() // 2)
 
     def test_walking_on_a_window_edge(self):
         p = self.on_a_window(1.5)
@@ -129,7 +184,7 @@ class Gravity(unittest.TestCase):
         with mock.patch.object(dpw, "now", lambda: [a, b]):
             x, y = p._perch_spot({**self.rect, "left": 2700, "top": 500})
         self.assertAlmostEqual(x + p.width() / 2, 2700 + off, delta=1)
-        self.assertAlmostEqual(y + p.height() - round(12 * p.scale_factor), 500, delta=1)
+        self.assertAlmostEqual(y + p._soles(), 500, delta=1)
 
     def drag(self, p, dy, dx=0):
         x, y = p.x() + p.width() // 2, p.y() + p.height() // 2
@@ -138,6 +193,7 @@ class Gravity(unittest.TestCase):
             self.mouse(p, QEvent.Type.MouseMove, x + dx * i // 10, y + dy * i // 10)
             self.steps(p, 1)
             self.assertEqual(p.current_action_key, "dangling")
+        self.steps(p, 6)                                        # held still, then let go: she is not thrown
         self.mouse(p, QEvent.Type.MouseButtonRelease, x + dx, y + dy)
 
     def test_dropped_falls_to_the_taskbar(self):
@@ -383,6 +439,68 @@ class Gravity(unittest.TestCase):
             p.update_size(h)
             self.steps(p, 5)
             self.assertEqual((p.y(), p.current_action_key), (p._ground_y(), "idle"))
+
+    def test_settings_saved_while_she_works(self):
+        """She used to get up and sit down again."""
+        p = self.pet()
+        self.assertTrue(p.trigger_floor_sit(style="floor_laptop"))
+        self.steps(p, 90)
+        rig, pose = p._rig, dict(p._rig.pose)
+        self.assertEqual(p.current_action_key, "sit_loop")
+        p.reload_textures()
+        p.set_sprite_enabled(True)
+        self.steps(p, 1)
+        self.assertEqual((p.current_action_key, p._rig.sit_style), ("sit_loop", "floor_laptop"))
+        self.assertIs(p._rig, rig)
+        self.assertAlmostEqual(p._rig.pose["down"], pose["down"], delta=2.0)
+        p.config_mgr.config["dynamic_idle_style"] = "classic"       # these drawings cannot sit there: she stands
+        p.reload_textures()
+        p.set_sprite_enabled(True)
+        self.assertEqual((p.current_action_key, p._sit_state), ("idle", None))
+        for key in ("coding", "thinking"):                      # the drawn frames
+            p = self.pet(dynamic_idle_style="classic", live2d_rt_actions=False)
+            p.set_action(key)
+            self.steps(p, 40)
+            at = p.current_frame, p.pos()
+            p.reload_textures()
+            p.set_sprite_enabled(True)
+            self.assertEqual((p.current_action_key, (p.current_frame, p.pos())), (key, at))
+        p.config_mgr.config["dynamic_idle_style"] = "live2d_rt"     # another kind of drawing
+        p.reload_textures()
+        p.set_sprite_enabled(True)
+        self.steps(p, 30)
+        self.assertIsNotNone(p._rig)
+        self.assertTrue(p.current_action_key in p.actions)
+
+    def test_settings_saved_while_she_sits_or_sleeps(self):
+        """The drawings are loaded again then: she used to vanish from her seat, with only the bubble left."""
+        def seen(p):
+            i = p.grab().toImage()
+            return any(i.pixelColor(x, y).alpha() for x in range(0, i.width(), 8) for y in range(0, i.height(), 8))
+
+        def saved(p):
+            p.reload_textures()
+            p.set_sprite_enabled(True)
+        for style in ("floor", "floor_hug"):
+            p = self.pet()
+            self.assertTrue(p.trigger_floor_sit(style=style))
+            for n in (1, 90):                               # just sitting down, and sitting
+                self.steps(p, n)
+                key, size = p.current_action_key, p.size()
+                saved(p)
+                self.assertEqual((p.current_action_key, p._rig.action, p._rig.sit_style, p.size()), (key, key, style, size))
+                self.steps(p, 2)
+                self.assertTrue(seen(p))
+            p.set_sprite_enabled(False)                     # behind a game and back: she stands
+            p.set_sprite_enabled(True)
+            self.assertEqual((p.current_action_key, p._sit_state), ("idle", None))
+        p = self.pet()
+        p.enter_sleep_animation()
+        self.steps(p, 90)
+        saved(p)
+        self.assertIn(p.current_action_key, ("sleep_enter", "sleep_loop"))
+        self.steps(p, 2)
+        self.assertTrue(seen(p))
 
 
 if __name__ == "__main__":

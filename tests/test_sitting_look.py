@@ -19,7 +19,7 @@ except ImportError:
 class Sitting(unittest.TestCase):
     def setUp(self):
         from ui.live2d_rig import HagemiRig
-        self.app = QApplication.instance() or QApplication([])
+        self.app = Sitting.app = QApplication.instance() or QApplication([])
         random.seed(3)
         self.rig = HagemiRig()
         if self.rig.side is None:

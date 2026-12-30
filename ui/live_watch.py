@@ -21,6 +21,7 @@ from brain.live_session import LiveSession, make_setup
 from brain.live_watch import DayBook, Limits, number
 from brain.token_tracker import TokenTracker
 from brain.user_profile import without_secrets
+from lang import info, tr
 from perception import live_ears, live_eyes, system_audio
 from perception.live_ears import Ears
 from perception.live_eyes import Eyes, Guard
@@ -109,7 +110,7 @@ class LiveWatch(QObject):
             self.owner.set_sleep_mode(False)
         why = live_watch.blocked_reasons(self.cfg, self.book)
         if why:
-            self.owner.critique_ready.emit(f"[curious] {why[0]}喵~")
+            self.owner.critique_ready.emit(tr("[curious] {why}喵~", why=tr(why[0])))
             if why[0] in (live_watch.NOT_ENABLED, live_watch.NOT_GEMINI, live_watch.NO_KEY):
                 self._open_page("AI 模型" if why[0] == live_watch.NO_KEY else PAGE)
             return False
@@ -134,7 +135,7 @@ class LiveWatch(QObject):
         words = live_watch.instruction(cfg, profile.get_prompt_snippet() if profile else "")
         setup = make_setup(str(cfg.get("live_watch_model") or live_watch.MODEL), words,
                            "Aoede" if self._own_voice else str(cfg.get("live_watch_voice") or "Aoede"),
-                           trigger_tokens=live_watch.TRIGGER_TOKENS, keep_tokens=live_watch.KEEP_TOKENS)
+                           language=info().live, trigger_tokens=live_watch.TRIGGER_TOKENS, keep_tokens=live_watch.KEEP_TOKENS)
         self._session = LiveSession(str(cfg.get("api_key", "")).strip(), setup, functools.partial(self._from_session, n),
                                     url=live_session.LIVE_URL)
         self._session.allow(180)                # every second of _tick allows some more
@@ -460,7 +461,7 @@ class LiveWatch(QObject):
         self.owner.show_settings()
         nav = self.owner.settings_win.nav
         for i in range(nav.count()):
-            if nav.item(i).text() == title:
+            if nav.item(i).text() == tr(title):
                 nav.setCurrentRow(i)
 
     # ------------------------------------------------------------ every second

@@ -11,6 +11,7 @@
   "tencent_secret_id": "",
   "tencent_secret_key": "",
   "voice_hotkey": "Ctrl+F1",
+  "picture_hotkey": "Ctrl+Alt+S",
   "walk_enabled": false,
   "jetpack_fly_enabled": false,
   "dev_desktop_agent_enabled": false,

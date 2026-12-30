@@ -48,5 +48,9 @@ long_memory.json*
 token_usage/
 live_watch.json*
 timers.json*
+fresh_news.json*
 code_backups/
 my_profile_report.md
+
+# Downloaded in the settings (perception/voice_model.py)
+models/

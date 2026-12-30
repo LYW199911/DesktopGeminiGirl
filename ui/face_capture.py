@@ -4,6 +4,7 @@ from __future__ import annotations
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QInputDialog, QLineEdit
 
+from lang import tr
 from perception.face_track import FaceTracker, mobile_data, valid_address
 
 HOW = ("手机和电脑连同一个 Wi-Fi，然后在手机上：\n\n"
@@ -11,7 +12,7 @@ HOW = ("手机和电脑连同一个 Wi-Fi，然后在手机上：\n\n"
        "　　　　如果显示的是 192.0.0.2，那是流量的地址，不能用：到 iPhone 的 设置 → 无线局域网 → 已连接的 Wi-Fi 右边的圆圈 i 里看「IP 地址」。\n"
        "安卓：打开 MeowFace，它的画面上会显示 IP 地址。\n\n"
        "手机只把表情的数值发给这台电脑，不传画面。第一次用时，如果 Windows 防火墙询问，请点「允许」。\n"
-       "连不上就看右键「面部捕捉」里的「使用教程」。\n\n"
+       "连不上就看右键「互动」→「面部捕捉」里的「使用教程」。\n\n"
        "手机的 IP 地址（例如 192.168.1.23）：")
 SILENT = 8.0                # s without an answer until she says so
 
@@ -41,29 +42,29 @@ class FaceCapture:
             self.pet.show_critique("看到你啦喵！先正对手机、放松表情，歪了就右键点「回正」~", duration_ms=6000)
         elif self._told != "silent" and t.silent_for() > SILENT:
             self._told = "silent"
-            self.pet.show_critique("收不到手机的数据喵…看看手机上的应用开着没有、是不是同一个 Wi-Fi、IP 地址对不对，还有防火墙有没有放行~ 右键「面部捕捉」里有使用教程",
+            self.pet.show_critique("收不到手机的数据喵…看看手机上的应用开着没有、是不是同一个 Wi-Fi、IP 地址对不对，还有防火墙有没有放行~ 右键「互动」→「面部捕捉」里有使用教程",
                                    duration_ms=12000)
         return face
 
     def fill(self, menu):
         """Adds the submenu."""
-        sub = menu.addMenu("面部捕捉（实验功能）")
+        sub = menu.addMenu(tr("面部捕捉（实验功能）"))
 
         def add(title, slot, enabled=True):
             a = QAction(title, sub)
             a.triggered.connect(lambda _checked=False: slot())
             a.setEnabled(enabled)
             sub.addAction(a)
-        add("停止" if self.on else "开始", self.toggle)
-        add("回正（把现在的姿势当作正面）", self.recenter, self.on)
-        mirror = QAction("镜像（像照镜子一样）", sub)
+        add(tr("停止") if self.on else tr("开始"), self.toggle)
+        add(tr("回正（把现在的姿势当作正面）"), self.recenter, self.on)
+        mirror = QAction(tr("镜像（像照镜子一样）"), sub)
         mirror.setCheckable(True)
         mirror.setChecked(bool(self.pet.config_mgr.get("face_capture_mirror", True)))
         mirror.triggered.connect(self.set_mirror)
         sub.addAction(mirror)
-        add("手机的 IP 地址…", self.ask_address)
+        add(tr("手机的 IP 地址…"), self.ask_address)
         sub.addSeparator()
-        add("使用教程…", self.open_guide)
+        add(tr("使用教程…"), self.open_guide)
 
     def open_guide(self):
         from .face_guide import FaceGuide

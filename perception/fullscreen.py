@@ -6,10 +6,13 @@ import sys
 from typing import Any, Dict, List, Tuple
 
 from brain.activity_log import process_stem
+from perception.other_pets import is_other_pet
 
 # Cover the screen for a moment, or belong to Windows
 _SHELL = {"explorer", "lockapp", "logonui", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost",
           "textinputhost", "screenclippinghost", "snippingtool", "consent", "dwm"}
+# Of these, the ones that lie over a game without it being left: the start menu, the search, the volume, a screenshot
+_PASSING = _SHELL - {"explorer"}
 _WATCHING = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "potplayermini64", "potplayer64", "potplayer", "vlc", "mpv"}
 
 
@@ -40,9 +43,19 @@ def _foreground() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
+def _info(hwnd: int) -> Dict[str, Any]:
+    from perception.window_tracker import window_info
+    return window_info(hwnd)
+
+
+def _stem(hwnd: int) -> str:
+    return process_stem(_info(hwnd).get("process", ""))
+
+
 def game_in_front(pet_hwnd: int, before: int = 0) -> int:
     """Handle of the full-screen game on the pet's screen, or 0. `before`: the one she has already stepped back
-    for; it counts for as long as it fills its screen and the user is at most busy on another one."""
+    for; it counts for as long as it fills its screen and the user is at most busy on another one
+    or in the start menu, the search and the like."""
     if sys.platform != "win32":
         return 0
     front = _foreground()
@@ -53,14 +66,13 @@ def game_in_front(pet_hwnd: int, before: int = 0) -> int:
         return front
     if before:
         still, its_screen = _facts(before)
-        if still and screen != its_screen:
+        if still and (screen != its_screen or _stem(front) in _PASSING):
             return before
     if not full or screen != _facts(pet_hwnd)[1]:
         return 0
-    from perception.window_tracker import window_info
-    info = window_info(front)
+    info = _info(front)
     stem = process_stem(info.get("process", ""))
-    if info.get("is_self") or info.get("scene") == "video" or stem in _SHELL or stem in _WATCHING:
+    if info.get("is_self") or info.get("scene") == "video" or stem in _SHELL or stem in _WATCHING or is_other_pet(front):
         return 0
     return front
 
@@ -99,6 +111,8 @@ def is_fullscreen(info: Dict[str, Any], areas=None) -> bool:
     """info: perception.window_tracker.get_foreground_window_info()"""
     r = info.get("rect") or {}
     if info.get("is_self") or info.get("process", "").lower() in SHELL or not r.get("width") or not r.get("height"):
+        return False
+    if sys.platform == "win32" and is_other_pet(info.get("hwnd") or 0):
         return False
     window = (r["left"], r["top"], r["width"], r["height"])
     return any(all(abs(a - b) <= SLACK for a, b in zip(window, s)) for s in (screens() if areas is None else areas))

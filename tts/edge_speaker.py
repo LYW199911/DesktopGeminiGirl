@@ -12,7 +12,7 @@ import socket
 import subprocess
 from typing import Optional
 from urllib.parse import urlsplit
-import edge_tts
+from tts import loudness
 
 try:
     import requests
@@ -129,47 +129,38 @@ class EdgeSpeaker:
         self._hachimic = LocalVoice("HachiMic")
         self._custom = LocalVoice("自定义语音接口")
         self._lock = threading.Lock()
-        self._speech_queue: queue.Queue = queue.Queue()
+        self._speech_queue: queue.Queue = queue.Queue()     # of (number of cut_off() calls before it, text)
+        self._cuts = 0
+        self._cut_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._current_process: Optional[subprocess.Popen] = None
+        self._by_winsound = False           # it plays where MCI cannot open a WAV file
         self.on_start = None  # Callback signature: Callable[[int], None] -> duration_ms
         self.last_speech_active_ms: int = 0
         # Set by the worker thread while a clip plays. MCI aliases belong to the thread that
         # opened them, so other threads cannot ask MCI for the status themselves.
         self._playing = False
+        self._clip, self._clip_began = None, 0.0        # loudness of the clip being played
         self._worker_thread = threading.Thread(target=self._tts_worker_loop, daemon=True)
         self._worker_thread.start()
 
     def is_playing(self) -> bool:
         """True while a TTS clip is playing (safe to call from any thread)."""
-        return self._playing
+        return self._playing and not self._stop_event.is_set()
 
-    def _estimate_active_speech_ms(self, filepath: str, duration_ms: int) -> int:
-        """Estimates active speech length excluding trailing silence so lip-sync stops on time."""
+    def mouth_level(self) -> Optional[float]:
+        """How far her mouth is open for the sound right now, 0 to 1; None without a clip whose loudness is known
+        (safe to call from any thread)."""
+        clip = self._clip
+        if clip is None or not self.is_playing():
+            return None
+        return clip.level(time.monotonic() - self._clip_began)
+
+    def _estimate_active_speech_ms(self, duration_ms: int) -> int:
+        """Length of the clip up to its last word, so that her mouth stops on time."""
         dur = max(0, int(duration_ms))
-        if dur <= 0:
-            return 0
-        try:
-            with open(filepath, "rb") as f:
-                sig = f.read(4)
-            if sig == b"RIFF":
-                import wave
-                import numpy as np
-                with wave.open(filepath, "rb") as wf:
-                    rate = wf.getframerate()
-                    channels = wf.getnchannels()
-                    sampwidth = wf.getsampwidth()
-                    if rate > 0 and sampwidth == 2:
-                        raw = wf.readframes(wf.getnframes())
-                        arr = np.frombuffer(raw, dtype=np.int16)
-                        if channels > 1:
-                            arr = arr.reshape(-1, channels).max(axis=1)
-                        loud = np.where(np.abs(arr) > 400)[0]
-                        if len(loud):
-                            last_ms = int(loud[-1] * 1000 / rate)
-                            return min(dur, last_ms + 80)
-        except Exception:
-            pass
+        if self._clip:
+            return min(dur, int(self._clip.end * 1000) + 80)
         # MP3 / Edge-TTS typically appends ~650-850ms of trailing silence
         return max(min(dur, 300), dur - 650)
 
@@ -254,6 +245,14 @@ class EdgeSpeaker:
         self._stop_event.set()
         self._halt_current()
 
+    def cut_off(self):
+        """She falls silent at once: what she says, what is being generated and what is queued are all dropped
+        (callable from any thread). What is said after this call is spoken as usual."""
+        with self._cut_lock:
+            self._cuts += 1
+            self.clear_queue()
+            self.stop()
+
     def _halt_current(self):
         """Stop the current clip without signalling the worker to give up on what comes next."""
         if IS_WIN and winmm:
@@ -261,13 +260,18 @@ class EdgeSpeaker:
             # "close" fails, so there the worker closes it when it sees the stop event.
             if threading.current_thread() is self._worker_thread:
                 self._close_mci()
-        elif self._current_process:
+                if self._by_winsound:
+                    import winsound
+                    winsound.PlaySound(None, 0)
+                    self._by_winsound = False
+            return
+        process, self._current_process = self._current_process, None
+        if process:
             try:
-                if self._current_process.poll() is None:
-                    self._current_process.terminate()
+                if process.poll() is None:
+                    process.terminate()
             except Exception:
                 pass
-            self._current_process = None
 
     def speak_async(self, text: str):
         if not self.enabled or not text:
@@ -282,14 +286,22 @@ class EdgeSpeaker:
                 self._speech_queue.task_done()
             except queue.Empty:
                 break
-        self._speech_queue.put(clean_text)
+        with self._cut_lock:
+            self._speech_queue.put((self._cuts, clean_text))
 
     def _tts_worker_loop(self):
+        try:
+            import edge_tts  # noqa: F401  (takes two seconds, which her start need not wait for)
+        except ImportError:
+            pass                                # told when it is needed
         while True:
-            text = self._speech_queue.get()
+            cuts, text = self._speech_queue.get()
             try:
-                if self.enabled and text:
-                    self._stop_event.clear()
+                with self._cut_lock:            # a cut_off() from here on sets the event again, and it stays set
+                    wanted = self.enabled and cuts == self._cuts
+                    if wanted:
+                        self._stop_event.clear()
+                if wanted:
                     duration_ms = self._run_tts_and_play(text)
                     if duration_ms and duration_ms > 0:
                         self._wait_playback_or_cutoff(duration_ms)
@@ -319,13 +331,18 @@ class EdgeSpeaker:
                             break
                 except Exception:
                     pass
-            elif self._current_process is not None and self._current_process.poll() is not None:
+            process = self._current_process
+            if process is not None and process.poll() is not None:
                 break
-            time.sleep(0.03)
+            self._stop_event.wait(0.03)
         # Stopped from another thread (stop(), TTS switched off): close the clip here, in the
         # thread that opened it.
-        if IS_WIN and winmm and (self._stop_event.is_set() or not self.enabled):
-            self._close_mci()
+        if self._dropped():
+            self._halt_current()
+
+    def _dropped(self) -> bool:
+        """The line in work is not wanted any more."""
+        return self._stop_event.is_set() or not self.enabled
 
     def _clean_text_for_speech(self, text: str) -> str:
         # Filter markdown symbols and emotion tags like [confident], [shocked]
@@ -401,7 +418,7 @@ class EdgeSpeaker:
                     audio_path = os.path.join(self._temp_dir, f"speech_{unique_id}.mp3")
                     self._generate_edge_tts(text, audio_path)
 
-                if audio_path and os.path.exists(audio_path):
+                if audio_path and os.path.exists(audio_path) and not self._dropped():
                     dur = self._play_audio(audio_path, text=text)
                     self._cleanup_old_files()
                     return dur
@@ -549,7 +566,7 @@ class EdgeSpeaker:
             deadline = time.monotonic() + 45.0
             state = job.get("state", "queued")
             while state not in ("done", "error", "cancelled"):
-                if self._stop_event.is_set() or not self.enabled:
+                if self._dropped():
                     return None
                 if time.monotonic() >= deadline:
                     self._hachimic.failed("45 秒没有生成完", False)
@@ -590,7 +607,11 @@ class EdgeSpeaker:
         return None
 
     def _generate_edge_tts(self, text: str, output_path: str):
+        if self._dropped():
+            return
+        import edge_tts
         voice = self.voice or "zh-CN-XiaoyiNeural"
+
         async def _generate():
             communicate = edge_tts.Communicate(
                 text=text,
@@ -598,9 +619,15 @@ class EdgeSpeaker:
                 rate=self.rate,
                 pitch=self.pitch
             )
-            await communicate.save(output_path)
+            with open(output_path, "wb") as f:
+                async for chunk in communicate.stream():
+                    if self._dropped():         # the next line need not wait for the rest of this one
+                        break
+                    if chunk["type"] == "audio":
+                        f.write(chunk["data"])
 
         asyncio.run(_generate())
+        loudness.trim(output_path)
 
     def _get_audio_duration_ms(self, filepath: str, text: str = "") -> int:
         """Accurately calculates or queries audio duration in milliseconds across different TTS formats."""
@@ -630,7 +657,11 @@ class EdgeSpeaker:
             except Exception:
                 pass
 
-        # 3. Fallback estimation based on text length (~3.5 Chinese characters per second)
+        # 3. As long as its frames
+        if self._clip:
+            return int(len(self._clip.db) * self._clip.step * 1000)
+
+        # 4. Fallback estimation based on text length (~3.5 Chinese characters per second)
         return max(3500, int(len(text) * 280))
 
     def _scale_wav_volume(self, filepath: str):
@@ -655,9 +686,10 @@ class EdgeSpeaker:
 
     def _play_audio(self, filepath: str, text: str = ""):
         duration_ms = 0
+        self._clip = loudness.of(filepath)
         if self.volume <= 0:
             duration_ms = self._get_audio_duration_ms(filepath, text=text)
-            self.last_speech_active_ms = self._estimate_active_speech_ms(filepath, duration_ms)
+            self.last_speech_active_ms = self._estimate_active_speech_ms(duration_ms)
             if self.on_start:
                 self.on_start(duration_ms)
             return
@@ -697,6 +729,9 @@ class EdgeSpeaker:
 
                 duration_ms = self._get_audio_duration_ms(filepath, text=text)
 
+                if self._dropped():
+                    self._close_mci()
+                    return 0
                 if res_open == 0:
                     if not is_wav and self.volume < 100:
                         winmm.mciSendStringW(f"setaudio {self._current_alias} volume to {self.volume * 10}", None, 0, None)
@@ -704,6 +739,7 @@ class EdgeSpeaker:
                 elif is_wav or file_ext == ".wav":
                     import winsound
                     winsound.PlaySound(filepath, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                    self._by_winsound = True
                 else:
                     print(f"[TTS] Windows MCI open failed with error code: {res_open}", flush=True)
             except Exception as e:
@@ -743,7 +779,8 @@ class EdgeSpeaker:
                     print(f"[TTS] Linux {player} Error: {e}", flush=True)
 
         # Notify callback that playback has started with the detected audio duration
-        self.last_speech_active_ms = self._estimate_active_speech_ms(filepath, duration_ms)
+        self.last_speech_active_ms = self._estimate_active_speech_ms(duration_ms)
+        self._clip_began = time.monotonic() + 0.02      # measured: the mouth fits the sound best then
         self._playing = duration_ms > 0
         if callable(self.on_start):
             try:

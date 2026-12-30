@@ -54,6 +54,67 @@ class Page(unittest.TestCase):
         self.addCleanup(w.deleteLater)
         return w
 
+    def test_the_speech_model(self):
+        """Fetched by a click, seen when it is there, and only offered for the recognition on this computer."""
+        import time
+        from perception import voice_model
+        with mock.patch.object(voice_model, "ready", return_value=False) as ready:
+            w = self.window(asr_provider="local_asr")
+            row = w.voice_model
+            self.assertEqual((row.row.isHidden(), row.btn_download.isHidden(), row.btn_page.isHidden()), (False, False, False))
+
+            def end():
+                until = time.time() + 5
+                while row._stop and time.time() < until:
+                    self.app.processEvents()
+                self.assertIsNone(row._stop)
+
+            def until_stopped(progress, stop):
+                progress(50_000_000)
+                stop.wait(5)
+                raise voice_model.Stopped
+            with mock.patch.object(voice_model, "download", side_effect=until_stopped):
+                row.btn_download.click()
+                self.assertEqual(row.btn_download.text(), "取消")
+                row.btn_download.click()
+                end()
+            self.assertIn("取消", row.row.hint.text())
+            with mock.patch.object(voice_model, "download", side_effect=OSError("x")):
+                row.btn_download.click()
+                end()
+            self.assertIn("没下载成功", row.row.hint.text())
+            self.assertTrue(row.btn_download.isEnabled())
+            with mock.patch.object(voice_model, "download", side_effect=lambda *_: setattr(ready, "return_value", True)):
+                row.btn_download.click()
+                end()
+            self.assertEqual((row.btn_download.isHidden(), row.btn_page.isHidden(), row.btn_folder.isHidden()), (True, True, False))
+            w._pick(w.combo_asr_provider, "gemini_audio")
+            self.assertTrue(row.row.isHidden())
+
+    def test_what_is_not_installed_is_offered(self):
+        """A button to its own page, until it is there."""
+        from brain import lm_studio
+        from brain.gemini_client import AntigravityEngineHelper as Helper
+        from ui.settings_window import AGY_PAGE, SettingsWindow
+        from ui.lm_studio_rows import DOWNLOAD
+        with mock.patch.object(Helper, "_find_agy_binary", return_value=None) as agy, mock.patch.object(lm_studio, "find", return_value="") as lms, \
+                mock.patch.object(lm_studio, "state", return_value=lm_studio.State(False)), mock.patch.object(SettingsWindow, "_open_url") as opened:
+            w = self.window(api_provider="antigravity")
+            self.assertFalse(w.row_agy_path.isHidden())
+            w.row_agy_path.findChildren(type(w.btn_show_key))[0].click()
+            opened.assert_called_with(AGY_PAGE)
+            agy.return_value = "C:/agy.exe"
+            w._look_for_installed()
+            self.assertTrue(w.row_agy_path.isHidden())
+            w = self.window(api_provider="openai_compatible", custom_api_url="http://localhost:1234/v1", model="m")
+            shown = lambda: [not b.isHidden() for b in (w.lms.btn_get, w.lms.btn_load, w.lms.btn_unload)]
+            self.assertEqual(shown(), [True, False, False])
+            w.lms.btn_get.click()
+            opened.assert_called_with(DOWNLOAD)
+            lms.return_value = "lms"
+            w._look_for_installed()
+            self.assertEqual(shown(), [False, True, True])
+
     def test_nothing_pops_up_while_the_window_is_built(self):
         """A widget shown before it has its place in the window is a little window of its own on the screen."""
         from PyQt6.QtCore import QEvent, QObject
@@ -98,10 +159,9 @@ class Page(unittest.TestCase):
         w = self.window(**ODD)
         may_go_together = [{"walk_enabled", "wandering_enabled"}, {"jetpack_fly_enabled", "wandering_enabled"},
                            {"window_interaction_enabled", "window_carry_enabled"}, {"pet_mode", "dynamic_idle_style"},
-                           {"enable_pet_sprite", "enable_bubble", "enable_tts"},
                            {"persona_style", "catchphrases"}, {"api_provider", "model", "models_by_provider"}]
-        # These have a file or nothing of their own behind them
-        others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope"}
+        # These have a file or nothing of their own behind them; a new language builds the window anew (test_languages)
+        others = {"chk_autostart", "chk_with_antigravity", "combo_token_scope", "combo_language"}
         seen = set()
         for name, c in list(vars(w).items()):
             if name in others or not isinstance(c, (QCheckBox, QComboBox, QLineEdit, QSlider)):
@@ -136,12 +196,12 @@ class Page(unittest.TestCase):
         from ui.settings_window import SettingsWindow
         w = self.window()
         for name, c in list(vars(w).items()):
-            if isinstance(c, QCheckBox) and name != "chk_enable_sprite":
+            if isinstance(c, QCheckBox):
                 c.setChecked(not c.isChecked())
             elif isinstance(c, QSlider):
                 c.setValue((c.minimum() + c.maximum()) // 3)
         w._dev_disclaimer_accepted = True
-        w.combo_look.setCurrentIndex(2)
+        w.combo_look.setCurrentIndex(w.combo_look.findData("dynamic/live2d_rt"))
         w.combo_tts_engine.setCurrentIndex(0)
         w.combo_voice.setCurrentIndex(3)
         w.input_name.setText("小哈")
@@ -150,6 +210,18 @@ class Page(unittest.TestCase):
         self.addCleanup(again.deleteLater)
         self.assertEqual(again._values(), w._values())
         self.assertEqual((self.disk()["pet_mode"], self.disk()["dynamic_idle_style"], self.disk()["pet_name"]), ("dynamic", "live2d_rt", "小哈"))
+
+    def test_the_old_pre_rendered_choice_is_the_real_time_one_now(self):
+        w = self.window(dynamic_idle_style="live2d")
+        self.assertEqual([w.combo_look.itemData(i) for i in range(w.combo_look.count())],
+                         ["dynamic/classic", "dynamic/live2d_rt", "static"])
+        self.assertEqual(w.combo_look.currentData(), "dynamic/live2d_rt")
+        self.assertEqual(w._changed(), {})                      # nobody is asked about a change they did not make
+        w.combo_look.setCurrentIndex(0)
+        w.save_and_apply()
+        self.assertEqual(self.disk()["dynamic_idle_style"], "classic")
+        for style in ("classic", "live2d_rt"):
+            self.assertEqual(self.window(dynamic_idle_style=style).combo_look.currentData(), f"dynamic/{style}")
 
     def test_edits_by_hand_are_kept(self):
         w = self.window()
@@ -210,13 +282,47 @@ class Page(unittest.TestCase):
                 elif hasattr(c, "setValue"):
                     c.setValue(c.minimum() + 1)
                 else:
-                    c.setText(" other ")
+                    c.setText(" 7 " if key == "token_budget_rmb" else " other ")
                 d.save()
             self.assertEqual(self.more(w, act), 1, key)
             after = self.disk()
             self.assertEqual({k for k in after if after[k] != before[k]}, {key})
             w.save_and_apply()                          # the page behind it changes nothing back
             self.assertEqual(self.disk(), after, key)
+
+    def test_more_options_show_what_fits(self):
+        """What belongs to something switched off is not shown, and 恢复默认 leaves it alone."""
+        from ui.options_dialog import OptionsDialog
+        mine = {"live_watch_frame_seconds": 9, "hachimic_url": "http://x", "window_carry_enabled": True, "token_budget_rmb": 120.0, "gravity_mode": "anti"}
+        w = self.window(**mine)
+        d = OptionsDialog(w.config_mgr)
+        self.addCleanup(d.deleteLater)
+        self.assertEqual({k for k in mine if d.rows[k].isHidden()}, set(mine) - {"token_budget_rmb", "gravity_mode"})
+        d._defaults()
+        d.save()
+        self.assertEqual({k: self.disk()[k] for k in mine}, {**mine, "token_budget_rmb": 50.0, "gravity_mode": "normal"})
+        for wrong in ("abc", "-3", "0", "nan", "inf"):
+            d.controls["token_budget_rmb"].setText(wrong)
+            self.assertEqual(d.values()["token_budget_rmb"], 50.0, wrong)
+        d = OptionsDialog(w.config_mgr, None, {"tts_engine": "hachimic", "dev_desktop_agent_enabled": True})   # chosen, not saved yet
+        self.addCleanup(d.deleteLater)
+        self.assertEqual([d.rows[k].isHidden() for k in ("hachimic_url", "window_carry_enabled", "gemini_tts_model")], [False, False, True])
+
+    def test_rows_of_what_is_off_are_hidden(self):
+        w = self.window()
+        pairs = ((w.chk_auto, [w.row_cooldown]),
+                 (w.chk_tts, [w.row_engine, w.row_voice, *w.rows_edge]),)
+        before = w._values()
+        for on in (False, True, False):
+            for switch, rows in pairs:
+                switch.setChecked(on)
+                self.assertEqual({r.isHidden() for r in rows}, {not on})
+        w.save_and_apply()
+        again = self.window(**self.disk())              # and so when the window is opened anew
+        for r in (again.row_cooldown, again.row_engine, again.row_voice):
+            self.assertTrue(r.isHidden())
+        off = {"auto_mode", "enable_tts"}
+        self.assertEqual({k for k, v in again._values().items() if before[k] != v} - off, set())
 
     def test_more_options_cancel_defaults_and_unsaved_pages(self):
         w = self.window(gravity_mode="anti", api_timeout=90)
@@ -335,11 +441,17 @@ class Page(unittest.TestCase):
             e = w.combo_tts_engine.currentData()
             self.assertEqual((shown(w.row_voice), shown(w.rows_edge[0]), shown(w.rows_custom_tts[0]), shown(w.row_service)),
                              (e != "openai_tts", e == "edge_tts", e == "openai_tts", e in ("hachimic", "openai_tts")))
-        w.combo_look.setCurrentIndex(3)
+        w.combo_look.setCurrentIndex(w.combo_look.findData("static"))
         self.assertEqual((shown(w.card_outfits), shown(w.card_moves)), (True, False))
-        w.chk_enable_sprite.setChecked(False)
-        self.assertEqual((shown(w.card_outfits), shown(w.card_bubble), w.chk_tts.isChecked()), (False, False, True))
         self.assertTrue(w.row_code.isHidden())
+
+    def test_voice_only_from_the_menus_is_not_undone(self):
+        w = self.window(enable_tts=False)
+        w.config_mgr.save({"enable_pet_sprite": False, "enable_bubble": False, "enable_tts": True})
+        w.sync_voice()
+        w.input_name.setText("小哈")
+        w.save_and_apply()
+        self.assertEqual([self.disk()[k] for k in ("enable_pet_sprite", "enable_bubble", "enable_tts", "pet_name")], [False, False, True, "小哈"])
 
 
 if __name__ == "__main__":

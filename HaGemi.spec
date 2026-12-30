@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
 import sys
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_all
 
 BASE_DIR = os.path.abspath(SPECPATH)
 if BASE_DIR not in sys.path:
@@ -25,13 +25,15 @@ for _root, _dirs, _files in (os.walk(_assets_root) if sys.platform != 'win32' el
         datas.append((_src, _rel_dir))
 sounddevice_datas, sounddevice_binaries, sounddevice_hiddenimports = collect_all('sounddevice')
 datas += sounddevice_datas
-# Speech recognition on this computer: the model that finds where somebody speaks. Empty without faster-whisper.
-datas += collect_data_files('faster_whisper')
+# Speech recognition on this computer runs on this. Empty when it is not installed.
+sherpa_datas, sherpa_binaries, sherpa_hiddenimports = collect_all('sherpa_onnx')
+datas += sherpa_datas
 
 hiddenimports = [
     'pynput',
     'sounddevice',
     *sounddevice_hiddenimports,
+    *sherpa_hiddenimports,
     'edge_tts',
     'mss',
     'PIL',
@@ -117,13 +119,13 @@ except ImportError:
 a = Analysis(
     [os.path.join(BASE_DIR, 'main.py')],
     pathex=[BASE_DIR],
-    binaries=sounddevice_binaries,
+    binaries=sounddevice_binaries + sherpa_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['tkinter', 'matplotlib', 'scipy'],
+    excludes=['tkinter', 'matplotlib', 'scipy', 'faster_whisper', 'ctranslate2', 'av', 'tokenizers', 'huggingface_hub', 'hf_xet'],
     noarchive=False,
 )
 

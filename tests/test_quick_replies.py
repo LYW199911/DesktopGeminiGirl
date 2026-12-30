@@ -115,7 +115,7 @@ class Controller(unittest.TestCase):
         self.main = main
         c = types.SimpleNamespace(logger=mock.Mock(), _analyze_watchdog=mock.Mock(), rate_limiter=mock.Mock(),
                                   speaker=mock.Mock(enabled=False), pet=mock.Mock(), _last_line=("", 0.0),
-                                  _is_analyzing=False, _auto_task=False, _analyze_seq=0, asked=[], said=[],
+                                  _is_analyzing=False, _unanswered="", _reviewing=0, _analyze_seq=0, asked=[], said=[],
                                   QUICK_REPLY_MS=self.C.QUICK_REPLY_MS, REPLY_TO_SECONDS=self.C.REPLY_TO_SECONDS)
         c.config_mgr = types.SimpleNamespace(get=lambda k, d=None: cfg.get(k, d))
         c._set_pet_thinking = lambda on: None
@@ -130,6 +130,8 @@ class Controller(unittest.TestCase):
         c._apply_intent = mock.Mock()
         c._keep_out_of_pictures = lambda on: None
         c.critique_ready = types.SimpleNamespace(emit=c.said.append)
+        c.answer_ready = types.SimpleNamespace(emit=lambda seq, text: seq == c._analyze_seq and (setattr(c, "_is_analyzing", False), c.said.append(text)))
+        c.make_way_for_user = lambda: True      # (tests/test_interrupting.py)
         c.engine = types.SimpleNamespace(timeout=30, generate_interactive_reply=lambda *a, **k: (c.asked.append((a, k)), "嗯")[1])
         return c
 
@@ -170,14 +172,11 @@ class Controller(unittest.TestCase):
         self.assertNotIn("收件箱", repr(c.asked))
         self.assertEqual(c.asked[0][0][2:4], ("", "你好"))
 
-    def test_reply_beats_her_own_look_but_not_another_reply(self):
+    def test_reply_beats_her_own_look(self):
         c = self.make()
-        c._is_analyzing, c._auto_task, c._analyze_seq = True, True, 5
+        c._is_analyzing, c._analyze_seq = True, 5
         self.reply(c, "你好")
         self.assertEqual((len(c.asked), c._analyze_seq, c._is_analyzing), (1, 6, False))
-        c._is_analyzing, c._auto_task = True, False
-        self.reply(c, "再说一句")
-        self.assertEqual(len(c.asked), 1)
 
 
 if __name__ == "__main__":

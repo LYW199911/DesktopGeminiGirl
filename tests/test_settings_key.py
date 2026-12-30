@@ -17,7 +17,7 @@ KEY = "AIza" + "x" * 30
 
 @unittest.skipUnless(HAS_QT, "needs PyQt6")
 class KeyField(unittest.TestCase):
-    """With Antigravity the key field shows a status in clear text, never the saved key."""
+    """With Antigravity the key field is not there; the saved key stays, and is never in clear text."""
 
     def test_key(self):
         from config_manager import ConfigManager
@@ -36,8 +36,9 @@ class KeyField(unittest.TestCase):
                 with mock.patch.object(AntigravityEngineHelper, "_find_agy_binary", lambda *a, **k: found):
                     w = SettingsWindow()
                     self.addCleanup(w.deleteLater)
-                    self.assertNotIn(KEY, w.input_key.text())
-                    self.assertTrue(w.input_key.text())
+                    self.assertTrue(w.row_key.isHidden())
+                    self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
+                    self.assertEqual("agy.exe" in w.row_provider.hint.text(), bool(found))
                     self.assertFalse(w.row_agy_quick.isHidden())
                     self.assertEqual(w.row_agy_path.isHidden(), bool(found))
                     w.save_and_apply()
@@ -46,6 +47,9 @@ class KeyField(unittest.TestCase):
                     self.assertEqual(w.input_key.text(), KEY)
                     self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
                     self.assertTrue(w.row_agy_quick.isHidden())
+                    w.btn_show_key.click()
+                    w.combo_provider.setCurrentIndex(w.combo_provider.findData("antigravity"))
+                    self.assertEqual(w.input_key.echoMode(), QLineEdit.EchoMode.Password)
 
     def test_agy_model_list(self):
         """The list comes from agy, and never changes the model that the user picked."""
@@ -101,13 +105,23 @@ class KeyField(unittest.TestCase):
                 mock.patch("antigravity_watch.set_enabled"):
             w = SettingsWindow()
             self.addCleanup(w.deleteLater)
-            self.assertFalse(w.chk_memory_all.isChecked())
-            w.chk_memory_all.click()                    # looks at the terms and closes them
-            self.assertFalse(w.chk_memory_all.isChecked())
+            only_chats = w.row_memory.hint.text()
+            self.assertTrue(w.chk_memory.isChecked())
+            self.assertFalse(w._explain_memory())       # looks at the terms and closes them: as before
+            self.assertTrue(w.chk_memory.isChecked())
+            w.chk_memory.click()
+            self.assertEqual(box.return_value.exec.call_count, 1)       # nothing to agree to for switching off
+            w.chk_memory.click()
+            self.assertFalse(w.chk_memory.isChecked() or w._values()["memory_everything_enabled"])
             self.assertIn("免责声明", box.return_value.setText.call_args[0][0])
             box.return_value.clickedButton.return_value = box.return_value.addButton.return_value
-            w.chk_memory_all.click()
-            self.assertTrue(w.chk_memory_all.isChecked())
+            w.chk_memory.click()
+            self.assertTrue(w.chk_memory.isChecked())
+            self.assertNotEqual(w.row_memory.hint.text(), only_chats)
+            asked = box.return_value.exec.call_count
+            w.chk_memory.click()
+            w.chk_memory.click()                        # agreed once is enough
+            self.assertEqual(box.return_value.exec.call_count, asked)
             w.save_and_apply()
         self.assertIs(saved["memory_everything_enabled"], True)
         self.assertNotIn("gravity_mode", saved)                 # not on the page any more: left as it is

@@ -226,6 +226,7 @@ class Controller(unittest.TestCase):
         c._set_pet_thinking = lambda on: None
         c._analyze_seq = 0
         c.critique_ready = types.SimpleNamespace(emit=c.said.append)
+        c.answer_ready = types.SimpleNamespace(emit=lambda seq, text: seq == c._analyze_seq and (setattr(c, "_is_analyzing", False), c.said.append(text)))
         c.asked = []
         c.engine = types.SimpleNamespace(timeout=30, generate_critique=lambda *a, silence="never", **k:
                                          (c.asked.append(silence), reply)[1])

@@ -73,6 +73,35 @@ class Place(unittest.TestCase):
         s = bp.choose(self.SIZE, QPoint(150, 60), QRect(75, 60, 150, 230), QRect(0, 0, 340, 300))
         self.assertGreaterEqual(s.x, 0)
 
+    def test_the_bubble_takes_the_size_of_what_she_says_now(self):
+        """It stayed too high after a longer line, and Qt complained about it at every change."""
+        from PyQt6.QtCore import qInstallMessageHandler
+        from PyQt6.QtWidgets import QApplication
+        from ui.bubble_widget import SpeechBubble
+        from ui.dynamic_bubble_widget import DynamicSpeechBubble
+        app = QApplication.instance() or QApplication([])
+        said, before = [], qInstallMessageHandler(lambda _kind, _where, text: said.append(text))
+        self.addCleanup(qInstallMessageHandler, before)
+        long, short = "大晚上快十一点了才来打招呼，今晚又打算折腾哪行代码喵？" * 2, "好"
+        for kind in (DynamicSpeechBubble, SpeechBubble):
+            b = kind()
+            for text, replies in ((long, []), (short, []), (short, ["好呀", "才不要"]), (long, ["好呀"]), (short, []), (long, [])):
+                with self.subTest(kind=kind.__name__, text=len(text), replies=len(replies)):
+                    b.set_replies(replies)
+                    size = b.fit(text)
+                    self.assertEqual(b.label.text(), "")        # nothing of the last line in the new place
+                    b.move(40, 40)
+                    b.show_text(text)
+                    app.processEvents()
+                    self.assertEqual((b.width(), b.height()), size)
+                    b.label.setText(text)                       # all of it typed: it still fits
+                    app.processEvents()
+                    self.assertEqual((b.width(), b.height()), size)
+                    self.assertGreaterEqual(b.label.height(), b.label.heightForWidth(b.label.width()))
+            b.hide()
+            b.deleteLater()
+        self.assertEqual([t for t in said if "geometry" in t], [])
+
     def test_widgets_follow_and_leave_a_moved_bubble_alone(self):
         app = QApplication.instance() or QApplication([])
         from ui.dynamic_bubble_widget import DynamicSpeechBubble

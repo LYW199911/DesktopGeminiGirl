@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 from typing import Callable, Dict, Iterable, NamedTuple, Optional
 
+from lang import info, original, room, tr
+
 DEFAULT = "主人"
 MAX_ADDRESS = 12
 MAX_CUSTOM = 200
@@ -50,7 +52,8 @@ def kind(get: Optional[_Get] = None) -> str:
 
 def clean_address(text) -> str:
     """One short word: it goes into the middle of sentences and prompts."""
-    return re.sub(r"[\s\[\]【】{}<>「」『』“”\"'|@#:：，,。.!！?？;；/\\]+", "", str(text or ""))[:MAX_ADDRESS]
+    text = re.sub(r"[\[\]【】{}<>「」『』“”\"'|@#:：，,。.!！?？;；/\\]+", "", str(text or "")).strip()
+    return re.sub(r"(?<![A-Za-z])\s+|\s+(?![A-Za-z])", "", re.sub(r"\s+", " ", text))[:room(MAX_ADDRESS)]    # "my lady" keeps its space
 
 
 def address(get: Optional[_Get] = None) -> str:
@@ -85,8 +88,25 @@ def _speak(text: str, a: str) -> str:
 
 def say(text: str, get: Optional[_Get] = None) -> str:
     """One of her own lines, as she says it to this user."""
+    if not original():
+        return _say_translated(tr(text or ""), get or _config())
     a = address(get)
     return text if a == DEFAULT or DEFAULT not in (text or "") else _speak(text, a)
+
+
+def _say_translated(text: str, get: _Get) -> str:
+    """The same for a line in another language, where a translation has the word of `lang` for 「主人」."""
+    usual = info().master
+    word = clean_address(get("user_address", "")) or {"master": usual, "lover": info().darling}.get(kind(get), "")
+    if word == usual or usual not in text:
+        return text
+    if word:
+        return text.replace(usual, word)
+    if usual.isascii():                                     # ", Master" is left out, and the letter after it stays a capital
+        text = re.sub(rf"\b{usual}'s\b", "your", re.sub(rf"\s*,\s*{usual}\b(?!')", "", text))
+        text = re.sub(rf"\b{usual},\s*(\w)", lambda m: m[1].upper(), text)
+        return re.sub(rf"\b{usual}\b", "you", text)
+    return re.sub(f"{usual}[、，]?(?!の|が|を|に|は|も|と)", "", text).replace(usual, "キミ")
 
 
 def about(text: str, get: Optional[_Get] = None) -> str:

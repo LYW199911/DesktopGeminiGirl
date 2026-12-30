@@ -8,7 +8,9 @@ Box = Tuple[float, float, float, float]         # left, top, right, bottom; phys
 
 SLACK = 3                                       # px: sizes of scaled screens are rounded
 MIN_VISIBLE = 0.5                               # less of it to be seen: it is behind other windows
-SHELL = ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+BARS = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+SHELL = ("Progman", "WorkerW", *BARS)
+BAR_SHOWS = 10                                  # px: less of a taskbar is one that hides by itself
 
 
 def fills(win: Box, screen: Box) -> bool:
@@ -16,8 +18,13 @@ def fills(win: Box, screen: Box) -> bool:
             and win[2] >= screen[2] - SLACK and win[3] >= screen[3] - SLACK)
 
 
+def under_a_bar(win: Box, bars: Sequence[Box]) -> bool:
+    """A taskbar lies over it: a game that was left with Win+D keeps its size and is not even minimised."""
+    return any(min(win[2], b[2]) - max(win[0], b[0]) >= BAR_SHOWS and min(win[3], b[3]) - max(win[1], b[1]) >= BAR_SHOWS for b in bars)
+
+
 def pick(windows: Sequence[Tuple[Box, bool]], screens: Sequence[Box]) -> Set[int]:
-    """windows: [(box, only maximised)], the front one first. Returns the indices of the screens in full-screen use."""
+    """windows: [(box, not in full screen)], the front one first. Returns the indices of the screens in full-screen use."""
     from perception.window_interaction import visible_fraction
     out, done, above = set(), set(), []
     for box, maximised in windows:
@@ -47,18 +54,25 @@ def _windows_win32():
     from ctypes import wintypes
     from perception.window_interaction import _occluder_rect
     user32 = ctypes.windll.user32
-    out = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    front = int(user32.GetForegroundWindow() or 0)
+    out, bars = [], []                          # (bars: the taskbars in front of the window being looked at)
 
     def look(hwnd, _lparam):
         h = int(hwnd or 0)
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(wintypes.HWND(h), name, 64)
+        if name.value in BARS:
+            r = wintypes.RECT()
+            if user32.IsWindowVisible(wintypes.HWND(h)) and user32.GetWindowRect(wintypes.HWND(h), ctypes.byref(r)):
+                bars.append((r.left, r.top, r.right, r.bottom))
+            return True
         box = _occluder_rect(h)                 # None: hidden, minimised, a tool window or the pet itself
         if box is not None:
-            name = ctypes.create_unicode_buffer(64)
-            user32.GetClassNameW(wintypes.HWND(h), name, 64)
             if name.value not in SHELL:
                 # A maximised window fills a screen without a taskbar too; in full screen the title bar is gone
                 titled = user32.GetWindowLongW(wintypes.HWND(h), -16) & 0x00C00000 == 0x00C00000
-                out.append((box, bool(titled and user32.IsZoomed(wintypes.HWND(h)))))
+                out.append((box, bool(titled and user32.IsZoomed(wintypes.HWND(h))) or h != front and under_a_bar(box, bars)))
         return True
     kind = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows(kind(look), 0)

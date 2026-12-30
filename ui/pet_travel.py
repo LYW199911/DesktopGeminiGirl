@@ -14,6 +14,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QObject, QRect, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QGuiApplication
 
+from lang import tr
 from ui import screens
 from ui.pet_gravity import FALL_G, FEET_Y, SNAP
 
@@ -90,9 +91,9 @@ class StaysInSight:
             return
         names = screens.titles(scrs, self._here(scrs))
         if len(names) > 1:
-            menu = menu.addMenu("去别的屏幕")
+            menu = menu.addMenu(tr("去别的屏幕"))
         for key, title in names:
-            a = QAction(title if len(names) > 1 else f"去{title}", self)
+            a = QAction(title if len(names) > 1 else tr("去{title}", title=title), self)
             a.triggered.connect(lambda _checked=False, k=key: self.send_to_screen(k))
             menu.addAction(a)
 
@@ -192,7 +193,7 @@ class TravelMixin(StaysInSight):
     def send_to_screen(self, key: str) -> bool:
         """Chosen in the menu. What she is doing (sitting, sleeping, peeking) she ends first."""
         if self._move_locked:
-            self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能去别的屏幕喵~", duration_ms=4000)
+            self.show_critique("现在是「禁止移动」，先右键点「恢复移动」才能去别的屏幕喵~", duration_ms=4000)
             return False
         if self._air == "hover" and not self._is_sleeping_anim:
             return self.travel(key, asked=True)
@@ -382,8 +383,13 @@ class TravelMixin(StaysInSight):
         """No other screen goes on there: beside one she would peek out of nothing."""
         scrs = screens.now()
         here = self._here(scrs)
+        if side == "top":
+            x = self.x() + self.width() / 2
+            return not any(abs(o.center().x() - x) < 0.8 * o.width() and o.y() <= here.avail[1] + 4 and here.holds(o.center().x(), o.center().y())
+                           for o in [*self.company(), *self.neighbours()]) and screens.open_edge(scrs, here, "above", x)
         edge = here.avail[0] if side == "left" else here.avail[0] + here.avail[2]
-        if any(abs(o.center().x() - edge) < 1.5 * o.width() and here.holds(o.center().x(), o.center().y()) for o in self.company()):
+        if any(abs(o.center().x() - edge) < 1.5 * o.width() and here.holds(o.center().x(), o.center().y())
+               for o in [*self.company(), *self.neighbours()]):
             return False                            # another pet is there already
         return len(scrs) < 2 or screens.open_edge(scrs, here, side, self.y() + self.height() / 2)
 
@@ -412,7 +418,7 @@ class TravelMixin(StaysInSight):
     def _clear_of_others(self, x: int, y: int) -> int:
         """She does not go and stand where another pet is standing, but beside her."""
         mine = self._bubble_anchor()[1].translated(x - self.x(), y - self.y())
-        for o in self.company():
+        for o in [*self.company(), *self.neighbours()]:
             if mine.intersects(o) and abs(mine.center().x() - o.center().x()) < 0.45 * (mine.width() + o.width()):
                 aside = self.beside(o)
                 return x if aside is None else aside

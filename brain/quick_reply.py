@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 from typing import List, Tuple
 
+from lang import room
+
 MAX_REPLIES = 3
 MAX_LEN = 12
 _TAG = re.compile(r"[\[【]\s*REPLIES\s*[:：]?\s*([^\]】]*)[\]】]", re.IGNORECASE)
@@ -45,6 +47,6 @@ def parse_replies(text: str) -> Tuple[str, List[str]]:
         out = []
         for part in _SPLIT.split(m.group(1)):
             part = re.sub(r"\s+", " ", part).strip(_EDGE)
-            if part and len(part) <= MAX_LEN and part not in out:
+            if part and len(part) <= room(MAX_LEN) and part not in out:
                 out.append(part)
     return strip_replies(text), out[:MAX_REPLIES] if len(out) >= 2 else []

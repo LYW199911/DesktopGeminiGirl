@@ -1,6 +1,7 @@
 from PyQt6.QtWidgets import QWidget, QApplication
 from PyQt6.QtCore import Qt, QRect, QPoint, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor, QPen, QGuiApplication, QFont
+from lang import fonts, tr
 
 
 class RegionSelectorOverlay(QWidget):
@@ -44,20 +45,20 @@ class RegionSelectorOverlay(QWidget):
             painter.setPen(pen)
             painter.drawRect(sel)
 
-            painter.setFont(QFont("Microsoft YaHei", 10, QFont.Weight.Bold))
+            painter.setFont(QFont(fonts("Microsoft YaHei")[0], 10, QFont.Weight.Bold))
             painter.setPen(QColor("#ffffff"))
             painter.drawText(
                 sel.left(),
                 max(20, sel.top() - 8),
-                f"{sel.width()} x {sel.height()} (松开鼠标确认)"
+                tr("{width} x {height} (松开鼠标确认)", width=sel.width(), height=sel.height())
             )
         else:
-            painter.setFont(QFont("Microsoft YaHei", 14, QFont.Weight.Bold))
+            painter.setFont(QFont(fonts("Microsoft YaHei")[0], 14, QFont.Weight.Bold))
             painter.setPen(QColor("#ffffff"))
             painter.drawText(
                 self.rect(),
                 Qt.AlignmentFlag.AlignCenter,
-                "按住鼠标左键拖拽框选要让哈Gemi看到的屏幕区域（按 Esc 取消）"
+                tr("按住鼠标左键拖拽框选要让哈Gemi看到的屏幕区域（按 Esc 取消）")
             )
 
     def mousePressEvent(self, event):

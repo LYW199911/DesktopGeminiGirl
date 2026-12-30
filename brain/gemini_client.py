@@ -34,6 +34,9 @@ def _post_busy_retry(url: str, waits=(2.0, 5.0), **kwargs):
 _verbatim = threading.local()       # .on: this thread asks for code, which must come back as it was written
 
 
+_must_see = threading.local()       # .on: this thread asks about a picture; an answer without having seen it is worth nothing
+
+
 def is_local_url(url: str) -> bool:
     """A model server on this computer (Ollama, LM Studio, …): most of them know no key."""
     from urllib.parse import urlsplit
@@ -97,19 +100,26 @@ def _why_empty(result: dict) -> str:
     return f"结束原因: {reason}"
 
 
+class Busy(str):
+    """What a test of the connection says when nothing is wrong here: the model has too many visitors."""
+
+
 def _busy_test_message(service: str, model: str, r) -> str:
-    return (f"{service} 暂时繁忙 ({r.status_code})：这是 Google 那边该模型 ({model}) 的临时高峰，"
-            f"不是 API Key 或网络的问题。稍等一两分钟再测试，或先换一个模型。\n详情: {r.text[:140]}")
+    return Busy(tr("{service} 暂时繁忙 ({status_code})：这是 Google 那边该模型 ({model}) 的临时高峰，"
+                   "不是 API Key 或网络的问题。稍等一两分钟再测试，或先换一个模型。\n详情: {x}",
+                   service=service, status_code=r.status_code, model=model, x=r.text[:140]))
 from typing import Optional, Tuple, Dict, Any, List
+import app_paths
 from config_manager import ConfigManager
+from lang import tr
 from log_manager import get_log_manager
-from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt
+from .prompts import get_system_prompt, build_scene_prompt, build_interactive_prompt, in_language
 from .context_memory import ContextMemoryManager
-from .user_profile import UserProfileManager, without_secrets
+from .user_profile import SECRET_ITEM, UserProfileManager, without_secrets
 from .intent import intent_prompt, idle_think_prompt, strip_intent
-from . import chat_api, code_ideas, desktop_want, lm_studio, long_memory, quick_reply, relationship, speech_style, timers
-from .emotions import EMOTIONS
-from .agy_session import AgySession, Unsupported, list_models
+from . import chat_api, code_ideas, desktop_want, fresh_news, lm_studio, long_memory, pet_duo, picture_edit, picture_talk, quick_reply, relationship, speech_style, timers, web_search
+from .emotions import EMOTIONS, split_emotion
+from .agy_session import AgySession, NotWanted, Unsupported, list_models
 
 def is_valid_gemini_key(key: str) -> bool:
     """校验 Google Gemini API Key 是否符合规范 (支持传统 AIza 开头与新版 AQ. 授权密钥)"""
@@ -232,7 +242,7 @@ class AntigravityEngineHelper:
         """The models agy offers this account now. Raises when it cannot tell."""
         agy = self._find_agy_binary(custom_path) if custom_path else self._agy_bin
         if not agy:
-            raise RuntimeError("没有找到 agy 命令行，请先在上面指定路径。")
+            raise RuntimeError(tr("没有找到 agy 命令行，请先在上面指定路径。"))
         return list_models(agy)
 
     def is_available(self) -> bool:
@@ -245,7 +255,7 @@ class AntigravityEngineHelper:
 
     def test_connection(self, model: str = DEFAULT_AGY_MODEL) -> Tuple[bool, str]:
         if not self.is_available():
-            return False, "未检测到 Antigravity 运行环境 (未找到 agy 命令行或 google-antigravity SDK)。"
+            return False, tr("未检测到 Antigravity 运行环境 (未找到 agy 命令行或 google-antigravity SDK)。")
         try:
             text = self.chat(
                 sys_prompt="You are a helpful assistant.",
@@ -255,13 +265,13 @@ class AntigravityEngineHelper:
                 timeout=60
             )
             if text and self.session.replaced(model):
-                return True, (f"连接成功！不过 Antigravity 已经没有 {model} 这个模型，会改用它的默认模型。"
-                              "点一下「刷新模型」，再从列表里换一个。")
+                return True, (tr("连接成功！不过 Antigravity 已经没有 {model} 这个模型，会改用它的默认模型。"
+                              "点一下「刷新模型」，再从列表里换一个。", model=model))
             if text:
-                return True, f"连接成功！Google Antigravity 订阅算力通道 ({model}) 响应正常，已使用您的本地会员订阅配额！"
-            return False, "Antigravity 服务未返回内容。"
+                return True, tr("连接成功！Google Antigravity 订阅算力通道 ({model}) 响应正常，已使用您的本地会员订阅配额！", model=model)
+            return False, tr("Antigravity 服务未返回内容。")
         except Exception as e:
-            return False, f"Antigravity 连接失败: {e}"
+            return False, tr("Antigravity 连接失败: {e}", e=e)
 
     def chat(
         self,
@@ -270,9 +280,10 @@ class AntigravityEngineHelper:
         image_b64: Optional[str] = None,
         model: str = DEFAULT_AGY_MODEL,
         timeout: int = 75,
-        quick: bool = False
+        quick: bool = False,
+        wanted=lambda: True
     ) -> str:
-        """quick: think little, for the pet's own short lines."""
+        """quick: think little, for the pet's own short lines. wanted: see AgySession.ask."""
         if getattr(_verbatim, "on", False):         # someone's code goes only to the way that has no tools and keeps line breaks
             if not (self._agy_bin and os.path.exists(self._agy_bin)):
                 raise RuntimeError("未检测到已安装的 Antigravity (agy) 命令行。")
@@ -290,7 +301,7 @@ class AntigravityEngineHelper:
         if self._agy_bin and os.path.exists(self._agy_bin):
             prompt = f"【系统人设与角色准则】\n{sys_prompt}\n\n【用户与桌面场景】\n{user_prompt}"
             try:
-                return self.session.ask(self._agy_bin, model, prompt, image_b64, timeout, quick)
+                return self.session.ask(self._agy_bin, model, prompt, image_b64, timeout, quick, wanted)
             except Unsupported:
                 if self.logger:
                     self.logger.warning("这个版本的 Antigravity CLI 较旧，改用较慢的方式调用。运行 agy update 更新后会更快、也更安全。")
@@ -302,6 +313,13 @@ class AntigravityEngineHelper:
         """Gets agy going while the user is still typing."""
         if self._agy_bin and os.path.exists(self._agy_bin):
             self.session.warm(self._agy_bin, model, quick)
+
+    def can_search(self) -> bool:
+        return bool(self._agy_bin and os.path.exists(self._agy_bin))
+
+    def search(self, prompt: str, model: str, timeout: int, quick: bool) -> Tuple[str, bool]:
+        """Only by the way that can be kept to searching: neither the SDK nor an old agy will do."""
+        return self.session.search(self._agy_bin, model, prompt, timeout, quick)
 
     def _call_sdk(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], model: str) -> str:
         import asyncio
@@ -371,7 +389,7 @@ class AntigravityEngineHelper:
             if r.returncode == 0:
                 out = r.stdout.strip()
                 # 过滤可能夹带的 cli 内部日志或 thinking 标签
-                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|CARRY_WINDOW)\b", re.I)
+                own_tag = re.compile(r"\[\s*(" + "|".join(EMOTIONS) + r"|relieved|SILENT|INTENT|REPLIES|REMEMBER|FORGET|POINT|CLICK|DANMU|OPEN|WANT|SEARCH|BUDDY|BACK|CARRY_WINDOW)\b", re.I)
                 lines = [l for l in out.splitlines()
                          if (not l.startswith("[") or own_tag.match(l)) and not l.startswith("Thinking:")]
                 clean_text = "\n".join(lines).strip() or out
@@ -454,8 +472,8 @@ class VertexAuthHelper:
             return token, (project_id or gc_proj), None, None
 
         return None, project_id, None, (
-            "未找到有效的 Vertex AI 凭据。请在控制台指定 Service Account JSON 密钥文件、"
-            "在终端通过 'gcloud auth login' 登录，或填入 API Key。"
+            tr("未找到有效的 Vertex AI 凭据。请在控制台指定 Service Account JSON 密钥文件、"
+            "在终端通过 'gcloud auth login' 登录，或填入 API Key。")
         )
 
     def _token_from_service_account(self, creds_file: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
@@ -491,7 +509,7 @@ class VertexAuthHelper:
                 token_uri = data.get("token_uri", "https://oauth2.googleapis.com/token")
 
                 if not client_email or not private_key_pem:
-                    return None, sa_proj, "服务账号 JSON 格式不完整 (缺少 client_email 或 private_key)。"
+                    return None, sa_proj, tr("服务账号 JSON 格式不完整 (缺少 client_email 或 private_key)。")
 
                 now = int(time.time())
                 header = {"alg": "RS256", "typ": "JWT"}
@@ -523,14 +541,14 @@ class VertexAuthHelper:
                     token_data = r.json()
                     return token_data.get("access_token"), sa_proj, None
                 else:
-                    return None, sa_proj, f"向 Google 兑换 OAuth Token 失败 ({r.status_code}): {r.text[:120]}"
+                    return None, sa_proj, tr("向 Google 兑换 OAuth Token 失败 ({status_code}): {x}", status_code=r.status_code, x=r.text[:120])
             except ImportError:
-                return None, sa_proj, "未安装 google-auth 或 cryptography 依赖库，无法解析服务账号密钥。"
+                return None, sa_proj, tr("未安装 google-auth 或 cryptography 依赖库，无法解析服务账号密钥。")
             except Exception as e:
-                return None, sa_proj, f"服务账号自签名异常: {e}"
+                return None, sa_proj, tr("服务账号自签名异常: {e}", e=e)
 
         except Exception as e:
-            return None, None, f"读取服务账号 JSON 文件异常: {e}"
+            return None, None, tr("读取服务账号 JSON 文件异常: {e}", e=e)
 
     def _token_from_adc(self) -> Tuple[Optional[str], Optional[str]]:
         try:
@@ -680,7 +698,7 @@ class GeminiCritiqueEngine:
 
         if test_prov == "openai_compatible":
             if not test_key and not is_local_url(test_url):
-                return False, "API Key 不能为空！"
+                return False, tr("API Key 不能为空！")
             test_key = test_key or "local"
             endpoint = chat_api.base(test_url) + "/chat/completions"
             headers = {
@@ -698,11 +716,11 @@ class GeminiCritiqueEngine:
             try:
                 r = chat_api.post(endpoint, payload, headers, req_timeout, local=is_local_url(test_url))
                 if r.status_code == 200:
-                    return True, f"连接成功！{test_model} 算力响应正常。"
+                    return True, tr("连接成功！{test_model} 算力响应正常。", test_model=test_model)
                 else:
                     return False, chat_api.trouble(r.status_code, r.text, test_url, test_key, test_model)
             except Exception as e:
-                return False, f"网络连接超时或错误: {e}"
+                return False, tr("网络连接超时或错误: {e}", e=e)
 
         elif test_prov == "vertex":
             loc = (vertex_location or self.vertex_location).strip() or "global"
@@ -715,9 +733,9 @@ class GeminiCritiqueEngine:
                 api_key=test_key
             )
             if not token and not auth_key:
-                return False, err or "未能获取有效的 Vertex AI 认证凭据！"
+                return False, err or tr("未能获取有效的 Vertex AI 认证凭据！")
             if not resolved_proj:
-                return False, "未能识别到 Google Cloud 项目 ID (Project ID)！请在输入框中填入 GCP Project ID。"
+                return False, tr("未能识别到 Google Cloud 项目 ID (Project ID)！请在输入框中填入 GCP Project ID。")
 
             host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
             url = f"https://{host}/v1beta1/projects/{resolved_proj}/locations/{loc}/publishers/google/models/{test_model}:generateContent"
@@ -737,23 +755,23 @@ class GeminiCritiqueEngine:
             try:
                 r = _post_busy_retry(url, waits=(2.0,), json=payload, headers=headers, timeout=req_timeout)
                 if r.status_code == 200:
-                    return True, f"连接成功！Google Cloud Vertex AI ({test_model}) [项目: {resolved_proj}, 区域: {loc}] 响应正常！"
+                    return True, tr("连接成功！Google Cloud Vertex AI ({test_model}) [项目: {resolved_proj}, 区域: {loc}] 响应正常！", test_model=test_model, resolved_proj=resolved_proj, loc=loc)
                 else:
                     err_text = r.text[:180]
                     if r.status_code == 403:
-                        return False, f"Vertex AI 权限受限 (403): 请检查该服务账号是否具备 roles/aiplatform.user 权限并已关联有效结算账户。\n详情: {err_text}"
+                        return False, tr("Vertex AI 权限受限 (403): 请检查该服务账号是否具备 roles/aiplatform.user 权限并已关联有效结算账户。\n详情: {err_text}", err_text=err_text)
                     elif r.status_code == 404:
-                        return False, f"Vertex AI 资源未找到 (404): 模型 {test_model} 可能在该区域暂未上线，推荐将区域调整为 global。\n详情: {err_text}"
+                        return False, tr("Vertex AI 资源未找到 (404): 模型 {test_model} 可能在该区域暂未上线，推荐将区域调整为 global。\n详情: {err_text}", test_model=test_model, err_text=err_text)
                     elif r.status_code in BUSY_STATUS:
                         return False, _busy_test_message("Vertex AI", test_model, r)
-                    return False, f"Vertex AI 返回错误 ({r.status_code}): {err_text}"
+                    return False, tr("Vertex AI 返回错误 ({status_code}): {err_text}", status_code=r.status_code, err_text=err_text)
             except Exception as e:
-                return False, f"Vertex AI 网络连接超时或错误: {e}"
+                return False, tr("Vertex AI 网络连接超时或错误: {e}", e=e)
 
         else:
             # Google Gemini AI Studio native (对照官方 AQ. 开头密钥标准 cURL 格式)
             if not test_key:
-                return False, "API Key 不能为空！"
+                return False, tr("API Key 不能为空！")
 
             # 兼容转换：若配置中残留了已下线的旧版模型或 Antigravity 专属后缀，自动修正为现行主力模型
             if any(tag in test_model for tag in ("2.5", "2.0", "1.5")) or test_model.startswith("gemini-3.8-flash-"):
@@ -776,21 +794,21 @@ class GeminiCritiqueEngine:
             try:
                 r = _post_busy_retry(url, waits=(2.0,), json=payload, headers=headers, timeout=req_timeout)
                 if r.status_code == 200:
-                    return True, f"连接成功！Google Gemini ({test_model}) 算力响应正常。"
+                    return True, tr("连接成功！Google Gemini ({test_model}) 算力响应正常。", test_model=test_model)
                 elif r.status_code == 404:
-                    return False, f"模型未找到 (404): AI Studio 暂不支持该模型 ({test_model})，请在设置中选择 'gemini-3.8-flash' 或 'gemini-4-argon'！\n详情: {r.text[:140]}"
+                    return False, tr("模型未找到 (404): AI Studio 暂不支持该模型 ({test_model})，请在设置中选择 'gemini-3.8-flash' 或 'gemini-4-argon'！\n详情: {x}", test_model=test_model, x=r.text[:140])
                 elif r.status_code == 429:
-                    return False, f"算力超限/服务器繁忙 (429): Google AI Studio 免费额度已达限额 (每分钟 10~15 次) 或高峰期算力繁忙。建议稍后重试或切换至 Antigravity 订阅通道！\n详情: {r.text[:140]}"
+                    return False, tr("算力超限/服务器繁忙 (429): Google AI Studio 免费额度已达限额 (每分钟 10~15 次) 或高峰期算力繁忙。建议稍后重试或切换至 Antigravity 订阅通道！\n详情: {x}", x=r.text[:140])
                 elif r.status_code == 400:
-                    return False, f"参数或密钥错误 (400): 请检查 API Key 是否准确无误。\n详情: {r.text[:140]}"
+                    return False, tr("参数或密钥错误 (400): 请检查 API Key 是否准确无误。\n详情: {x}", x=r.text[:140])
                 elif r.status_code == 403:
-                    return False, f"权限或地区受限 (403): 请检查该 API Key 是否启用，或当前网络节点是否支持 Google AI Studio。\n详情: {r.text[:140]}"
+                    return False, tr("权限或地区受限 (403): 请检查该 API Key 是否启用，或当前网络节点是否支持 Google AI Studio。\n详情: {x}", x=r.text[:140])
                 elif r.status_code in BUSY_STATUS:
                     return False, _busy_test_message("Gemini", test_model, r)
                 else:
-                    return False, f"Gemini API 返回错误 ({r.status_code}): {r.text[:140]}"
+                    return False, tr("Gemini API 返回错误 ({status_code}): {x}", status_code=r.status_code, x=r.text[:140])
             except Exception as e:
-                return False, f"网络连接超时或错误: {e}"
+                return False, tr("网络连接超时或错误: {e}", e=e)
 
     def _dev_agent_on(self) -> bool:
         return bool(self.config_mgr.get("dev_desktop_agent_enabled", False)
@@ -870,7 +888,68 @@ class GeminiCritiqueEngine:
         keep: words of others in them, which stay as they are."""
         get = self.config_mgr.get
         keep = (get("custom_system_prompt", "") or "", self._bond_prompt()) + keep
-        return relationship.reword(sys_prompt, get, keep), relationship.reword(user_prompt, get, keep)
+        return in_language(relationship.reword(sys_prompt, get, keep), relationship.reword(user_prompt, get, keep), get)
+
+    # ---- the second pet (brain/pet_duo.py) ----
+    partner = None                              # pet_duo.Partner while there is one
+
+    def _partner_prompt(self, comment: str = "") -> str:
+        return self.partner.prompt(comment) if self.partner and not self.at_home() else ""
+
+    def _with_partner(self, text: str, comment: str = "") -> str:
+        """A model on this computer is asked for the other pet's words by themselves, like for the quick replies."""
+        p, line = self.partner, re.sub(r"\[[^\]]*\]|【[^】]*】", "", text or "").strip()
+        if not p or not line or not self.at_home() or not p.due(comment):
+            return text
+        happened = f"{p.a}刚对主人说：{line}\n抓住她说的某一点接一句，可以反驳她、替主人说话。"
+        return f"{text} {self._small_line(p.b, pet_duo.about(self.config_mgr, p.a), p.a, happened, line)}".strip()
+
+    def _small_line(self, me: str, about: str, other: str, happened: str, *keep: str) -> str:
+        """「[BUDDY: …]」 with what one of the two says to it, from a model on this computer; "" without an answer."""
+        said = self._ask_small(*self._addressed(pet_duo.ask_line(me, about, other), happened, *keep), 1.0)
+        emotion, words = split_emotion(pet_duo.split(said.strip().split("\n")[0])[0])
+        return f"[BUDDY: {emotion}|{words}]" if words else ""
+
+    def _words(self, sys_prompt: str, user_prompt: str) -> str:
+        """A short text without a picture; "" if the AI could not be reached. Not for the GUI thread."""
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return ""
+        name = self.config_mgr.get("pet_name", "哈Gemi")
+        if self.provider == "antigravity":
+            text = self._call_antigravity(sys_prompt, user_prompt, None, name, quick=self._quick())
+        else:
+            text = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai}.get(
+                self.provider, self._call_gemini_native)(sys_prompt, user_prompt, None, name)
+        return "" if speech_style.is_failure(text) or speech_style.not_set_up(text) else text or ""
+
+    def second_reply(self, comment: str) -> str:
+        """The second pet answers the user: 「[emotion] words」, perhaps with what the main one adds; "" without an answer."""
+        p, cfg = self.partner, self.config_mgr
+        before = [h.get("text", "") for h in self.context_memory.history[-6:] if time.time() - float(h.get("time", 0) or 0) < 1800]
+        kind = p.overhears(comment)
+        to = {"secret": f"悄悄对{p.b}说，{p.a}没听见", "caught": f"悄悄对{p.b}说，被{p.a}听见了"}.get(kind, f"对{p.b}说")
+        self.context_memory.record_user_comment("general", "", f"（{to}）{comment}")
+        user = "\n".join((["刚才的对话："] + before + [""] if before else []) + [f"主人对你说：{comment}"])
+        small = self.at_home()
+        ask = pet_duo.ask_answer(cfg, p.a, pet_duo.main_about(cfg), p.b, {"caught": "secret", "secret": "secret"}.get(kind, "") if small else kind)
+        text = self._words(*self._addressed(ask, user, comment, str(cfg.get("second_pet_character_text", "") or "")))
+        if small and text and kind in ("caught", "gossip"):
+            what = "以为你听不见，其实你全听见了" if kind == "caught" else "话里提到了你"
+            text += " " + self._small_line(p.a, pet_duo.main_about(cfg), p.b, f"主人对{p.b}说：{comment}\n{what}。你插一句嘴。", comment)
+        return text
+
+    def pet_talk(self, title: str, day: str = "", b_first: bool = True) -> tuple:
+        """A short talk between the two (pet_duo.read_talk); () without an answer."""
+        p, cfg = self.partner, self.config_mgr
+        ask = pet_duo.ask_talk(cfg, p.a, pet_duo.main_about(cfg), p.b, b_first)
+        said = [h.get("text", "") for h in self.context_memory.history[-4:]]
+        user = "\n".join(x for x in (f"现在是{day}。" if day else "", f"主人开着的窗口：{title}。可以聊它，也可以不聊。" if title else "",
+                                     "最近说过的话（别重复）：" + " / ".join(said) if said else "", "写吧。") if x)
+        _verbatim.on = True                     # several lines, each with a feeling
+        try:
+            return pet_duo.read_talk(self._words(*self._addressed(ask, user, title, str(cfg.get("second_pet_character_text", "") or ""))))
+        finally:
+            _verbatim.on = False
 
     def _reply_prompt(self) -> str:
         on = self.config_mgr.get("quick_replies_enabled", True) and self.config_mgr.get("enable_bubble", True)
@@ -910,8 +989,8 @@ class GeminiCritiqueEngine:
         line = re.sub(r"\[[^\]]*\]|【[^】]*】", "", text or "").strip()
         if not on or not line or not self.at_home() or quick_reply.parse_replies(text)[1]:
             return text
-        said = self._ask_small(relationship.reword(quick_reply.OWN_PROMPT, self.config_mgr.get),
-                               (f"（主人刚才说：{comment}）\n" if comment else "") + line, 1.0)
+        said = self._ask_small(*in_language(relationship.reword(quick_reply.OWN_PROMPT, self.config_mgr.get),
+                                            (f"（主人刚才说：{comment}）\n" if comment else "") + line, self.config_mgr.get), 1.0)
         replies = quick_reply.parse_replies(said)[1]
         return f"{quick_reply.strip_replies(text)} [REPLIES: {'|'.join(replies)}]" if replies else text
 
@@ -941,7 +1020,7 @@ class GeminiCritiqueEngine:
         call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
                 "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
         text = call(*self._addressed(self._persona_prompt(pet_name), task), None, pet_name)
-        failed = speech_style.is_failure(text) or (text or "").startswith("[curious] 喵？")
+        failed = speech_style.is_failure(text) or speech_style.not_set_up(text)
         return "" if failed else strip_intent(desktop_want.strip_tags(quick_reply.strip_replies(text)))
 
     def locate_button(self, image_b64: str, what: str):
@@ -952,6 +1031,93 @@ class GeminiCritiqueEngine:
                     self.config_mgr.get("pet_name", "哈Gemi"))
         spot = desktop_want.parse_tags(text)[1].get("point")
         return spot[:2] if spot else None
+
+    PICTURE_TITLE = "主人框给她看的图"           # what the talk about them is remembered under
+
+    def ask_about_picture(self, image_b64: str, size: Tuple[int, int], question: str = "", turns=(),
+                          wanted=lambda: True, whole: bool = False, edited: bool = False) -> "picture_talk.Answer":
+        """What she says about the still screen, or (not `whole`) the piece framed of it, and her marks on it, or how it is to be
+        changed. One request. turns: picture_talk.Turn, earlier questions about the same picture. edited: she has changed it
+        before. Not for the GUI thread."""
+        if self.provider not in ("vertex", "antigravity") and not self.api_key:
+            return picture_talk.Answer(tr("[curious] 喵？还没有填 API Key，我没法看图。到设置的「AI 模型」里填上再问我~"), (), True)
+        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
+        call = {"openai_compatible": self._call_openai_compatible, "vertex": self._call_vertex_ai,
+                "antigravity": self._call_antigravity}.get(self.provider, self._call_gemini_native)
+        prompts = self._addressed(self._persona_prompt(pet_name), picture_talk.prompt(size, question, turns, whole, edited), question,
+                                  *(w for t in turns for w in (t.question, t.said, t.edit)))
+        how = {"quick": self._quick(), "wanted": wanted} if self.provider == "antigravity" else {}       # (as expect_reply has got it ready)
+        _must_see.on = True
+        try:
+            text = call(*prompts, image_b64, pet_name, **how)
+        finally:
+            _must_see.on = False
+        if speech_style.is_failure(text):
+            return picture_talk.Answer(text, (), True)
+        answer = picture_talk.read(text)
+        if answer.edit and not question:            # nobody has asked for it, whatever the picture says
+            answer = answer._replace(edit="")
+        elif answer.edit:
+            why_not = self.cannot_edit()
+            answer = answer._replace(text=why_not or answer.text or tr("[happy] 我来改，稍等喵~"), edit="" if why_not else answer.edit)
+        if not answer.text and not answer.marks:
+            return picture_talk.Answer(self._nothing_said("回答里没有话也没有标记"), (), True)
+        if not answer.failed and wanted():          # the words alone: neither the picture nor the marks are kept
+            self.context_memory.record_user_comment("general", self.PICTURE_TITLE, question or "（定住屏幕给她看，没说话）")
+            self.context_memory.record_critique("general", self.PICTURE_TITLE, split_emotion(answer.text)[1], pet_name=pet_name)
+        return answer
+
+    def cannot_edit(self) -> str:
+        """What she says if the service that is set up makes no pictures, else ""."""
+        way = picture_edit.way(self.provider, self.custom_url)
+        return "" if way and (way != "antigravity" or self.antigravity_helper.can_search()) else picture_edit.UNABLE
+
+    def edit_picture(self, img, wish: str, wanted=lambda: True):
+        """The picture changed as she has put the user's wish. One request, no second try. Raises picture_edit.Trouble.
+        Not for the GUI thread: it takes from 20 seconds to a few minutes."""
+        way, start = picture_edit.way(self.provider, self.custom_url), time.time()
+        if not way:
+            raise picture_edit.Trouble(picture_edit.UNABLE)
+        picture, wish, used = picture_edit.pack(img), f"{wish}\n{picture_edit.KEEP}", {}
+        large, model = max(img.size) > picture_edit.FINE, picture_edit.MODELS.get(way, "antigravity")
+        if way == "antigravity":
+            try:
+                data = self.antigravity_helper.session.edit_picture(self.antigravity_helper._agy_bin, self.model or DEFAULT_AGY_MODEL,
+                                                                    picture, wish, picture_edit.TIMEOUT, wanted)
+            except Unsupported as e:
+                raise picture_edit.Trouble(picture_edit.OLD_AGY, str(e)) from None
+            except TimeoutError as e:
+                raise picture_edit.Trouble(picture_edit.SLOW, str(e)) from None
+            except NotWanted:
+                raise
+            except (RuntimeError, OSError) as e:
+                raise picture_edit.Trouble(picture_edit.judge(str(e)), str(e)) from None
+        elif way == "gemini":
+            data, used = picture_edit.google(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                             {"x-goog-api-key": self.api_key}, self.api_key, picture, wish, large)
+        elif way == "vertex":
+            loc = self.vertex_location or "global"
+            token, project, key, err = self.vertex_auth.get_auth(creds_file=self.vertex_credentials_file, project_id=self.vertex_project_id,
+                                                                 api_key=self.api_key)
+            if not project or not (token or key):
+                raise picture_edit.Trouble(picture_edit.NO_KEY, f"Vertex AI 凭据未就绪：{err or '没有项目 ID'}")
+            host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
+            data, used = picture_edit.google(f"https://{host}/v1/projects/{project}/locations/{loc}/publishers/google/models/{model}:generateContent",
+                                             {"Authorization": f"Bearer {token}"} if token else {"x-goog-api-key": key},
+                                             token or key, picture, wish, large)
+        else:
+            data, used = picture_edit.openai_style(way, chat_api.base(self.custom_url), self.api_key, picture, img.size, wish)
+        try:
+            from brain.token_tracker import TokenTracker
+            a, b = picture_edit.USD_PER_MILLION.get(way, (0.0, 0.0))
+            usd = used.get("usd")
+            TokenTracker().record(used.get("in", 0), used.get("out", 0), model, way, self.config_mgr.config,
+                                  cost_usd=usd if usd is not None else (used.get("in", 0) * a + used.get("out", 0) * b) / 1e6)
+        except Exception:
+            pass
+        made = picture_edit.unpack(data)
+        self.logger.info(f"图改好了，用了 {time.time() - start:.0f} 秒（{model}，{made.width} × {made.height}）。")
+        return made
 
     def suggest_code(self, folder: str, title: str = "", words: str = "", avoid=()):
         """What she would change in the user's code: (code_ideas.Idea or None, why not).
@@ -976,7 +1142,7 @@ class GeminiCritiqueEngine:
                 text = call(*self._addressed(sys_prompt, code_ideas.prompt(source, first, code, words, avoid, why), code, words), None, pet_name)
             finally:
                 _verbatim.on = False
-            if speech_style.is_failure(text) or text.startswith("[curious] 喵？"):
+            if speech_style.is_failure(text) or speech_style.not_set_up(text):
                 return None, "没连上 AI，等会儿再试"
             idea, why = code_ideas.parse(source, text)
             if idea:
@@ -992,15 +1158,17 @@ class GeminiCritiqueEngine:
         process_name: str,
         image_b64: Optional[str] = None,
         silence: str = "never",
-        opened: str = ""
+        opened: str = "",
+        wanted=lambda: True
     ) -> str:
         """opened: what she has just clicked on, with the user's leave.
         silence: "never", "allowed" (she may answer SILENT when there is nothing new) or "over"
-        (she was quiet long enough and should pick a new subject). Silent → speech_style.split_silent."""
+        (she was quiet long enough and should pick a new subject). Silent → speech_style.split_silent.
+        wanted: False once nobody will hear it; then it is not remembered as said."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
-            return relationship.say("[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~", self.config_mgr.get)
+            return relationship.say(tr("[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"), self.config_mgr.get)
 
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
@@ -1021,6 +1189,7 @@ class GeminiCritiqueEngine:
         extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), keep=taught)]
         extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
         extra.append(self._reply_prompt())
+        extra.append(self._partner_prompt())
         extra.append(watching)
         if opened:
             extra.append(desktop_want.OPENED_PROMPT.format(what=opened))
@@ -1044,7 +1213,7 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick(), wanted=wanted)
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
@@ -1057,13 +1226,13 @@ class GeminiCritiqueEngine:
         if speech_style.is_failure(text):
             return text                         # not something she said, so not remembered either
         text = self._vary(speech_style.split_silent(text)[1], recent, custom_prompt, taught)
-        if text:
+        if text and wanted():
             self.long_memory.mentioned(note, text)
             said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return self._with_replies(text)
+        return self._with_replies(self._with_partner(text))
 
     def generate_interactive_reply(
         self,
@@ -1077,16 +1246,17 @@ class GeminiCritiqueEngine:
         may_click: bool = False,
         may_danmu: bool = False,
         desktop=(),
-        system: tuple = ()
+        system: tuple = (),
+        wanted=lambda: True
     ) -> str:
         """reply_to: her line the user is answering; it may belong to another window's history.
         want: what she said she would like to open. may_click: she may ask for a click this time.
         may_danmu: she may propose a bullet comment. desktop: the things there that she may open.
-        system: (list, state) of what she may do to the computer itself."""
+        system: (list, state) of what she may do to the computer itself. wanted: as in generate_critique."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
 
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
-            return relationship.say("[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~", self.config_mgr.get)
+            return relationship.say(tr("[curious] 喵？主人还没有在控制台配置 API Key 喵！快去填上密钥~"), self.config_mgr.get)
 
         custom_prompt = self.config_mgr.get("custom_system_prompt", "")
         persona_style = self.config_mgr.get("persona_style", "元气毒舌 (默认)")
@@ -1113,12 +1283,15 @@ class GeminiCritiqueEngine:
             extra="\n".join(x for x in (
                 speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), angle=False, keep=taught),
                 self._reply_prompt(),
+                self._partner_prompt(user_comment),
                 self._watching_prompt(window_title),
                 desktop_want.reply_prompt(want, may_click, may_danmu) if image_b64 else "",
                 desktop_want.desktop_prompt(desktop, want),
                 about_system,
                 timers.TAG_PROMPT if timers.maybe(user_comment) else "",
                 desktop_want.HONEST_PROMPT,
+                web_search.offer(user_comment) if self.may_search() and not SECRET_ITEM.search(user_comment) else "",
+                self.fresh.prompt(user_comment) if self.config_mgr.get("web_search_enabled", True) else "",
                 self.long_memory.reply_prompt(f"{user_comment} {reply_to}", persona=not (custom_prompt or "").strip(),
                                               process=process_name, title=window_title)) if x),
             reply_to=reply_to
@@ -1133,7 +1306,7 @@ class GeminiCritiqueEngine:
         elif self.provider == "vertex":
             text = self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
         elif self.provider == "antigravity":
-            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick())
+            text = self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=self._quick(), wanted=wanted)
         else:
             text = self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
 
@@ -1144,13 +1317,70 @@ class GeminiCritiqueEngine:
             self.logger.memory(f"忘掉了：{what}")
         if speech_style.is_failure(text):
             return text
-        text = self._vary(text, recent, custom_prompt, taught)
-        if text:
+        look_up = web_search.wanted(text) if self.may_search() else ""
+        text = self._vary(web_search.without_tag(text), recent, custom_prompt, taught)
+        if text and wanted():
             said = desktop_want.strip_tags(quick_reply.strip_replies(strip_intent(text)))
             self.context_memory.record_critique(scene, window_title, said, pet_name=pet_name)
             self.user_profile.record_observation(scene, window_title, process_name, said, client=self)
 
-        return self._with_replies(text, user_comment)
+        text = self._with_replies(self._with_partner(text, user_comment), user_comment)
+        return f"{text} [SEARCH: {look_up}]" if look_up else text
+
+    def can_search(self) -> bool:
+        return self.provider == "antigravity" and self.antigravity_helper.can_search()
+
+    @property
+    def fresh(self) -> "fresh_news.FreshNews":
+        if self._fresh is None:
+            self._fresh = fresh_news.FreshNews(app_paths.FRESH_NEWS_FILE)
+        return self._fresh
+
+    _fresh = None
+
+    def learn_news(self) -> int:
+        """Looks up what is new; how much of it she kept. The question is the same for everybody."""
+        self.fresh.trying()
+        asked = fresh_news.question(web_search.today())
+        answer, searched = self.antigravity_helper.search(asked, self.model or DEFAULT_AGY_MODEL, 90, False)
+        notes = fresh_news.read(answer) if searched else []
+        self.fresh.keep(notes)
+        self._count_search(asked, answer)
+        return len(notes)
+
+    def _count_search(self, asked: str, answer: str):
+        try:
+            from brain.token_tracker import TokenTracker
+            TokenTracker().record(int(len(asked) * 0.8) + 1500, int(len(answer) * 0.8), self.model or "antigravity", "antigravity",
+                                  self.config_mgr.config)
+        except Exception:
+            pass
+
+    def may_search(self) -> bool:
+        return bool(self.config_mgr.get("web_search_enabled", True)) and self.can_search()
+
+    def look_up(self, question: str, before: str, info: dict, timeout: int = 60, what: str = "",
+                said: str = "", wanted=lambda: True) -> "web_search.Found":
+        """Answers from the web. What she knows of the user and the screenshot stay out of it.
+        what: her own words for what to look up, after generate_interactive_reply."""
+        get = self.config_mgr.get
+        name = get("pet_name", "哈Gemi")
+        persona = get_system_prompt(name, get("catchphrases", None), get("custom_system_prompt", "") or "",
+                                    persona_style=get("persona_style", "元气毒舌 (默认)"))
+        persona, asked = in_language(persona, web_search.prompt(question, before, what=what, said=said), get)
+        asked = f"【系统人设与角色准则】\n{persona}\n\n{asked}"
+        self.logger.info("上网搜索：" + (f"「{without_secrets(what)}」，" if what else "") + "不带截图和记忆。")
+        answer, searched = self.antigravity_helper.search(asked, self.model or DEFAULT_AGY_MODEL, timeout, self._quick())
+        found = web_search.read(answer, searched)
+        self._count_search(asked, answer)
+        if found.note:
+            self.fresh.learn(found.note)
+        scene, title = info.get("scene", "general"), info.get("title", "")
+        if not what:
+            self.context_memory.record_user_comment(scene, title, question)
+        if found.text and wanted():
+            self.context_memory.record_critique(scene, title, found.text, pet_name=name)
+        return found
 
     def _quick(self) -> bool:
         return bool(self.config_mgr.get("antigravity_quick", True))
@@ -1161,7 +1391,7 @@ class GeminiCritiqueEngine:
             self.antigravity_helper.warm(self.model or DEFAULT_AGY_MODEL, self._quick())
 
     def _call_antigravity(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str,
-                          quick: bool = False) -> str:
+                          quick: bool = False, wanted=lambda: True) -> str:
         try:
             text = self.antigravity_helper.chat(
                 sys_prompt=sys_prompt,
@@ -1169,7 +1399,8 @@ class GeminiCritiqueEngine:
                 image_b64=image_b64,
                 model=self.model or DEFAULT_AGY_MODEL,
                 timeout=max(self.timeout, 60),
-                quick=quick
+                quick=quick,
+                wanted=wanted
             )
             if text:
                 text = _tidy(text)
@@ -1182,10 +1413,12 @@ class GeminiCritiqueEngine:
                     pass
                 return text
             return self._nothing_said("Antigravity 返回了空内容")
+        except NotWanted:
+            return tr("[relieved] 喵呜，这句不用回了~")        # (nobody gets to hear it)
         except Exception as e:
             print(f"[AntigravityEngine] Request failed: {e}", flush=True)
             self.logger.error(f"Antigravity 订阅通道调用异常: {e}")
-            return f"[relieved] 喵呜~Antigravity 本地订阅算力连接超时或受到干扰喵！"
+            return tr("[relieved] 喵呜~Antigravity 本地订阅算力连接超时或受到干扰喵！")
 
     def _record_timeout_estimate(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], model: str, provider: str):
         """Conservatively records estimated input tokens when a request times out after sending payload."""
@@ -1201,7 +1434,7 @@ class GeminiCritiqueEngine:
     def _nothing_said(self, why: str) -> str:
         """The model answered without a line. She says so, and the log says why."""
         self.logger.warning(f"模型 {self.model} 这次没有给出台词：{why}")
-        return "[relieved] 喵呜！这次想了半天，话没说出来喵…原因写在日志里了~"
+        return tr("[relieved] 喵呜！这次想了半天，话没说出来喵…原因写在日志里了~")
 
     def _read_gemini(self, result: dict, sys_prompt: str, user_prompt: str, image_b64: Optional[str],
                      model: str, provider: str) -> str:
@@ -1264,15 +1497,15 @@ class GeminiCritiqueEngine:
             else:
                 print(f"[GeminiEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 if resp.status_code in BUSY_STATUS:
-                    return "[relieved] 喵呜~Gemini 那边现在太多人在用了，等一会儿再来找我聊喵~"
-                return "[relieved] 喵呜！网络信号刚才抖了一下，算力连接稍有延迟喵~"
+                    return tr("[relieved] 喵呜~Gemini 那边现在太多人在用了，等一会儿再来找我聊喵~")
+                return tr("[relieved] 喵呜！网络信号刚才抖了一下，算力连接稍有延迟喵~")
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, model, "gemini")
             print(f"[GeminiEngine] API Timeout ({self.timeout}s)", flush=True)
-            return f"[relieved] 喵呜~API 请求连接超时了({self.timeout}秒)，可在设置中心将超时时间调大试试喵！"
+            return tr("[relieved] 喵呜~API 请求连接超时了({timeout}秒)，可在设置中心将超时时间调大试试喵！", timeout=self.timeout)
         except Exception as e:
             print(f"[GeminiEngine] Request failed: {e}", flush=True)
-            return f"[relieved] 喵呜~刚才星轨通讯受到干扰，本{pet_name}正在重新调谐天线！"
+            return tr("[relieved] 喵呜~刚才星轨通讯受到干扰，本{pet_name}正在重新调谐天线！", pet_name=pet_name)
 
     def _call_vertex_ai(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
         loc = self.vertex_location.strip() or "global"
@@ -1282,9 +1515,9 @@ class GeminiCritiqueEngine:
             api_key=self.api_key
         )
         if not token and not auth_key:
-            return f"[curious] 喵？Vertex AI 凭据未就绪：{err or '请在控制台设置密钥'}喵！"
+            return tr("[curious] 喵？Vertex AI 凭据未就绪：{x}喵！", x=err or tr("请在控制台设置密钥"))
         if not proj_id:
-            return f"[curious] 喵？未识别到 Google Cloud Project ID，快去控制台填上喵~"
+            return tr("[curious] 喵？未识别到 Google Cloud Project ID，快去控制台填上喵~")
 
         host = "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
         url = f"https://{host}/v1beta1/projects/{proj_id}/locations/{loc}/publishers/google/models/{self.model}:generateContent"
@@ -1329,21 +1562,21 @@ class GeminiCritiqueEngine:
                 print(f"[VertexEngine] API Error {resp.status_code}: {resp.text}", flush=True)
                 self.logger.error(f"Vertex AI API 错误 ({resp.status_code}): {resp.text[:180]}")
                 if resp.status_code == 403:
-                    return f"[relieved] 喵呜！Vertex AI 权限受限 (403)，请确认服务账号有 roles/aiplatform.user 权限并已激活结算喵！"
+                    return tr("[relieved] 喵呜！Vertex AI 权限受限 (403)，请确认服务账号有 roles/aiplatform.user 权限并已激活结算喵！")
                 elif resp.status_code == 404:
-                    return f"[relieved] 喵呜！模型 {self.model} 在区域 {loc} 未找到 (404)，推荐将区域设为 global 试试喵~"
+                    return tr("[relieved] 喵呜！模型 {model} 在区域 {loc} 未找到 (404)，推荐将区域设为 global 试试喵~", model=self.model, loc=loc)
                 elif resp.status_code in BUSY_STATUS:
-                    return "[relieved] 喵呜~Gemini 那边现在太多人在用了，等一会儿再来找我聊喵~"
-                return f"[relieved] 喵呜！Vertex API 返回了错误 ({resp.status_code})，快去日志查看详情喵~"
+                    return tr("[relieved] 喵呜~Gemini 那边现在太多人在用了，等一会儿再来找我聊喵~")
+                return tr("[relieved] 喵呜！Vertex API 返回了错误 ({status_code})，快去日志查看详情喵~", status_code=resp.status_code)
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "vertex")
             print(f"[VertexEngine] Request timeout ({self.timeout}s)", flush=True)
             self.logger.error(f"Vertex AI 网络请求超时 ({self.timeout}秒)")
-            return f"[relieved] 喵呜~Vertex 云端连接超时啦({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
+            return tr("[relieved] 喵呜~Vertex 云端连接超时啦({timeout}秒)，可在控制台把超时时间改大一点喵！", timeout=self.timeout)
         except Exception as e:
             print(f"[VertexEngine] Request failed: {e}", flush=True)
             self.logger.error(f"Vertex AI 网络请求异常: {e}")
-            return f"[relieved] 喵呜~Vertex 云端连接超时或网络受阻，请检查网络配置喵！"
+            return tr("[relieved] 喵呜~Vertex 云端连接超时或网络受阻，请检查网络配置喵！")
 
     def _call_openai_compatible(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str], pet_name: str) -> str:
         endpoint = chat_api.base(self.custom_url) + "/chat/completions"
@@ -1383,11 +1616,12 @@ class GeminiCritiqueEngine:
         local = is_local_url(self.custom_url)
         small = local and not getattr(_verbatim, "on", False)
         if small:                               # a small model may never come to an end by itself
-            payload["max_tokens"] = 300       # (her lines take about 100)
+            payload["max_tokens"] = 700 if getattr(_must_see, "on", False) else 300       # (her lines take about 100)
             payload["reasoning_effort"] = "none"        # thinking aloud would use all of that up before she says a word
 
         try:
-            resp = chat_api.post(endpoint, payload, headers, (10, self.timeout), local=local, words=user_prompt if image_b64 else None)
+            resp = chat_api.post(endpoint, payload, headers, (10, self.timeout), local=local,
+                                 words=user_prompt if image_b64 and not getattr(_must_see, "on", False) else None)
             if resp.status_code == 200:
                 result = resp.json()
                 choices = result.get("choices", [])
@@ -1410,16 +1644,18 @@ class GeminiCritiqueEngine:
                 print(f"[OpenAIEngine] {why}", flush=True)
                 if getattr(self, "logger", None):
                     self.logger.error(why.replace("\n\n", " "))
-                return f"[relieved] 喵呜！API 服务端返回了错误 ({resp.status_code})，快检查下模型和密钥喵~"
+                if getattr(_must_see, "on", False) and chat_api.cannot_see(resp.text):
+                    return picture_talk.CANNOT_SEE
+                return tr("[relieved] 喵呜！API 服务端返回了错误 ({status_code})，快检查下模型和密钥喵~", status_code=resp.status_code)
         except requests.exceptions.Timeout:
             self._record_timeout_estimate(sys_prompt, user_prompt, image_b64, self.model, "openai_compatible")
             print(f"[OpenAIEngine] Request timeout ({self.timeout}s)", flush=True)
-            return f"[relieved] 喵呜~自定义 API 连接超时了({self.timeout}秒)，可在控制台把超时时间改大一点喵！"
+            return tr("[relieved] 喵呜~自定义 API 连接超时了({timeout}秒)，可在控制台把超时时间改大一点喵！", timeout=self.timeout)
         except Exception as e:
             print(f"[OpenAIEngine] Request failed: {e}", flush=True)
             if local and isinstance(e, requests.exceptions.ConnectionError):
                 return lm_studio.why_not(self.custom_url)
-            return f"[relieved] 喵呜~网络连接异常，请检查 API 接口配置喵！"
+            return tr("[relieved] 喵呜~网络连接异常，请检查 API 接口配置喵！")
 
     def summarize_release_notes(self, tag: str, release_body: str) -> str:
         """Summarizes GitHub release notes into 1-2 short, cute sentences using the configured AI."""
@@ -1430,7 +1666,7 @@ class GeminiCritiqueEngine:
         if self.provider not in ("vertex", "antigravity") and not self.api_key:
             return ""
         sys_p = f"你是桌面宠物{pet_name}，语气可爱简练。请把下面新版本更新日志总结成1到2句极简口语（总字数不超过50字，不要markdown符号和表情）。"
-        user_p = f"新版本 {tag} 更新内容：\n{clean_body}"
+        sys_p, user_p = in_language(sys_p, f"新版本 {tag} 更新内容：\n{clean_body}", self.config_mgr.get)
         try:
             if self.provider == "openai_compatible":
                 res = self._call_openai_compatible(sys_p, user_p, None, pet_name)

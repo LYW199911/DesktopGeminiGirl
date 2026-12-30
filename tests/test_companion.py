@@ -248,7 +248,7 @@ class Agents(Base):
 
     def test_what_it_is_about_is_only_in_the_bubble(self):
         text = "进度：3 步都做完了\n要你做：回答「推送吗？」"
-        c = self.watched(agent_watch_words=True)
+        c = self.watched()
         self.owner.speaker.speak_async, self.owner.speaker.enabled = mock.Mock(), True
         self.info.update({"process": "a.exe", "scene": "work"})
         c.agents.news.side_effect = [[aw.News(aw.DONE, "Codex", 20, self.now, text)]] + [[]] * 999      # short, but it waits for an answer

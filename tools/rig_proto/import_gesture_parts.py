@@ -262,7 +262,7 @@ def flood(seed, allowed):
     while stack:
         y, x = stack.pop()
         for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
-            if 0 <= ny < H and 0 <= nx < W and al[ny, nx] and not cur[ny, nx]:
+            if 0 <= ny < al.shape[0] and 0 <= nx < al.shape[1] and al[ny, nx] and not cur[ny, nx]:
                 cur[ny, nx] = True
                 stack.append((ny, nx))
     return cur

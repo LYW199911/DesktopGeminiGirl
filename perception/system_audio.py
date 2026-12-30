@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from typing import Callable, Optional
+from lang import tr
 
 IS_WIN = sys.platform == "win32"
 RATE = 16000
@@ -193,13 +194,13 @@ class SystemAudio:
     def start(self, wait: float = 7) -> bool:
         """False (and `error`) when the sound of this computer cannot be heard."""
         if not IS_WIN:
-            self.error = "只有 Windows 能听到电脑正在播放的声音"
+            self.error = tr("只有 Windows 能听到电脑正在播放的声音")
             return False
         self._thread = threading.Thread(target=self._run, name="system-audio", daemon=True)
         self._thread.start()
         self._started.wait(wait)
         if not self._started.is_set():
-            self.error = self.error or "Windows 的声音服务没有回应"
+            self.error = self.error or tr("Windows 的声音服务没有回应")
             self._stop.set()
         return not self.error
 
@@ -225,7 +226,7 @@ class SystemAudio:
                     print(f"[SystemAudio] {e}", flush=True)
                     fails = 1 if time.monotonic() - since > 10 else fails + 1
                     if not self._started.is_set() or fails > 5:
-                        self.error = "听不到电脑正在播放的声音（Windows 不允许或没有播放设备）"
+                        self.error = tr("听不到电脑正在播放的声音（Windows 不允许或没有播放设备）")
                         return
                     self._stop.wait(1)
         finally:

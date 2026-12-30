@@ -2,6 +2,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
+from perception.other_pets import is_other_pet
 from perception.window_tracker import (
     CURRENT_PID,
     SELF_PROCESS_NAMES,
@@ -118,7 +119,7 @@ def _occluder_rect(h: int):
                                                 ctypes.byref(r), ctypes.sizeof(r)) == 0
         if not got and not _user32.GetWindowRect(h, ctypes.byref(r)):
             return None
-        if r.right - r.left < 2 or r.bottom - r.top < 2:
+        if r.right - r.left < 2 or r.bottom - r.top < 2 or is_other_pet(h):
             return None
         return (r.left, r.top, r.right, r.bottom)
     except Exception:
@@ -203,7 +204,7 @@ def list_interactable_windows(screen_geom=None, limit: int = 8) -> List[Dict[str
             if _kernel32.QueryFullProcessImageNameW(h_proc, 0, pbuf, ctypes.byref(psize)):
                 proc_name = os.path.basename(pbuf.value).lower()
             _kernel32.CloseHandle(h_proc)
-        if proc_name in SELF_PROCESS_NAMES:
+        if proc_name in SELF_PROCESS_NAMES or is_other_pet(int(hwnd)):
             return True
 
         rect = get_window_rect(hwnd)
@@ -276,6 +277,40 @@ def get_window_frame_rect(hwnd: int) -> Optional[Dict[str, int]]:
     except Exception:
         pass
     return rect
+
+
+def is_cloaked(hwnd: int) -> bool:
+    """On another virtual desktop, or a hidden store app: it counts as visible, but nobody sees it."""
+    if not IS_WIN or _dwmapi is None:
+        return False
+    v = wintypes.DWORD(0)
+    try:
+        return _dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), _DWMWA_CLOAKED, ctypes.byref(v), ctypes.sizeof(v)) == 0 and v.value != 0
+    except Exception:
+        return False
+
+
+def covered_share(hwnd: int, points) -> float:
+    """Share of these screen points (physical px, just inside `hwnd`) that lie under other visible windows, this app's own aside."""
+    if not IS_WIN or not _user32 or not points:
+        return 0.0
+    left = set(points)
+
+    def _cb(h, _lparam):
+        h = int(h or 0)
+        if h == int(hwnd):
+            return False                       # everything after this is underneath it
+        occ = _occluder_rect(h)
+        if occ is not None:
+            l, t, r, b = occ
+            left.difference_update([p for p in left if l <= p[0] < r and t <= p[1] < b])
+        return bool(left)
+
+    try:
+        _user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(_cb), 0)
+    except Exception:
+        return 0.0
+    return 1.0 - len(left) / len(set(points))
 
 
 def edge_is_uncovered(hwnd: int, x0: int, x1: int, y: int) -> bool:
@@ -378,7 +413,7 @@ def get_interactable_window(screen_geom=None) -> Optional[Dict[str, Any]]:
 
     hwnd = int(info.get("hwnd") or 0)
     if IS_WIN and hwnd:
-        if not is_window_movable_win32(hwnd):
+        if not is_window_movable_win32(hwnd) or is_other_pet(hwnd):
             return None
     elif screen_geom is not None:
         # Cross-platform maximized heuristic
@@ -409,12 +444,15 @@ def find_window_snap_target(
     screen_h: int,
     win_info: Optional[Dict[str, Any]],
     scale_factor: float = 0.65,
+    feet: Optional[float] = None,
 ) -> Optional[Tuple[str, int, int, Dict[str, Any]]]:
     """
     Detect if (pet_x, pet_y) is near an interactable window's top edge (perch)
     or left/right side edge (window peek).
     Returns (kind, snap_x, snap_y, win_info) where kind is
     'top_perch', 'peek_win_left', or 'peek_win_right'.
+    win_info may have the "frame" one can see besides its "rect" (see get_window_frame_rect): she hides behind that.
+    feet: px from the top of the pet to the soles (default: just above the lower end of the picture).
     """
     if not win_info or not win_info.get("rect"):
         return None
@@ -426,18 +464,20 @@ def find_window_snap_target(
 
     pet_cx = pet_x + pet_w // 2
     pet_cy = pet_y + pet_h // 2
-    foot_overlap = int(round(12 * scale_factor))
-    pet_foot_y = pet_y + pet_h - foot_overlap
+    foot_y = int(round(pet_h - 12 * scale_factor if feet is None else feet))
+    pet_foot_y = pet_y + foot_y
 
     # 1. Top titlebar perch: pet feet near win_top and horizontally over the window
     min_perch_y = screen_top - int(round(10 * scale_factor))
     if abs(pet_foot_y - wt) <= 36 and (wl - 20) <= pet_cx <= (wr + 20):
-        snap_y = wt - pet_h + foot_overlap
+        snap_y = wt - foot_y
         if snap_y >= min_perch_y:
             snap_x = max(screen_left, min(screen_left + screen_w - pet_w, pet_x))
             return ("top_perch", snap_x, snap_y, win_info)
 
     # 2. Left/right window edge peek: vertically overlapping window and body near side edge
+    frame = win_info.get("frame") or r
+    wl, wr = frame["left"], frame["left"] + frame["width"]
     body_pad = int(round(200 * scale_factor))
     if (wt - 20) <= pet_cy <= (wb + 10):
         # Left edge of window -> peek leftward out from wl

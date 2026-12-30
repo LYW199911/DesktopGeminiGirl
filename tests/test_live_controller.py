@@ -544,14 +544,15 @@ class Hooks(unittest.TestCase):
 
     def controller(self, running=True):
         c = mock.Mock()
-        c._is_sleeping = c._is_analyzing = c._voice_recording = c._voice_transcribing = c._auto_task = False
+        c._is_sleeping = c._is_analyzing = c._voice_recording = c._voice_transcribing = False
         c._danmu_said_yes.return_value = c._answered_about_code.return_value = False
         c._dispatch_dev_tags.side_effect = lambda text: (text, False)
         c.speaker.enabled, c.auto_mode, c.pet_mode, c._last_line, c._analyze_seq = True, True, "dynamic", ("", 0), 0
         c.config_mgr.get.side_effect = lambda k, d=None: {"ai_idle_think_enabled": True}.get(k, cm.DEFAULT_CONFIG.get(k, d))
         c.live.running = running
         c.companion.reply.return_value = c.companion.order.return_value = c.companion.quiet.return_value = False
-        c._game_hwnd = 0
+        c._game_hwnd, c.web, c.hands = 0, None, None
+        c.picture.takes_reply.return_value = c.picture.asking.return_value = False
         return c
 
     def test_the_usual_comments_pause(self):

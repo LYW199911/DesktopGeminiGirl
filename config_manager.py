@@ -20,6 +20,7 @@ MAC_LAUNCH_AGENT = os.path.expanduser("~/Library/LaunchAgents/com.lyw.hagemi.pli
 CYBER_WHALE_CONFIG = os.path.expanduser("~/.gemini/cyber-whale/ai_config.json")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
+    "language": "zh",                  # what she shows, says and hears: a key of lang.LANGUAGES
     "pet_mode": "dynamic",  # "dynamic" or "static"
     "api_provider": "gemini",  # "gemini", "vertex", "antigravity", or "openai_compatible"
     "api_key": "",
@@ -29,7 +30,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "vertex_credentials_file": "",
     "model": "gemini-3.8-flash",
     "antigravity_cli_path": "",
+    "web_search_enabled": True,        # looks questions up on the web (Antigravity only); sends the question, no screenshot
     "antigravity_quick": True,         # think little before her own short lines
+    "cache_autoclear": False,          # delete agy's old talks and screenshots while she has nothing to do
     "tencent_secret_id": "",
     "tencent_secret_key": "",
     "asr_provider": "tencent",
@@ -37,6 +40,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "lm_studio_autoload": False,       # LM Studio's server and her model at the start of the pet
     "asr_language": "zh",              # "zh": Chinese only, in simplified characters; "auto": whatever is spoken
     "voice_hotkey": "Ctrl+F1",
+    "picture_hotkey": "Ctrl+Alt+S",       # ui/ask_picture.py: hold the screen still and ask about it; "": none
     "capture_mode": "primary",
     "custom_capture_rect": [],
     "wandering_enabled": False,
@@ -44,11 +48,17 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "jetpack_fly_enabled": False,
     "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she stands there
     "roam_screens": False,            # with several screens: now and then she visits another one by herself
-    "second_pet_enabled": False,      # ui/second_pet.py: another pet beside her, with local lines only
+    "second_pet_enabled": False,      # ui/second_pet.py: another pet beside her
     "second_pet_name": "小Gemi",
     "second_pet_look": "rig",         # "rig": the drawn character in second_pet_palette; "picture": second_pet_picture
     "second_pet_palette": {"hair": "#ff9ec4", "eye_R": "#ff7ab8", "eye_L": "#ff7ab8", "clothes": "#b03050"},
     "second_pet_picture": "",         # a file in the folder second_pet
+    "second_pet_size": 100,           # % of the main pet
+    "second_pet_character": "sunny",  # brain/pet_duo.py CHARACTERS; "custom": second_pet_character_text
+    "second_pet_character_text": "",
+    "second_pet_talk": "some",        # brain/pet_duo.py TALK: how often she joins in; "local": without the AI
+    "neighbour_enabled": True,        # ui/neighbour.py: she greets the desktop pets of other programs
+    "neighbour_program": "",          # which program is one ("mypet", without .exe); "": those known by name
     "move_locked": False,             # 右键「禁止移动」：漫步和飞行都已取消勾选，并且原地不动
     "move_restore": None,             # 上次开着的 [漫步, 飞行]，右键「恢复移动」时还原
     "dev_desktop_agent_enabled": False,
@@ -76,6 +86,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "enable_bubble": True,
     "quick_replies_enabled": True,     # a few answers to click under her line
     "enable_pet_sprite": True,
+    "touch_reactions_enabled": True,   # ui/touch.py: clicked or stroked somewhere she reacts, and says something now and then
     "tts_engine": "edge_tts",
     "tts_voice": "zh-CN-XiaoyiNeural",
     "tts_rate": "+10%",
@@ -139,8 +150,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "remind_quiet_from": "23:00",      # nothing but bedtime until remind_quiet_to; "": no quiet hours
     "remind_quiet_to": "08:00",
     "remind_intro_shown": False,       # her first reminder said where to switch them off
-    "agent_watch_enabled": False,      # perception/agent_watch.py: works along with Claude Code / Codex / Antigravity, says when they are done
-    "agent_watch_words": False,        # also what it asks and how far it has got, in the bubble only
+    "agent_watch_enabled": False,      # perception/agent_watch.py: works along with Claude Code / Codex / Antigravity, says when they are done, and in the bubble what it is about
     "music_sway_enabled": False,       # perception/music_beat.py: sways with the music the computer plays (Windows)
     "weekly_notice": True,             # on Mondays she says that last week's summary is ready (only while recording)
     "weekly_announced": "",            # the Monday she last said so

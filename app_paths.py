@@ -62,6 +62,7 @@ else:
     TOKEN_USAGE_DIR = os.path.join(USER_DATA_DIR, "token_usage")
 
 TIMERS_FILE = os.path.join(USER_DATA_DIR, "timers.json")      # brain/timers.py
+FRESH_NEWS_FILE = os.path.join(USER_DATA_DIR, "fresh_news.json")      # brain/fresh_news.py
 
 ICON_PATH = os.path.join(ASSETS_DIR, "app_icon.ico")
 if IS_MAC:

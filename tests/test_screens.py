@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.test_gravity import Reader
 from ui import screens
 from ui.screens import Scr
 
@@ -110,6 +111,14 @@ class FullScreen(unittest.TestCase):
         self.assertEqual(pick([((2560, 0, 4480, 1080), True), film], [one, two]), set())
         self.assertEqual(pick([film, ((0, 0, 2560, 1440), False)], [one, two]), {0, 1})
 
+    def test_a_game_left_with_the_desktop_key_has_the_taskbar_over_it(self):
+        from perception.full_screen import under_a_bar
+        game = (0, 0, 2560, 1440)
+        self.assertTrue(under_a_bar(game, [(0, 1392, 2560, 1440)]))
+        self.assertFalse(under_a_bar(game, []))                                                # it is in front of the taskbar
+        self.assertFalse(under_a_bar(game, [(0, 1438, 2560, 1486)]))                           # a taskbar that hides by itself
+        self.assertFalse(under_a_bar(game, [(2560, 1032, 4480, 1080)]))                        # that of the other screen
+
 
 try:
     from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -150,6 +159,8 @@ class Clock:
 
 @unittest.skipIf(QApplication is None, "needs PyQt6")
 class OnScreens(unittest.TestCase):
+    reader = Reader()
+
     def pet(self, kind="dynamic", **cfg):
         from config_manager import ConfigManager
         import ui.bubble_place as bp
@@ -165,7 +176,7 @@ class OnScreens(unittest.TestCase):
                 "dynamic_idle_style": "live2d_rt", "pet_pos_x": None, "pet_pos_y": None, "target_height": 240}
         for p in (mock.patch.object(ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),
                   mock.patch.object(ConfigManager, "load", lambda s: s.config), mock.patch.object(bp, "windows_on", lambda s: []),
-                  mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock),
+                  mock.patch.object(dpw, "_reader", self.reader), mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock),
                   mock.patch.object(pt, "time", self.clock), mock.patch.object(screens, "full_screen_keys", lambda scrs: set())):
             p.start()
             self.addCleanup(p.stop)
@@ -251,6 +262,11 @@ class OnScreens(unittest.TestCase):
     def test_everywhere_with_the_webp_drawings(self):
         self.go_everywhere(walk_enabled=True, jetpack_fly_enabled=True, dynamic_idle_style="classic")
 
+    def test_everywhere_while_the_drawings_are_still_read(self):
+        self.reader = Reader(later=45)              # (3/4 s; also in the middle of a leap)
+        for fly in (False, True):
+            self.go_everywhere(walk_enabled=not fly, jetpack_fly_enabled=fly, dynamic_idle_style="classic")
+
     def test_anti_gravity_arrives_as_high_as_she_was(self):
         p = self.pet(gravity_mode="anti", jetpack_fly_enabled=True)
         self.put(p, "A", dy=300)
@@ -310,6 +326,20 @@ class OnScreens(unittest.TestCase):
         self.drop(p, 3300, 500)
         self.assertEqual((self.on(p), p._aloft()), ("B", True))
 
+    def test_thrown_she_stays_on_the_screen_she_was_let_go_on(self):
+        p = self.pet()
+        for x, y, name in ((2000, 400, "A"), (2700, 500, "B"), (-300, 100, "C"), (900, -300, "Up")):
+            for v in ((3000, -2000), (-3000, -2000), (4000, 0), (0, 3000)):
+                with self.subTest(at=name, v=v):
+                    self.put(p, name)
+                    p.move(x - p.width() // 2, y - p.height() // 2)
+                    here = self.on(p)
+                    p._drag_v = v
+                    p._let_go()
+                    n = self.steps(p, 400, lambda: p._air is None, lambda: self.assertEqual(self.on(p), here))
+                    self.assertLess(n, 400)
+                    self.assertEqual(p.y(), p._ground_y())
+
     def test_the_second_pet_comes_over_from_another_screen(self):
         from ui.second_pet import SecondPet
         main = self.pet(walk_enabled=True)
@@ -331,6 +361,31 @@ class OnScreens(unittest.TestCase):
         apart = abs(p.x() + p.width() / 2 - main.x() - main.width() / 2) / p.body()
         self.assertTrue(1.0 < apart < 1.7, apart)
         self.assertEqual((p.y(), p.config_mgr._main.get("pet_pos_x")), (p._ground_y(), None))
+
+    def test_hiding_and_coming_out_on_any_screen_without_a_jump(self):
+        p = self.pet()
+        for name, side in (("C", "left"), ("B", "right"), ("A", "right"), ("Up", "left")):
+            for left in (False, True):
+                with self.subTest(screen=name, side=side, facing_left=left):
+                    g = next(s for s in screens.now() if s.name == name).avail
+                    w = p.width()
+                    self.put(p, name, -w // 2 + 60 if side == "left" else g[2] - w // 2 - 60, 40 if name == "A" else 0)
+                    p._facing_left = left
+                    self.steps(p, 30)
+                    seen = [p.x() + w / 2]
+
+                    def look():
+                        seen.append(p.x() + p.width() / 2 + p._body_off() + p._slide_now())
+                    p.enter_peek_mode(side)
+                    look()
+                    self.steps(p, 400, lambda: p.current_action_key == "peek", look)
+                    p._exit_peek_mode()
+                    look()
+                    self.steps(p, 400, lambda: p.current_action_key == "idle", look)
+                    self.steps(p, 30, each=look)
+                    self.assertLess(max(abs(b - a) for a, b in zip(seen, seen[1:])), 8)
+                    self.assertAlmostEqual(seen[-1], p.x() + p.width() / 2, delta=0.5)
+                    self.assertEqual(self.on(p), name)
 
     def test_no_hiding_between_two_screens(self):
         p = self.pet()

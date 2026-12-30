@@ -13,6 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brain import pet_chat as pc
 from brain.pet_chat import Seen, Together
+from tests.test_gravity import Reader
 
 try:
     from PyQt6.QtCore import QEvent, QObject, QPointF, Qt, pyqtSignal
@@ -198,6 +199,7 @@ class Both(unittest.TestCase):
             return []
         for p in (mock.patch.object(cm.ConfigManager, "save", save), mock.patch.object(cm.ConfigManager, "load", lambda s: s.config),
                   mock.patch.object(bp, "windows_on", lambda s: []), mock.patch.object(dpw, "time", self.clock),
+                  mock.patch.object(dpw, "_reader", Reader()),
                   mock.patch.object(pg, "time", self.clock), mock.patch.object(pt, "time", self.clock),
                   mock.patch.object(sp, "time", self.clock), mock.patch.object(sp, "PICTURES", tmp.name),
                   mock.patch.object(sp, "last_input_idle_seconds", lambda: 1.0),
@@ -551,6 +553,7 @@ class Settings(unittest.TestCase):
 
     def test_what_is_loaded_is_saved(self):
         for values in ({}, {"second_pet_enabled": True, "second_pet_name": "小白", "second_pet_look": "picture", "second_pet_picture": "x.png"},
+                       {"second_pet_character": "custom", "second_pet_character_text": "老学究", "second_pet_talk": "rare", "second_pet_size": 70},
                        {"second_pet_palette": {"hair": "#123456"}}, {"second_pet_palette": {}}, {"second_pet_name": ""}):
             card, before = self.card(**values)
             self.assertEqual(card.values(), before)
@@ -558,12 +561,17 @@ class Settings(unittest.TestCase):
 
     def test_only_what_matters_is_shown(self):
         card, _ = self.card()
-        rows = card.rows_on + [card.row_color, card.row_picture]
+        rows = [card.row_color, card.row_picture, card.row_about]
+        self.assertTrue(all(r.isHidden() for r in card.rows_on))
         self.assertTrue(all(r.isHidden() for r in rows))
         card.chk_on.setChecked(True)
-        self.assertEqual([r.isHidden() for r in rows], [False, False, False, True])
+        self.assertFalse(any(r.isHidden() for r in card.rows_on))
+        self.assertEqual([r.isHidden() for r in rows], [False, True, True])
+        card.combo_character.setCurrentIndex(card.combo_character.findData("custom"))
+        self.assertFalse(card.row_about.isHidden())
+        card.combo_character.setCurrentIndex(0)
         card.combo_look.setCurrentIndex(1)
-        self.assertEqual([r.isHidden() for r in rows], [False, False, True, False])
+        self.assertEqual([r.isHidden() for r in rows], [True, False, True])
 
     def test_a_picture_is_copied_small_and_without_its_white(self):
         from ui.second_pet_settings import take_picture

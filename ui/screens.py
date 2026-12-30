@@ -10,10 +10,13 @@ import sys
 from collections import deque
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+from lang import tr
+from ui.ground import ground, level
+
 TOUCH = 8               # physical px between two edges that still count as touching (sizes are rounded)
 STEP = 16               # floors this close (logical px): she just walks on
 LEAP = 260              # up to this far up or down she jumps
-SIDES = {"left": "左边", "right": "右边", "above": "上面", "below": "下面"}
+SIDES = {"left": "左边的屏幕", "right": "右边的屏幕", "above": "上面的屏幕", "below": "下面的屏幕"}
 
 
 class Scr(NamedTuple):
@@ -45,8 +48,8 @@ class Scr(NamedTuple):
 
     @property
     def floor(self) -> float:
-        """Physical y of the ground: the top of the taskbar."""
-        return self.phys(0, self.avail[1] + self.avail[3])[1]
+        """Physical y of the ground: the top of the taskbar, or lower while a film covers that (ui/ground.py)."""
+        return self.phys(0, level(ground.lows(), *self.full[:2], self.avail[1] + self.avail[3]))[1]
 
     def holds(self, x: float, y: float) -> bool:
         l, t, w, h = self.full
@@ -137,7 +140,10 @@ def side_of(a: Scr, b: Scr) -> Optional[str]:
 
 def open_edge(scrs: Sequence[Scr], here: Scr, side: str, y: float) -> bool:
     """Nothing but the end of the desktop on this side (left, right) at the height y (Qt's coordinates):
-    she can hide behind it."""
+    she can hide behind it. side = "above": y is an x."""
+    if side == "above":
+        x = here.phys(y, 0)[0]
+        return not any(side_of(here, s) == side and s.box[0] <= x < s.box[2] for s in scrs)
     level = here.phys(0, y)[1]
     return not any(side_of(here, s) == side and s.box[1] <= level < s.box[3] for s in scrs)
 
@@ -217,16 +223,16 @@ def titles(scrs: Sequence[Scr], here: Scr) -> List[Tuple[str, str]]:
         side = side_of(here, s) or (("right" if dx > 0 else "left") if abs(dx) >= abs(dy) else ("below" if dy > 0 else "above"))
         seen[side] = seen.get(side, 0) + 1
         out.append([s.key, side, seen[side], s.main])
-    return [(key, SIDES[side] + "的屏幕" + (f" {n}" if seen[side] > 1 else "") + ("（主屏幕）" if main else ""))
+    return [(key, tr(SIDES[side]) + (f" {n}" if seen[side] > 1 else "") + (tr("（主屏幕）") if main else ""))
             for key, side, n, main in out]
 
 
 # ---------------------------------------------------------------- in full-screen use
-def full_screen_keys(scrs: Sequence[Scr]) -> set:
-    """The screens where a film, a game or a slide show fills everything."""
+def full_screen_keys(scrs: Sequence[Scr], unsure=None) -> set:
+    """The screens where a film, a game or a slide show fills everything. unsure: the answer if that cannot be told."""
     from perception.full_screen import covered
     try:
         return {scrs[i].key for i in covered([s.box for s in scrs])}
     except Exception as e:                              # better alone than in front of a film
         print(f"[screens] cannot tell what is in full screen: {e}")
-        return {s.key for s in scrs}
+        return {s.key for s in scrs} if unsure is None else set(unsure)

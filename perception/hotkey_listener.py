@@ -1,6 +1,8 @@
 import sys
 from typing import Callable, Optional, Dict, Tuple, List
 
+from perception.system_hotkey import SystemHotkey
+
 if sys.platform != "darwin":
     from pynput import keyboard
 else:
@@ -90,7 +92,11 @@ class GlobalHotkeyManager:
         on_switch_outfit: Optional[Callable[[], None]] = None,
         on_toggle_voice_input: Optional[Callable[[], None]] = None,
         voice_hotkey: str = "Ctrl+F1",
+        on_ask_picture: Optional[Callable[[], None]] = None,
+        picture_hotkey: str = "",
+        on_refused: Optional[Callable[[str], None]] = None,
     ):
+        """picture_hotkey: "" for none. on_refused: it is taken, by another program or a shortcut of ours."""
         self.on_trigger_critique = on_trigger_critique
         self.on_toggle_mute = on_toggle_mute
         self.on_switch_outfit = on_switch_outfit
@@ -98,6 +104,9 @@ class GlobalHotkeyManager:
         self.voice_hotkey = voice_hotkey or "Ctrl+F1"
         self._listener = None
         self._macos_monitors: List[object] = []
+        self.on_ask_picture, self.picture_hotkey = on_ask_picture, picture_hotkey
+        self.on_refused = on_refused or (lambda key: None)
+        self._picture_key = SystemHotkey(self._handle_picture)
 
     def _start_macos_native(self, hotkeys: Dict[str, Callable[[], None]]) -> bool:
         """
@@ -173,6 +182,8 @@ class GlobalHotkeyManager:
             if sys.platform == 'darwin' and '<ctrl>' in voice_hk:
                 hotkeys[voice_hk.replace('<ctrl>', '<cmd>')] = self._handle_voice_input
 
+        self._start_picture_key(hotkeys)
+
         if sys.platform == 'darwin':
             if self._start_macos_native(hotkeys):
                 print(f"[Hotkey] Registered native macOS NSEvent monitor: {voice_hk} (Voice Input), <ctrl>/<cmd>+<f9> (Critique), <f10> (Mute), <f11> (Switch Outfit)")
@@ -188,6 +199,24 @@ class GlobalHotkeyManager:
         except Exception as e:
             print(f"[Hotkey] Warning: Could not start global hotkey listener: {e}")
 
+    def _start_picture_key(self, others: Dict[str, Callable[[], None]]):
+        key = self.picture_hotkey
+        if not key or not self.on_ask_picture:
+            return
+        mine = normalize_hotkey_to_pynput(key)
+        if set(mine.split("+")) in [set(k.split("+")) for k in others]:
+            self.on_refused(key)
+        elif sys.platform == "win32":
+            if not self._picture_key.start(key):
+                self.on_refused(key)
+        else:
+            others[mine] = self._handle_picture
+
+    def update_picture_hotkey(self, new_hotkey: str):
+        if new_hotkey != self.picture_hotkey:
+            self.picture_hotkey = new_hotkey
+            self.start()
+
     def update_voice_hotkey(self, new_hotkey: str):
         new_val = (new_hotkey or "Ctrl+F1").strip()
         if normalize_hotkey_to_pynput(new_val) != normalize_hotkey_to_pynput(self.voice_hotkey):
@@ -197,6 +226,7 @@ class GlobalHotkeyManager:
             self.voice_hotkey = new_val
 
     def stop(self):
+        self._picture_key.stop()
         if self._macos_monitors:
             try:
                 import AppKit
@@ -211,6 +241,9 @@ class GlobalHotkeyManager:
             except Exception:
                 pass
             self._listener = None
+
+    def _handle_picture(self):
+        self.on_ask_picture()
 
     def _handle_critique(self):
         print("[Hotkey] Critique hotkey pressed -> Instant Critique triggered!")

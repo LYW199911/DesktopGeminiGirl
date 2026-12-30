@@ -7,26 +7,31 @@ import random
 import json
 import gc
 import ctypes
+from concurrent.futures import ThreadPoolExecutor
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
 from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, QPointF, pyqtSignal
-from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QTransform, QAction
+from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QPixmap, QTransform, QAction
 
 from app_paths import ASSETS_DIR
 from brain.emotions import known
 from config_manager import ConfigManager
-from ui import companion
+from lang import later, room, styled, tr
+from ui import pet_menu
 from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.face_capture import FaceCapture
-from ui.hidpi import FramePack
+from ui.hidpi import FramePack, read_sheet
 from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
-from ui.pet_gravity import GravityMixin, JET_KEYS, MODE_TITLES
+from ui.touch import Touch, by_height
+from ui.window_side import WindowSideMixin
+from ui.pet_gravity import GravityMixin, JET_KEYS
 from ui.pet_travel import TravelMixin
 from ui.screens import nearest, now, of, saved_screen, spot, window_box, windows_here
 
 DYNAMIC_ACTIONS_DIR = os.path.join(ASSETS_DIR, "dynamic_actions")
+_reader = ThreadPoolExecutor(2, "frames")        # reads the frame packs, most of a second each
 
 ACTION_DEFS = {
     "idle": {"file": "待机呼吸休闲", "loop": True, "title": "待机呼吸"},
@@ -55,38 +60,32 @@ ACTION_DEFS = {
     "sit_loop": {"file": "待机呼吸休闲", "loop": True, "title": "抱腿坐着"},
     "sit_exit": {"file": "待机呼吸休闲", "loop": False, "title": "站起来"},
     # Gestures with drawn arms: real-time rig only as well
-    "wave": {"file": "待机呼吸休闲", "loop": False, "title": "挥挥手"},
-    "hips": {"file": "待机呼吸休闲", "loop": False, "title": "得意叉腰"},
-    "heart": {"file": "待机呼吸休闲", "loop": False, "title": "比心"},
-    "shy": {"file": "待机呼吸休闲", "loop": False, "title": "害羞捂脸"},
-    "point": {"file": "待机呼吸休闲", "loop": False, "title": "指给你看"},
-    "rps": {"file": "待机呼吸休闲", "loop": False, "title": "石头剪刀布"},
-    "poke": {"file": "待机呼吸休闲", "loop": False, "title": "戳戳你"},
-    "hide": {"file": "待机呼吸休闲", "loop": False, "title": "捂眼偷看"},
-    "rub_eye": {"file": "待机呼吸休闲", "loop": False, "title": "揉眼睛"},
-    "sneeze": {"file": "待机呼吸休闲", "loop": False, "title": "打喷嚏"},
-    "cry": {"file": "待机呼吸休闲", "loop": False, "title": "哭哭"},
-    "sign": {"file": "待机呼吸休闲", "loop": False, "title": "举牌子"},
-    "flag": {"file": "待机呼吸休闲", "loop": False, "title": "挥小旗"},
-    "game": {"file": "待机呼吸休闲", "loop": False, "title": "打游戏"},
-    "read": {"file": "待机呼吸休闲", "loop": False, "title": "看书"},
-    "inspect": {"file": "待机呼吸休闲", "loop": False, "title": "放大镜"},
-    "popcorn": {"file": "待机呼吸休闲", "loop": False, "title": "吃爆米花"},
-    "fish": {"file": "待机呼吸休闲", "loop": False, "title": "吃小鱼干"},
-    "tea": {"file": "待机呼吸休闲", "loop": False, "title": "喝热可可"},
+    "wave": {"file": "待机呼吸休闲", "loop": False, "title": later("挥挥手")},
+    "hips": {"file": "待机呼吸休闲", "loop": False, "title": later("得意叉腰")},
+    "heart": {"file": "待机呼吸休闲", "loop": False, "title": later("比心")},
+    "shy": {"file": "待机呼吸休闲", "loop": False, "title": later("害羞捂脸")},
+    "point": {"file": "待机呼吸休闲", "loop": False, "title": later("指给你看")},
+    "rps": {"file": "待机呼吸休闲", "loop": False, "title": later("石头剪刀布")},
+    "poke": {"file": "待机呼吸休闲", "loop": False, "title": later("戳戳你")},
+    "hide": {"file": "待机呼吸休闲", "loop": False, "title": later("捂眼偷看")},
+    "rub_eye": {"file": "待机呼吸休闲", "loop": False, "title": later("揉眼睛")},
+    "sneeze": {"file": "待机呼吸休闲", "loop": False, "title": later("打喷嚏")},
+    "cry": {"file": "待机呼吸休闲", "loop": False, "title": later("哭哭")},
+    "sign": {"file": "待机呼吸休闲", "loop": False, "title": later("举牌子")},
+    "flag": {"file": "待机呼吸休闲", "loop": False, "title": later("挥小旗")},
+    "game": {"file": "待机呼吸休闲", "loop": False, "title": later("打游戏")},
+    "read": {"file": "待机呼吸休闲", "loop": False, "title": later("看书")},
+    "inspect": {"file": "待机呼吸休闲", "loop": False, "title": later("放大镜")},
+    "popcorn": {"file": "待机呼吸休闲", "loop": False, "title": later("吃爆米花")},
+    "fish": {"file": "待机呼吸休闲", "loop": False, "title": later("吃小鱼干")},
+    "tea": {"file": "待机呼吸休闲", "loop": False, "title": later("喝热可可")},
 }
 
-# 待机动画风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
-# live2d_rt 实时绘制分件模型（ui/live2d_rig.py），预渲染的 live2d 包只用来定尺寸并在加载失败时兜底。
+# 立绘风格（config: dynamic_idle_style）。原版文件始终保留，切回 classic 即恢复。
+# live2d_rt 实时绘制分件模型（ui/live2d_rig.py），预渲染的 _live2d 包只用来定尺寸并在加载失败时兜底。
 IDLE_STYLE_FILES = {
     "classic": "待机呼吸休闲",
-    "live2d": "待机呼吸休闲_live2d",
     "live2d_rt": "待机呼吸休闲_live2d",
-}
-IDLE_STYLE_TITLES = {
-    "classic": "原版动态立绘",
-    "live2d": "Live2D 待机（预渲染）",
-    "live2d_rt": "Live2D 实时（实验性）",
 }
 
 # Real-time rig placement: rig canvas px -> logical frame px, matching the pre-rendered packs
@@ -110,6 +109,14 @@ HEADWEAR_TITLES = {"": "不戴", "headphones": "猫耳耳机", "nightcap": "星�
 # Ways to sit on the floor (HagemiRig.sit_style) and how often she picks each by herself
 FLOOR_SITS = {"floor": 0.4, "floor_laptop": 0.35, "floor_hug": 0.25}
 JET_SPEED = 3.4              # px per tick she flies at
+WALK_SPEED = {"ninja_run": 4.6, "walk": 1.5, "walk_slow": 0.55}     # px per tick
+WALK_START, WALK_STOP = 22, 18          # ticks from standing to full speed, and back
+HAND_SEC = 0.06              # the speed of the mouse is that over this time
+SWING, SWING_AT = 18.0, 900.0           # degrees she trails at most, dragged at about this speed (px/s)
+FADE_SEC = 0.25              # from the live drawing to a frame pack (curled-up sleep, coding) and back
+SLIDE_SEC, SLIDE_SPEED = 0.3, 700.0     # a step of her picture is spread over this long, a wide one over longer (px/s)
+# How far beside the middle of the frame the frame packs show her body: first, held and last pose of peeking
+PACK_PEEK_X = {"peek_enter": 200.0, "peek": 250.0, "peek_exit": 212.0}
 RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek", "peek_exit",
                "walk", "walk_slow", "ninja_run", "sleep_enter", "sleep_loop", "sleep_wake",
                "push_start", "push_loop", "push_end", "sit_enter", "sit_loop", "sit_exit",
@@ -118,6 +125,8 @@ RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek",
 
 def resolve_idle_style(raw) -> str:
     style = str(raw or "classic").strip().lower()
+    if style == "live2d":           # the pre-rendered idle was a choice of its own until 1.8.1
+        return "live2d_rt"
     return style if style in IDLE_STYLE_FILES else "classic"
 
 class FloatingParticle:
@@ -143,14 +152,41 @@ class FloatingParticle:
         self.alpha -= 5.5
         return self.alpha > 0
 
-class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
+    _drawn = {}         # (character, colour, size, screen scale) -> picture; writing an emoji takes over 2 ms
+
+    def paint(self, painter):
+        scale = painter.device().devicePixelRatioF() or 1.0
+        key = (self.char, self.color.rgb(), int(self.size), scale)
+        pic = self._drawn.get(key)
+        side = int(self.size) * 3               # the character stands in the middle of it, with room to spare
+        if pic is None:
+            pic = QPixmap(math.ceil(side * scale), math.ceil(side * scale))
+            pic.setDevicePixelRatio(scale)
+            pic.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pic)
+            p.setRenderHints(painter.renderHints())
+            p.setFont(QFont("Segoe UI Emoji", int(self.size)))
+            p.setPen(self.color)
+            p.drawText(side // 4, side * 2 // 3, self.char)
+            p.end()
+            if len(self._drawn) > 400:
+                self._drawn.clear()
+            self._drawn[key] = pic
+        painter.setOpacity(max(0.0, min(1.0, self.alpha / 255.0)))
+        painter.drawPixmap(int(self.x) - side // 4, int(self.y) - side * 2 // 3, pic)
+        painter.setOpacity(1.0)
+
+class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, TravelMixin, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
+    ask_picture = pyqtSignal()
+    see_picture = pyqtSignal()
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
     toggle_step_back = pyqtSignal()
     toggle_click_through = pyqtSignal()
+    toggle_voice_only = pyqtSignal()
     toggle_live_watch = pyqtSignal()
     toggle_lock_move = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
@@ -193,8 +229,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._is_peeking = False
         self._is_sleeping_anim = False
         self._sleep_curled = False         # this nap uses the pre-rendered curled-up sleep
+        self._fade = None                  # (picture before the change, where her body was in it, first shown at)
+        self._slide = (0.0, 0.0, 1.0)      # (px her picture is off its place, since, for how long), see _hold_picture
         self._sit_state = None             # sitting on a window edge (see trigger_window_sit)
-        self._sit_nav = None               # heading to a window edge to sit there
+        self._sit_nav = None               # heading to a window: to sit on its edge, or ("job") to push or carry it
         self._sit_hook = 0                 # WinEvent hook that moves her with the window she sits on
         self._peek_restore_x = None
         self._peek_timer = QTimer(self)
@@ -206,6 +244,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._nav_walk_action = "walk_slow"
         self._nav_fx = 0.0
         self._nav_fy = 0.0
+        self._perch_hook = (0, 0)          # (window, WinEvent hook) that moves her with the window she stands on
         self._perched_hwnd = 0
         self._perched_win_offset = (0, 0)
         self._perched_check_tick = 0
@@ -221,6 +260,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._speak_until = 0.0
         self._speak_started_at = 0.0
         self._is_audio_playing_fn = None
+        self._mouth_level_fn = None
         self._syllable_t = 0.0
         self._last_gaze_cursor = None
         self._last_gaze_move_t = 0.0
@@ -245,15 +285,21 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
         self.current_action_key = "idle"
         self.current_frame = 0
+        self._before = None                     # while the pack of the action is read: (action, frame) still shown, or (None, 0): the rig
         self.frame_accumulator = 0.0
         self.last_update_time = time.perf_counter()
 
         # 60 FPS Physics State
         self._move_locked = bool(self.config_mgr.get("move_locked", False))
-        self.is_dragging = False
+        self.is_dragging = self._double_click = False
         self._drag_pos = QPoint()
         self.last_global_pos = QPoint()
-        self.velocity_x = 0.0
+        self._drag_v = (0.0, 0.0)               # how fast the mouse carries her, px/s
+        self._drag_seen = []                    # (when, where the mouse was) at the last steps
+        self._held_k = 0.0                      # 0: she tilts about her feet, 1: about where the mouse holds her (_drag_pos)
+        self._tilt_v = 0.0                      # degrees/s
+        self._walk_v = self._walk_was = 0.0     # px per tick, now and a tick ago
+        self._still_key, self._still_since, self._skip = None, 0.0, False      # see _standing_still
         self.music_beat = lambda: None          # set by ui/companion.py
         self._music_k, self._music_turn, self._music_beat_s, self._note_wait = 0.0, 0.0, 0.5, 1.0
         self.tilt_angle = 0.0
@@ -264,6 +310,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self.time_counter = 0.0
 
         self.face_capture = FaceCapture(self)
+        self.touch = Touch(self)
+        self.setMouseTracking(True)             # (stroked without a button held)
 
         # Sub-widgets: Compact Bubble & Interaction Dialog
         self.bubble = DynamicSpeechBubble()
@@ -322,6 +370,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 "meta": meta,
                 "webp_path": wp,
                 "frames": None,             # FramePack while loaded
+                "read": None,               # its sheet, on the way (Future)
                 "frame_w": int(meta.get("LogicalFrameWidth", fw)),
                 "frame_h": int(meta.get("LogicalFrameHeight", fh)),
                 "crop": (
@@ -337,14 +386,14 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 "loop": info["loop"],
                 "title": info["title"]
             }
-        self._load_gaze_pack()
         self._load_rig()
         # Only load the primary 'idle' action at startup (saves ~550 MB RAM immediately)
         self._ensure_action_loaded("idle")
         mode_tag = "low-RAM 12fps" if use_low_memory else f"high-RAM ({high_fps_count} packs @ 24fps)"
         print(f"[DynamicPet] Lazy-indexed {len(self.actions)} dynamic animation action packs ({mode_tag}, idle={self.idle_style}).")
 
-    def _ensure_action_loaded(self, key: str) -> bool:
+    def _ensure_action_loaded(self, key: str, later: bool = False) -> bool:
+        """later: read it in the background (act["read"]) and say False until that is done."""
         act = self.actions.get(key)
         if not act:
             return False
@@ -357,107 +406,42 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         if not wp or not os.path.exists(wp):
             return False
 
-        act["frames"] = FramePack(wp, act["columns"], act["rows"], act["count"])
-
-        if key == "idle":
-            self._ensure_gaze_loaded()
+        for other in self.actions.values():     # several actions show the same drawings
+            if other["webp_path"] == wp and other["frames"]:
+                act["frames"] = other["frames"]
+                return True
+        sheet = (wp, act["columns"], act["rows"], act["count"])
+        if later:
+            if not act["read"]:
+                act["read"] = _reader.submit(read_sheet, *sheet)
+            if not act["read"].done():
+                return False
+        read, act["read"] = act["read"], None
+        act["frames"] = FramePack(*sheet, read.result() if read else None)
         return True
 
-    # ---- Live2D idle: mouse gaze follow (pre-rendered eye overlays, see tools/live2d_idle) ----
-    def _load_gaze_pack(self):
-        self._gaze_pack = None
-        self._gaze_idx = None  # (ix, iy) currently shown
-        if self.idle_style != "live2d" or not bool(self.config_mgr.get("live2d_gaze_follow", True)):
+    def _wait_for_pack(self, dt: float):
+        """What she showed before goes on until the frames of the action are there."""
+        if self._ensure_action_loaded(self.current_action_key, later=True):
+            self._keep_picture()
+            self._before = None
             return
-        idle = self.actions.get("idle")
-        if not idle or "CropX" not in idle["meta"]:
-            return  # classic fallback pack in use
-        base = IDLE_STYLE_FILES["live2d"] + "_gaze"
-        jp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json")
-        wp = os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")
-        if not (os.path.exists(jp) and os.path.exists(wp)):
-            return
-        try:
-            with open(jp, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-            gx, gy = list(meta["GazeX"]), list(meta["GazeY"])
-            self._gaze_pack = {
-                "meta": meta, "webp_path": wp, "frames": None,
-                "gx": gx, "gy": gy, "center": (gx.index(0), gy.index(0)),
-            }
-            self._gaze_idx = self._gaze_pack["center"]
-        except (OSError, ValueError, KeyError) as e:
-            print(f"[DynamicPet] gaze pack ignored: {e}")
-            self._gaze_pack = None
-
-    def _ensure_gaze_loaded(self):
-        gp = getattr(self, "_gaze_pack", None)
-        if gp and not gp["frames"]:
-            meta = gp["meta"]
-            gp["frames"] = FramePack(gp["webp_path"], meta["Columns"], meta["Rows"], meta["Columns"] * meta["Rows"])
-
-    def _update_gaze(self) -> None:
-        gp = getattr(self, "_gaze_pack", None)
-        if not gp:
-            return
-        if self.current_action_key != "idle" or self.is_dragging:
-            self._gaze_idx = gp["center"]
-            return
-        meta = gp["meta"]
-        ex, ey = meta.get("EyeCenterLogical", [320.0, 128.0])
-        sf = self.scale_factor
-        lx = 15 + ex * sf
-        if self._facing_left:
-            lx = self.width() - lx
-        eye = self.mapToGlobal(QPoint(int(lx), int(15 + ey * sf)))
-        cur = self._gaze_point(True)
-        if cur is None:
-            self._gaze_idx = gp["center"]
-            return
-        dx, dy = cur.x() - eye.x(), cur.y() - eye.y()
-        # Soft saturation: near the face the eyes move a little, far away they hit the corner
-        nx = dx / (abs(dx) + 260.0)
-        ny = dy / (abs(dy) + 200.0)
-        if self._facing_left:
-            nx = -nx  # sprite is drawn mirrored
-        tx = nx * float(meta.get("ScreenSignX", 1)) * 1.15
-        ty = -ny * float(meta.get("ScreenSignYUp", 1)) * 1.15
-
-        def pick(values, target, current):
-            best = min(range(len(values)), key=lambda i: abs(values[i] - target))
-            # Hysteresis: only move when clearly closer, so the eyes don't flicker on a boundary
-            if best != current and abs(values[best] - target) < abs(values[current] - target) - 0.07:
-                return best
-            return current
-
-        ix0, iy0 = self._gaze_idx or gp["center"]
-        self._gaze_idx = (pick(gp["gx"], tx, ix0), pick(gp["gy"], ty, iy0))
-
-    def _paint_gaze(self, painter, act):
-        gp = getattr(self, "_gaze_pack", None)
-        if not gp or self.current_action_key != "idle" or not self._gaze_idx or self._gaze_idx == gp["center"]:
-            return
-        frames = gp["frames"]
-        if not frames:
-            return
-        meta = gp["meta"]
-        n = int(meta["FrameCount"])
-        j = int(self.current_frame * float(meta.get("SampleFps", 12)) / float(act["base_fps"])) % n
-        ix, iy = self._gaze_idx
-        r = iy * len(gp["gx"]) + ix
-        sf = self.scale_factor
-        dst = QRectF(15 + meta["LogicalX"] * sf, 15 + meta["LogicalY"] * sf, meta["LogicalW"] * sf, meta["LogicalH"] * sf)
-        frames.fit(dst.width() * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
-        frames.paint(painter, r * int(meta["Columns"]) + j, dst)
+        act, frame = self._before
+        if act is not None:
+            frame += dt * act["base_fps"] * self.playback_speed_multiplier
+            self._before = act, frame % act["count"] if act["loop"] else min(frame, act["count"] - 1)
 
     # ---- Live2D real-time idle (layered parts drawn with QPainter, see ui/live2d_rig.py) ----
     def _load_rig(self):
-        self._rig = None
+        old, self._rig = self._rig, None
         if self.idle_style != "live2d_rt" or "idle" not in self.actions:
             return
         try:
-            from ui.live2d_rig import HagemiRig
-            self._rig = HagemiRig()
+            if old is not None:                 # settings saved: a new one would start out standing
+                self._rig = old
+            else:
+                from ui.live2d_rig import HagemiRig
+                self._rig = HagemiRig()
             self._apply_outfit()
         except Exception as e:  # missing / broken parts: fall back to the pre-rendered idle
             print(f"[DynamicPet] real-time rig unavailable, using pre-rendered idle: {e}")
@@ -523,6 +507,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         return key in RIG_ACTIONS and bool(self.config_mgr.get("live2d_rt_actions", True))
 
     def _rig_active(self) -> bool:
+        if self._before is not None:
+            return self._before[0] is None
         return self._rig_handles(self.current_action_key)
 
     def _rig_active_style(self) -> bool:
@@ -541,6 +527,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def set_audio_playing_checker(self, fn):
         """Registers a zero-arg callable returning True while TTS audio is actively playing."""
         self._is_audio_playing_fn = fn
+        self._mouth_level_fn = getattr(getattr(fn, "__self__", None), "mouth_level", None)      # of the same speaker
 
     def set_speaking(self, duration_ms: int):
         """TTS playback started: move the mouth for roughly the active speech length."""
@@ -587,21 +574,24 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             return
         rig.facing_left = self._facing_left
         rig.face = self.face_capture.face()
-        # Gaze: same soft saturation as the pre-rendered overlay, but continuous
+        # Gaze, softly saturated: near the face the eyes move a little, far away they reach the corner
         cur = self._gaze_point(bool(self.config_mgr.get("live2d_gaze_follow", True)))
         if cur is not None:
             c = self._rig_transform().map(QPointF(
-                (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0,
+                (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0 + rig.pose["dx"],      # (beside an edge she is off the middle)
                 (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
             lx = self.width() - c.x() if self._facing_left else c.x()
-            eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
+            at = self._top_transform().map(QPointF(lx, c.y()))
+            eye = self.mapToGlobal(QPoint(int(at.x()), int(at.y())))
             dx, dy = cur.x() - eye.x(), eye.y() - cur.y()
+            if self._head_down():
+                dx, dy = -dx, -dy
             gx = max(-1.0, min(1.0, dx / (abs(dx) + 260.0) * 1.15))
             gy = max(-1.0, min(1.0, dy / (abs(dy) + 200.0) * 1.15))
             rig.gaze_target = (gx, gy)
         else:
             rig.gaze_target = (0.0, 0.0)
-        # Mouth: syllable-like flaps while TTS is actively playing
+        # Mouth: as loud as her voice is, or syllable-like flaps where that is not known
         now_t = time.perf_counter()
         if now_t < self._speak_until:
             if (
@@ -612,6 +602,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 self._speak_until = 0.0
                 self._mood_until = min(self._mood_until, now_t + 0.7)
                 rig.talk_level = 0.0
+            elif self._mouth_level_fn and (level := self._mouth_level_fn()) is not None:
+                rig.talk_level = level
             else:
                 self._syllable_t -= dt
                 if self._syllable_t <= 0:
@@ -637,20 +629,50 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         span = now - hist[0][0]
         rig.ground_speed = (abs(pos.x() - hist[0][1]) / span / (RIG_TO_LOGICAL * self.scale_factor)
                             if span > 0.1 else 0.0)
+        if self._nav_state == "walking" and self._trip is None:
+            # Starting and stopping: the speed of now, and ahead of it, as the rig follows it with a lag (1/3 s)
+            v = self._walk_v + (self._walk_v - self._walk_was) * 62.5 / 3.0
+            rig.ground_speed = max(21.0, v * 62.5 / (RIG_TO_LOGICAL * self.scale_factor))
         self._rig_last_pos = pos
         # Flying: (forward, up) as a share of full speed sets her pose and the length of the fire
         rig.fly_carry = bool(self._carry_state and self._carry_state.get("mode") == "carry")
         rig.fly_v = (0.6, 0.0) if rig.fly_carry else self._fly_v if self._nav_state == "jetpack_fly" else (0.0, 0.0)
         rig.step(dt)
 
+    def _rig_point(self, widget_pos) -> QPointF:
+        """Where that is on the rig's canvas, as she is drawn now."""
+        inv, ok = (self._rig_transform() * self._her_transform()).inverted()
+        return inv.map(QPointF(widget_pos)) if ok else QPointF(-1.0, -1.0)
+
     def _rig_hit_head(self, widget_pos) -> bool:
-        if self._rig is None:
-            return False
-        x = widget_pos.x()
-        if self._facing_left:
-            x = self.width() - x
-        inv, ok = self._rig_transform().inverted()
-        return ok and inv.map(QPointF(x, widget_pos.y())).y() < RIG_HEAD_BOTTOM_Y
+        return self._rig is not None and self._rig_point(widget_pos).y() < RIG_HEAD_BOTTOM_Y
+
+    # ---- touched by the mouse (ui/touch.py) ----
+    def touch_voice(self) -> str:
+        """Whose lines she says (touch.LINES)."""
+        return "main"
+
+    def touch_part(self, widget_pos) -> str:
+        if self._rig_active() and hasattr(self._rig, "part_at"):
+            at = self._rig_point(widget_pos)
+            return self._rig.part_at(at.x(), at.y())
+        return by_height(widget_pos.y(), self._soles() - 301.0 * self.scale_factor, self._soles())
+
+    def may_be_stroked(self) -> bool:
+        return not (self.is_dragging or self._is_sleeping_anim or self._is_peeking or self._nav_state or self._carry_state
+                    or self._air == "fall" or not self._sprite_enabled or self.face_capture.on or self.switch_states().get("live"))
+
+    def touch_react(self, part: str, how: str, dx: float, dy: float):
+        """dx, dy: how far the mouse has gone, in Qt's pixels. False: she takes no notice."""
+        self._wander_pause_ticks = max(self._wander_pause_ticks, 240)       # she does not walk off meanwhile
+        if self._rig_active():
+            if hasattr(self._rig, "touch"):
+                k = 1.0 / (RIG_TO_LOGICAL * self.scale_factor)
+                return self._rig.touch(part, how, -dx * k if self._facing_left else dx * k, dy * k)
+            elif how == "click" and part == "head":
+                self._rig.pat()
+        elif self.current_action_key == "idle" and how != "end":        # drawings: one of the actions they have
+            self.set_action("happy" if part == "head" or how == "stroke" else "shocked")
 
     def _evict_unused_actions(self):
         """Unload non-idle action pixmaps to free hundreds of megabytes of RAM."""
@@ -658,6 +680,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             return
         freed = False
         for k, act in self.actions.items():
+            act["read"] = None
             if k != "idle" and act["frames"] is not None:
                 act["frames"] = None
                 freed = True
@@ -672,29 +695,11 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def reload_textures(self):
         """Reloads action index (12fps low-RAM vs 24fps high-RAM) and active textures."""
         self.config_mgr.load()
-        for act in self.actions.values():
-            act["frames"] = None
+        self._before = None
         self._load_actions()
-        self.current_frame = 0
         self._ensure_action_loaded(self.current_action_key)
+        self.current_frame %= max(1, self.actions.get(self.current_action_key, {}).get("count", 1))
         self.update()
-
-    @staticmethod
-    def _idle_style_available(style: str) -> bool:
-        base = IDLE_STYLE_FILES.get(style)
-        ok = bool(base) and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.webp")) \
-            and os.path.exists(os.path.join(DYNAMIC_ACTIONS_DIR, f"{base}.json"))
-        if ok and style == "live2d_rt":
-            ok = os.path.exists(os.path.join(ASSETS_DIR, "live2d_rig", "hagemi", "rig.json"))
-        return ok
-
-    def set_idle_style(self, style: str):
-        """Switch idle animation between the classic pack and the Live2D render; persisted to config."""
-        style = resolve_idle_style(style)
-        self.config_mgr.save({"dynamic_idle_style": style})
-        self.reload_textures()
-        gc.collect()
-        self.show_critique(f"待机动画已切换为【{IDLE_STYLE_TITLES[style]}】喵~", 2500)
 
     def _apply_size(self):
         act = self.actions.get(self.current_action_key)
@@ -744,19 +749,35 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             # Sitting on a window edge: reactions show on her face instead of making her stand up
             self._express(key)
             return
+        if self._is_peeking and key not in PACK_PEEK_X and key not in SLEEP_KEYS and key != "dangling":
+            self._express(key)                  # beside an edge too: she peeks on
+            return
         if self._air is not None and key not in JET_KEYS and key not in SLEEP_KEYS and key != "dangling":
             # In the air: the same, she keeps hovering on the jetpack (or falling) until she is down
             self._express(key)
             key = "jetpack_fly" if self._air == "hover" else "dangling"
         if key in self.actions and self.current_action_key != key:
+            hiding = key in PACK_PEEK_X or self.current_action_key in PACK_PEEK_X
+            was_at = self._body_off()
+            live = self._rig_active()
+            before = self._before or ((None, 0) if live else (self.actions.get(self.current_action_key), self.current_frame))
+            # Nobody waits for a pack; only beside an edge, where the drawings are in other places, it is there at once
+            seen = self.isVisible() and (live or bool(before[0] and before[0]["frames"]))
+            ready = self._ensure_action_loaded(key, later=seen and not hiding)
+            if ready and not (live and self._rig_handles(key)):
+                self._keep_picture()
+            self._before = None if ready or not self.actions[key]["read"] else before
             if key not in SLEEP_KEYS:
                 self._sleep_curled = False
-            self._ensure_action_loaded(key)
             self.current_action_key = key
             self.current_frame = 0
             self.frame_accumulator = 0.0
             if self._rig is not None:
                 self._rig.set_action(key if self._rig_handles(key) else "idle")
+                if hiding:
+                    self._rig.step(0.0)         # her new place in the frame counts from this picture on
+            if hiding and not (key == "peek" and self._side is not None):      # (goes on where it was; a glide would open a gap)
+                self._hold_picture(was_at - self._body_off())
             self._apply_size()
             self.update()
 
@@ -765,8 +786,93 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             else:
                 self.eviction_timer.stop()
 
+    # ---- no jumps in the picture ----
+    def _body_off(self) -> float:
+        """How far right of the window's middle her body is drawn (behind an edge it is beside it)."""
+        if self._rig_active():
+            x = self._rig.pose["dx"] * RIG_TO_LOGICAL
+        else:
+            x = PACK_PEEK_X.get(self.current_action_key, 0.0)
+        return (-x if self._facing_left else x) * self.scale_factor + self._shift_now() + self._tucked()
+
+    def _slide_now(self) -> float:
+        px, since, sec = self._slide
+        u = min(1.0, max(0.0, (time.perf_counter() - since) / sec))
+        return px * (1.0 - u * u * (3.0 - 2.0 * u))
+
+    def _hold_picture(self, px: float):
+        """Her place on the screen has just changed by -px: the picture stays where it was and glides over."""
+        px += self._slide_now()
+        self._slide = (px, time.perf_counter(), max(SLIDE_SEC, abs(px) / SLIDE_SPEED))
+
+    def _move_under(self, x: int):
+        """Move the window along beneath her, without her."""
+        self._hold_picture(self.x() - x)
+        self.move(x, self.y())
+        self._rig_last_pos = None           # (no wind in her hair from this)
+        self.__dict__.pop("_rig_x_hist", None)
+
+    def _keep_picture(self):
+        """What follows is drawn from another source or the other way round: fade over to it from what is shown now."""
+        if self._rig is None or not self._sprite_enabled or self.current_action_key not in self.actions:
+            return                          # (with the frame packs alone every action is a pack)
+        self._fade = (self._layer(self._paint_now), self._body_off() + self._slide_now(), None)
+
+    # ---- held by the mouse ----
+    def _swing(self) -> QTransform:
+        """Her tilt: about her feet, or about where the mouse holds her."""
+        k = self._held_k * self._held_k * (3.0 - 2.0 * self._held_k)
+        x, y = self.width() / 2.0, self.height() - 15.0
+        x, y = x + (self._drag_pos.x() - x) * k, y + (self._drag_pos.y() - y) * k
+        t = QTransform()
+        t.translate(x, y)
+        t.rotate(self.tilt_angle)
+        t.translate(-x, -y)
+        return t
+
+    def _feel_hand(self):
+        """How fast she is carried, whether the mouse reports 60 or 1000 times a second or stands still."""
+        if not self.is_dragging:
+            self._drag_seen.clear()
+            return
+        now, at, seen = time.perf_counter(), self.last_global_pos, self._drag_seen
+        if seen and (at - seen[-1][1]).manhattanLength() > 600:
+            seen.clear()                        # (over to a screen whose coordinates begin elsewhere)
+        seen.append((now, at))
+        while len(seen) > 2 and now - seen[1][0] >= HAND_SEC:
+            seen.pop(0)
+        dt, way = now - seen[0][0], at - seen[0][1]
+        self._drag_v = (way.x() / dt, way.y() / dt) if dt > 0.001 else (0.0, 0.0)
+
+    def _trail(self) -> float:
+        """The tilt she has at this speed: her feet trail behind the hand, or her head if she is held by the feet."""
+        if self.is_dragging:
+            hold = max(-1.0, min(1.0, (0.68 * self.height() - self._drag_pos.y()) / (0.33 * self.height())))
+            return SWING * hold * math.tanh(self._drag_v[0] / SWING_AT)
+        if self._throw is None:
+            return 0.0
+        _, far, secs, t = self._throw
+        return SWING * math.tanh(2.0 * far / secs * (1.0 - min(1.0, t / secs)) / SWING_AT)
+
+    def _layer(self, paint) -> QPixmap:
+        dpr = self.devicePixelRatioF() or 1.0
+        pic = QPixmap(math.ceil(self.width() * dpr), math.ceil(self.height() * dpr))
+        pic.setDevicePixelRatio(dpr)
+        pic.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pic)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        paint(p)
+        p.end()
+        return pic
+
     def enter_sleep_animation(self):
         """Play 3-stage sleep sequence: sleep_enter -> sleep_loop."""
+        if self._is_peeking and self.actions.get("peek_exit"):      # she comes out from behind the edge first
+            self.bubble.hide()
+            self._action_queue = [("sleep", None)] + [it for it in self._action_queue if it[0] != "sleep"]
+            if self.current_action_key != "peek_exit":
+                self._exit_peek_mode()
+            return
         self._air = None
         self._sit_state = None
         self._sit_nav = None
@@ -785,7 +891,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         # the rig's standing doze; the choice holds until she has woken up.
         self._sleep_curled = (self._rig is not None and self.idle_style == "live2d_rt"
                               and all(k in self.actions for k in SLEEP_KEYS) and random.random() < 0.5)
-        self.tilt_angle = 0.0
+        if self._rig is None:
+            self.tilt_angle = 0.0               # (else she straightens up while she falls asleep)
         self.target_tilt = 0.0
         self.scale_x_ease = 1.0
         self.scale_y_ease = 1.0
@@ -797,6 +904,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def wake_from_sleep_animation(self):
         """Play sleep_wake and return to idle."""
         if not getattr(self, "_is_sleeping_anim", False):
+            self._action_queue = [it for it in self._action_queue if it[0] != "sleep"]
             return
         if self.actions.get("sleep_wake"):
             self.set_action("sleep_wake")
@@ -804,8 +912,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._is_sleeping_anim = False
             self.set_action("idle")
 
-    def enter_peek_mode(self, side: str = "right", duration_ms: int = 180000, edge_x: Optional[int] = None):
-        """Hides half-body behind a screen or window edge and peeks head out until clicked or timer expires."""
+    def enter_peek_mode(self, side: str = "right", duration_ms: Optional[int] = 180000, edge_x: Optional[int] = None):
+        """Hides half-body behind a screen or window edge and peeks head out until clicked or timer expires (None: it never does)."""
         if not self.actions.get("peek"):
             return
         self._air = None
@@ -813,40 +921,48 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._nav_target = None
         self._nav_focus_rect = None
         self._carry_state = None
+        self._let_side_go()
+        self._peek_shift = 0
         self._peek_restore_x = self.x()
+        self._reach, self._reach_v = 0.0 if self._rig_active() else 1.0, 0.0    # (the drawn frames go in as far as that)
+        if side == "top":
+            self._hang_up()
+            return
+        to_left = side == "left"
+        target_x = None
         if edge_x is not None:
             # Window-edge peek: window is on the opposite side of edge_x
-            if side == "left":
-                self._facing_left = False
-                target_x = int(edge_x) - self.width() + 15
-            else:
-                self._facing_left = True
-                target_x = int(edge_x) - 15
-            self.move(target_x, self.y())
+            target_x = int(edge_x) - self.width() + 15 if to_left else int(edge_x) - 15
+            to_left = not to_left
         else:
             screen_obj = self.screen() or QApplication.primaryScreen()
             if screen_obj:
                 geom = screen_obj.availableGeometry()
-                if side == "left":
-                    self._facing_left = True
-                    target_x = geom.x() - 15
-                else:
-                    self._facing_left = False
-                    target_x = geom.x() + geom.width() - self.width() + 15
-                self.move(target_x, self.y())
+                target_x = geom.x() - 15 if to_left else geom.x() + geom.width() - self.width() + 15
+        if target_x is not None:
+            if to_left != self._facing_left or edge_x is not None:
+                self._keep_picture()        # she is mirrored, or a window's edge cuts her off
+            self._facing_left = to_left
+            self._move_under(target_x)
         self._is_peeking = True
-        self.tilt_angle = 0.0
+        if self._rig is None:
+            self.tilt_angle = 0.0
         self.target_tilt = 0.0
         self.scale_x_ease = 1.0
         self.scale_y_ease = 1.0
         self.set_action("peek_enter" if self.actions.get("peek_enter") else "peek")
-        self._peek_timer.start(max(10000, int(duration_ms)))
+        self._peek_timer.stop()
+        if duration_ms is not None:             # (None: the user put her there, so she stays)
+            self._peek_timer.start(max(10000, int(duration_ms)))
+        self._bubble_to_edge()
 
     def _exit_peek_mode(self):
         if not getattr(self, "_is_peeking", False):
             return
         self._peek_timer.stop()
-        if self.actions.get("peek_exit") and self.current_action_key != "peek_exit":
+        if self._hanging():
+            self._come_down()
+        elif self.actions.get("peek_exit") and self.current_action_key != "peek_exit":
             self.set_action("peek_exit")
         else:
             self._finish_peek_exit()
@@ -855,16 +971,16 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._is_peeking = False
         self._is_sleeping_anim = False
         self._peek_timer.stop()
-        # Align idle center (319.5) to peek_exit final pose center (532.0) so she stays in place with zero teleport
-        offset_x = int(round((532.0 - 319.5) * self.scale_factor))
-        aligned_x = self.x() - offset_x if self._facing_left else self.x() + offset_x
+        # Her idle centre goes where peek_exit ended (PACK_PEEK_X, the rig's PEEK_EXIT_X), so she stays in place
+        offset_x = int(round(PACK_PEEK_X["peek_exit"] * self.scale_factor))
+        aligned_x = self.x() + self._shift_now() + (-offset_x if self._facing_left else offset_x)
         screen_obj = self.screen() or QApplication.primaryScreen()
         if screen_obj:
             geom = screen_obj.availableGeometry()
             # Idle frame has ~206px transparent side margin, so allow transparent margin outside screen while keeping body inside
             pad_margin = int(round(215 * self.scale_factor)) + 15
             aligned_x = max(geom.x() - pad_margin, min(geom.x() + geom.width() - self.width() + pad_margin, aligned_x))
-        self.move(aligned_x, self.y())
+        self._move_under(aligned_x)
         if not self._flush_action_queue():
             self.set_action("idle")
 
@@ -880,6 +996,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         if self._is_moving_nav() or getattr(self, "_is_peeking", False) or not self._action_queue:
             return False
         kind, payload = self._action_queue.pop(0)
+        if kind == "sleep":
+            self.enter_sleep_animation()
+            return True
         if kind == "thinking":
             if self._api_thinking:
                 self.set_action("thinking")
@@ -905,6 +1024,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._thinking_safety_timer.start(45000)
             if self._is_moving_nav() or getattr(self, "_is_peeking", False):
                 self._enqueue_action("thinking", None)
+                if self._is_peeking:
+                    self._express("thinking")
             else:
                 self.set_action("thinking")
         else:
@@ -926,10 +1047,12 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def set_emotion(self, emotion: str, hold_ms: int = 6000):
         """Her reaction to the line she is about to say: a move of the body now, and a face for
         `hold_ms` or until she has finished speaking (set_speaking)."""
+        if not self._sprite_enabled:
+            return                              # out of sight: nothing is played, and nothing kept for later
         em = known(emotion)
         self._mood = MOOD_FACES[em]
         self._mood_until = time.perf_counter() + hold_ms / 1000.0
-        if self._is_moving_nav() or getattr(self, "_is_peeking", False):
+        if self._is_moving_nav():
             self._enqueue_action("emotion", em)
             return
         self._play_emotion(em)
@@ -969,15 +1092,25 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         except ValueError:
             next_idx = 0
         target = keys[next_idx]
-        self.set_action(target)
+        if self._is_peeking:                    # asked for: she comes out for it
+            self._enqueue_action("action", target)
+            if self.current_action_key != "peek_exit":
+                self._exit_peek_mode()
+        else:
+            self.set_action(target)
         title = ACTION_DEFS[target]["title"]
         self.show_critique(f"已切换动作：【{title}】喵~")
 
     def update_size(self, new_height: int):
         grounded = self._air is None and not self._nav_state and abs(self._ground_y() - self.y()) <= 12
+        soles, wide = self.y() + self._soles(), self.width()
         self.scale_factor = max(0.35, min(0.85, new_height / 380.0))
         self._apply_size()
-        if grounded:
+        if self._hanging():
+            self.move(self.x() + (wide - self.width()) // 2, self.y())
+        elif self._is_peeking and not self._peek_shift:
+            self.move(self._beside_edge(), round(soles - self._soles()))
+        elif grounded:
             self.move(self.x(), self._ground_y())
         self.update()
 
@@ -986,10 +1119,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self.playback_speed_multiplier = self.dynamic_fps / 12.0
 
     def trigger_happy_reaction(self, x=None, y=None):
-        if x is None:
-            x = self.width() / 2.0
-        if y is None:
-            y = self.height() / 3.0
+        if not self._sprite_enabled:
+            return
+        if x is None or y is None or self._is_peeking:
+            x, y = self._face_at()
         for _ in range(7):
             self.particles.append(FloatingParticle(x, y))
         self.set_action("happy")
@@ -997,7 +1130,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def trigger_gesture(self, key: str, toward_x: Optional[int] = None, text: Optional[str] = None) -> bool:
         """Play a drawn gesture (GESTURE_KEYS). `toward_x`: global x that "point" should aim at;
         `text`: what the sign says (up to 6 characters, empty: one of her own)."""
-        if not self._rig_handles(key) or self.is_dragging or self._is_sleeping_anim or self._is_peeking or self._air:
+        if not self._sprite_enabled or not self._rig_handles(key) or self.is_dragging or self._is_sleeping_anim or self._is_peeking or self._air:
             return False
         if self._sit_state is not None and key not in ("wave", "hips", "heart", "shy", "cry"):
             return False                        # seated she only has her face for it
@@ -1005,7 +1138,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             # She points to the drawing's left, so she is mirrored to point right
             self._facing_left = toward_x > self.x() + self.width() / 2.0
         if key == "sign":
-            self._rig.sign_text = (text or "").strip()[:6]
+            self._rig.sign_text = (text or "").strip()[:room(6)]
         if key == "heart":
             for _ in range(5):
                 self.particles.append(FloatingParticle(self.width() / 2.0, self.height() / 3.0))
@@ -1017,7 +1150,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         sitting, asleep, peeking or on her way somewhere, she finishes that first and then does it."""
         sitting = self._sit_state is not None
         if self._move_locked and (key == "take_off" or self._air == "hover"):
-            self.show_critique("现在是「禁止移动」，先在右键「快捷开关」里点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
+            self.show_critique("现在是「禁止移动」，先右键点「恢复移动」才能起飞和降落喵~", duration_ms=4000)
             return False
         if sitting and self._sit_state["edge"] == "floor" and key == self._rig.sit_style:
             self._sit_state["until"] = time.perf_counter() + random.uniform(20.0, 60.0)  # already doing it
@@ -1045,12 +1178,20 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             return self.travel(key[7:], asked=True)
         if key in FLOOR_SITS:
             return self.trigger_floor_sit(announce=True, style=key)
+        if key == "window_push":
+            return self.trigger_window_push(announce=True)
+        if key == "window_carry":
+            return self.trigger_window_carry(announce=True)
         return self.trigger_gesture(key)
 
     def _bubble_anchor(self):
         x, w, s = self.x(), self.width(), self.scale_factor
         head = QPoint(x + int(w * 0.5) - 8, self.y() + int(24 * s) + 14)
-        return head, QRect(x + int(w * 0.32), self.y() + int(24 * s), int(w * 0.36), self.height() - int(24 * s) - 28)
+        body = QRect(x + int(w * 0.32), self.y() + int(24 * s), int(w * 0.36), self.height() - int(24 * s) - 28)
+        if self._head_down():
+            shown = self._shown(max(0.0, self._reach))
+            return QPoint(shown.center().x(), shown.y()), shown
+        return self._peek_anchor(head, body) if self.current_action_key.startswith("peek") else (head, body)
 
     def switch_states(self) -> dict:
         """What the menu ticks; the controller replaces this with the live states."""
@@ -1069,9 +1210,18 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def set_sprite_enabled(self, enabled: bool):
         """Enables or disables the pet sprite to save CPU/GPU/RAM while keeping tray & TTS active."""
         enabled = bool(enabled)
+        if enabled and self._sit_state and self._rig is None:   # other drawings were chosen: they cannot sit there
+            self._sit_state = self._sit_nav = None
+            self._unwatch_sit_window()
+            self.current_action_key = ""
+        # Shown already (settings saved): she stays in her seat, or asleep; while she sits "idle" is not taken
+        key = self.current_action_key if self._sprite_enabled and self.current_action_key in SIT_KEYS + SLEEP_KEYS else "idle"
+        goes_on = self._sprite_enabled and self._ensure_action_loaded(self.current_action_key)     # with what she is doing
         self._sprite_enabled = enabled
         if not enabled:
-            self._air = None
+            self._air = self._throw = None
+            self.is_dragging = False            # (hidden in the hand: nobody lets go of her any more)
+            self._held_k = self.tilt_angle = self._tilt_v = 0.0
             self._nav_state = None
             self._nav_target = None
             self._nav_focus_rect = None
@@ -1081,18 +1231,24 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._carry_state = None
             self._is_peeking = False
             self._peek_timer.stop()
+            self._leave_edges()
+            self.particles.clear()              # nothing moves them on from here
+            self._action_queue.clear()
             self.physics_timer.stop()
             self.eviction_timer.stop()
             self.bubble.hide()
             self.hide()
+            self._fade, self._slide = None, (0.0, 0.0, 1.0)
+            self._before = None
             for act in self.actions.values():
-                act["frames"] = None
+                act["frames"] = act["read"] = None
             import gc
             gc.collect()
         else:
             self._ensure_action_loaded("idle")
-            self.current_action_key = ""
-            self.set_action("idle")             # (tells the live drawing, too)
+            if not goes_on:
+                self.current_action_key = ""
+                self.set_action(key)            # (tells the live drawing, too)
             if not self.physics_timer.isActive():
                 self.physics_timer.start(16)
             if sys.platform == "darwin":
@@ -1112,7 +1268,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         if sys.platform != "darwin":
             self.raise_()
         self.bubble.set_replies(replies)
-        bw, bh = self.bubble.calculate_size(text)
+        bw, bh = self.bubble.fit(text)
         bx, by = self._calc_bubble_pos(bw, bh, new=True)
 
         self.bubble.move(bx, by)
@@ -1123,16 +1279,18 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def reopen_last_bubble(self):
         last_text = getattr(self, "last_critique_text", "") or self.bubble._full_text
         if not last_text or not last_text.strip():
-            self.show_critique("刚才还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！")
+            self.show_critique(tr("刚才还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！"))
             return
         self.bubble.hide()
-        self.interaction_dialog.open_for_critique(last_text, self.pos())
+        self.interaction_dialog.open_for_critique(last_text, self._dialog_from())
 
     def abort_dev_actions(self):
         """Immediately stop any active window carry/push or perch state."""
         self._carry_state = None
         self._perched_hwnd = 0
-        self._sit_nav = None
+        if self._sit_nav is not None:       # on her way to a window
+            self._stop_nav()
+            self._put_down()
         if self._sit_state is not None:
             self._sit_state["detached"] = True
             self._sit_state["until"] = 0.0
@@ -1140,165 +1298,129 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self.set_action("idle")
 
     def trigger_window_carry(self, announce: bool = False) -> bool:
-        """Dev fun interaction: lift/carry an interactable window and run across the screen (uses jetpack/walk placeholder).
+        """Dev fun interaction: go to an interactable window, lift it and carry it across the screen on the jetpack.
 
-        announce: say why when there is nothing to carry (only when the user asked for it from the menu)."""
-        if getattr(self, "_move_locked", False) or self.is_dragging:
+        announce: the user asked for it from the menu: say why when there is nothing to carry."""
+        return self._go_to_window("carry", announce)
+
+    def trigger_window_push(self, announce: bool = False) -> bool:
+        """Fun interaction: go to the active unmaximized window and push it horizontally across the screen.
+
+        announce: the user asked for it from the menu: say why when there is nothing to push."""
+        return self._go_to_window("push", announce)
+
+    WINDOW_WORDS = {"carry": ("没找到可扛动的非最大化窗口喵~（把一个窗口取消最大化再试试）", "这个窗口太宽啦，屏幕旁边没空间扛着跑喵~"),
+                    "push": ("没找到可推动的非最大化窗口喵~（把一个窗口取消最大化再试试）", "这个窗口太宽啦，旁边没空间推动喵~")}
+
+    def _go_to_window(self, mode: str, announce: bool) -> bool:
+        """Set off for the window she is going to push or carry (_begin_at_window follows when she is there).
+        By herself only as walking and flying are allowed; asked for it she goes in any case."""
+        if self._move_locked or self.is_dragging or self._carry_state:
             return False
         if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             return False
+        if self._sit_state is not None or self._is_sleeping_anim or self._is_peeking or self._air == "fall":
+            return announce and self.request_pose("window_" + mode)     # that she finishes first
         try:
-            from perception.window_interaction import (
-                list_interactable_windows,
-                remember_window_origin,
-                get_virtual_screen_bounds_px,
-            )
+            from perception.window_interaction import list_interactable_windows, get_virtual_screen_bounds_px
             screen_obj = self.screen() or QApplication.primaryScreen()
             geom = screen_obj.availableGeometry() if screen_obj else None
             if not geom:
                 return False
-            dpr = max(1.0, float(screen_obj.devicePixelRatio()))
-            vx, vy, vw, vh = get_virtual_screen_bounds_px()
+            nothing, no_room = self.WINDOW_WORDS[mode]
             wins = windows_here(list_interactable_windows(geom), screen_obj)
             if not wins:
                 if announce:
-                    self.show_critique("没找到可扛动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
+                    self.show_critique(nothing, duration_ms=4000)
                 return False
-            win = wins[0]
-            r = win["rect"]
-            wl, wt, ww, wh = r["left"], r["top"], r["width"], r["height"]
-            space_right = (vx + vw) - (wl + ww)
-            space_left = wl - vx
-            if max(space_right, space_left) < 60:
+            r = wins[0]["rect"]
+            vx, _, vw, _ = get_virtual_screen_bounds_px()
+            if max(vx + vw - (r["left"] + r["width"]), r["left"] - vx) < 60:
                 if announce:
-                    self.show_critique("这个窗口太宽啦，屏幕旁边没空间扛着跑喵~", duration_ms=4000)
+                    self.show_critique(no_room, duration_ms=4000)
                 return False
-
-            remember_window_origin(win["hwnd"], wl, wt)
-            carry_dir = 1 if space_right >= space_left else -1
-            self._facing_left = (carry_dir < 0)
-            # Convert physical Win32 coords to Qt logical coords for pet placement
-            lw_l, lw_t, lw_w, lw_h = window_box(r, screen_obj)
-            pet_x = int(round(max(geom.x(), min(geom.x() + geom.width() - self.width(), lw_l + lw_w / 2 - self.width() / 2))))
-            pet_y = int(round(max(geom.y(), min(geom.y() + geom.height() - self.height(), lw_t + lw_h - self.height() * 0.35))))
-
-            self._nav_state = None
-            self._nav_target = None
-            self._nav_focus_rect = None
-            self._perched_hwnd = 0
-            self._is_peeking = False
-            self._is_sleeping_anim = False
-            self.move(pet_x, pet_y)
-            self._air = None
-            self._carry_state = {
-                "mode": "carry",
-                "hwnd": win["hwnd"],
-                "dir": carry_dir,
-                "ticks_left": 110,
-                "dpr": dpr,
-                "vx": vx,
-                "vy": vy,
-                "vw": vw,
-                "vh": vh,
-                "win_fx": float(wl),
-                "win_y": int(wt),
-                "win_w": int(ww),
-                "win_h": int(wh),
-                "pet_fx": float(pet_x),
-                "pet_fy": float(pet_y),
-                "phase": 0.0,
-            }
-            # Placeholder animation until dedicated carry sprite is provided
-            self.set_action("jetpack_fly" if self.actions.get("jetpack_fly") else "walk")
-            return True
+            return self._approach_window({"job": mode, "hwnd": wins[0]["hwnd"], "free": announce, "tries": 0}, r)
         except Exception:
             return False
 
-    def trigger_window_push(self, announce: bool = False) -> bool:
-        """Fun interaction: push the active unmaximized window horizontally across the screen.
-
-        announce: say why when there is nothing to push (only when the user asked for it from the menu)."""
-        if getattr(self, "_move_locked", False) or self.is_dragging:
-            return False
-        if not bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
-            return False
-        try:
-            from perception.window_interaction import (
-                list_interactable_windows,
-                remember_window_origin,
-                get_virtual_screen_bounds_px,
-            )
-            screen_obj = self.screen() or QApplication.primaryScreen()
-            geom = screen_obj.availableGeometry() if screen_obj else None
-            if not geom:
-                return False
-            dpr = max(1.0, float(screen_obj.devicePixelRatio()))
-            vx, vy, vw, vh = get_virtual_screen_bounds_px()
-            wins = windows_here(list_interactable_windows(geom), screen_obj)
-            if not wins:
-                if announce:
-                    self.show_critique("没找到可推动的非最大化窗口喵~（把一个窗口取消最大化再试试）", duration_ms=4000)
-                return False
-            win = wins[0]
-            r = win["rect"]
-            wl, wt, ww, wh = r["left"], r["top"], r["width"], r["height"]
-            space_right = (vx + vw) - (wl + ww)
-            space_left = wl - vx
-            if max(space_right, space_left) < 60:
-                if announce:
-                    self.show_critique("这个窗口太宽啦，旁边没空间推动喵~", duration_ms=4000)
-                return False
-
-            remember_window_origin(win["hwnd"], wl, wt)
-            push_dir = 1 if space_right >= space_left else -1
+    def _window_spot(self, mode: str, r: dict):
+        """(x, y, direction) for the start of pushing or carrying the window `r` (physical px)."""
+        from perception.window_interaction import get_virtual_screen_bounds_px
+        screen_obj = self.screen() or QApplication.primaryScreen()
+        geom = screen_obj.availableGeometry()
+        vx, _, vw, _ = get_virtual_screen_bounds_px()
+        way = 1 if vx + vw - (r["left"] + r["width"]) >= r["left"] - vx else -1
+        l, t, w, h = window_box(r, screen_obj)
+        low, high = geom.y(), geom.y() + geom.height() - self.height()
+        left, right = geom.x(), geom.x() + geom.width() - self.width()
+        if mode == "carry":
+            x, y = max(left, min(right, l + w / 2 - self.width() / 2)), t + h - self.height() * 0.35
+        else:
             # How far the window edge sits inside the pet's frame. The rig pushes side-on with
             # both arms straight out, so it stands closer for the palms to meet the edge.
             side_push = self._rig is not None and self._rig.side is not None and self._rig_handles("push_loop")
-            body_pad = int(round((240 if side_push else 190) * self.scale_factor))
-            lw_l, lw_t, lw_w, lw_h = window_box(r, screen_obj)
-            if push_dir > 0:
-                pet_x = int(round(max(geom.x(), lw_l - self.width() + body_pad)))
-                self._facing_left = False
-            else:
-                pet_x = int(round(min(geom.x() + geom.width() - self.width(), lw_l + lw_w - body_pad)))
-                self._facing_left = True
-            pet_y = int(round(max(geom.y(), min(geom.y() + geom.height() - self.height(), lw_t + lw_h / 2 - self.height() / 2))))
+            pad = (240 if side_push else 190) * self.scale_factor
+            x = max(left, l - self.width() + round(pad)) if way > 0 else min(right, l + w - round(pad))
+            y = t + h / 2 - self.height() / 2
+            if not self._perched_hwnd and t <= self.y() + 0.45 * self.height() and self.y() + 0.65 * self.height() <= t + h:
+                return int(round(x)), self.y(), way         # her hands reach it from where she stands
+        return int(round(x)), int(round(max(low, min(high, y)))), way
 
-            self._nav_state = None
-            self._nav_target = None
-            self._nav_focus_rect = None
-            self._perched_hwnd = 0
-            self._is_peeking = False
-            self._is_sleeping_anim = False
-            self.move(pet_x, pet_y)
-            self._air = None
-            self._carry_state = {
-                "mode": "push",
-                "stage": "start" if self.actions.get("push_start") else "loop",
-                "hwnd": win["hwnd"],
-                "dir": push_dir,
-                "ticks_left": 85,
-                "dpr": dpr,
-                "vx": vx,
-                "vy": vy,
-                "vw": vw,
-                "vh": vh,
-                "win_fx": float(wl),
-                "win_y": int(wt),
-                "win_w": int(ww),
-                "win_h": int(wh),
-                "pet_fx": float(pet_x),
-                "pet_fy": float(pet_y),
-            }
-            if self.actions.get("push_start"):
-                self.set_action("push_start")
-            elif self.actions.get("push_loop"):
-                self.set_action("push_loop")
-            else:
-                self.set_action("walk" if self.actions.get("walk") else "walk_slow")
-            return True
-        except Exception:
+    def _approach_window(self, job: dict, rect: dict) -> bool:
+        """Off to her place at the window, on foot or on the jetpack. True if she goes, or is there already."""
+        x, y, _ = self._window_spot(job["job"], rect)
+        dx, dy = abs(x - self.x()), abs(y - self.y())
+        self._nav_state = self._nav_target = self._nav_focus_rect = None
+        if dx <= 12 and dy <= 6:
+            return self._begin_at_window(job, rect)
+        walk_on, fly_on = self.config_mgr.move_modes()
+        if not (job["free"] or (fly_on if dy > 6 or self._air or self._aloft() else walk_on)):
             return False
+        self._sit_nav = job                     # (every way of stopping her on the way forgets it)
+        self.move_to_focus(x, y, fly=True, free=job["free"])
+        if not self._is_moving_nav():
+            self._sit_nav = None
+        return self._sit_nav is not None
+
+    def _arrive_at_window(self, job: dict):
+        """She is there: begin, or go on to where the window is by now, or leave it be if it has gone."""
+        from perception.window_interaction import get_window_rect
+        self._air = None
+        rect = get_window_rect(job["hwnd"]) if self.config_mgr.get("dev_desktop_agent_enabled", False) else None
+        if rect:
+            x, y, _ = self._window_spot(job["job"], rect)
+            if abs(x - self.x()) <= 40 and abs(y - self.y()) <= 40:
+                if self._begin_at_window(job, rect):
+                    return
+            elif job["tries"] < 3:
+                job["tries"] += 1
+                if self._approach_window(job, rect):
+                    return
+        if not self._flush_action_queue():
+            self._put_down()
+
+    def _begin_at_window(self, job: dict, rect: dict) -> bool:
+        from perception.window_interaction import get_virtual_screen_bounds_px, remember_window_origin
+        mode, screen_obj = job["job"], self.screen() or QApplication.primaryScreen()
+        x, y, way = self._window_spot(mode, rect)
+        vx, vy, vw, vh = get_virtual_screen_bounds_px()
+        remember_window_origin(job["hwnd"], rect["left"], rect["top"])
+        self._nav_state = self._nav_target = self._nav_focus_rect = self._sit_nav = None
+        self._perched_hwnd = 0
+        self._facing_left = way < 0
+        if x != self.x():
+            self._move_under(x)                 # (the last pixels: her picture glides over)
+        self._air = None
+        self._carry_state = {
+            "mode": mode, "stage": "start" if mode == "push" and self.actions.get("push_start") else "loop",
+            "hwnd": job["hwnd"], "dir": way, "ticks_left": 110 if mode == "carry" else 85,
+            "dpr": max(1.0, float(screen_obj.devicePixelRatio())), "vx": vx, "vy": vy, "vw": vw, "vh": vh,
+            "win_fx": float(rect["left"]), "win_y": rect["top"], "win_w": rect["width"], "win_h": rect["height"],
+            "pet_fx": float(self.x()), "pet_fy": float(self.y()), "phase": 0.0,
+        }
+        keys = ("jetpack_fly", "walk") if mode == "carry" else ("push_start", "push_loop", "walk", "walk_slow")
+        self.set_action(next((k for k in keys if self.actions.get(k)), "idle"))
+        return True
 
     # ---- Sitting on a window edge (real-time rig, side pack) ----
     SIT_FLOOR_CANVAS_Y = 1124.0  # rig canvas row the soles rest on when standing
@@ -1423,6 +1545,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def _arrive_to_sit(self):
         """Reached the window edge: snap onto it (re-aiming if the window moved meanwhile) and sit down."""
         nav, self._sit_nav = self._sit_nav, None
+        if "job" in nav:
+            self._arrive_at_window(nav)
+            return
         self._air = None
         from perception.window_interaction import get_window_frame_rect, watch_window_moves
         screen_obj = self.screen() or QApplication.primaryScreen()
@@ -1521,7 +1646,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
     def _perch_feet(self):
         """Her feet from the top left of her window, as a perch counts them (find_window_snap_target)."""
-        return self.width() / 2, self.height() - int(round(12 * self.scale_factor))
+        return self.width() / 2, int(round(self._soles()))
 
     def _perch_offset(self, rect: dict):
         """Where her feet are on a window, in physical px from its corner. Win32 has physical px and
@@ -1536,6 +1661,31 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         lx, ly = nearest(now(), x, y).logical(x, y)
         fx, fy = self._perch_feet()
         return int(round(lx - fx)), int(round(ly - fy))
+
+    def _watch_perch(self):
+        """Standing on a window she moves in the same instant it does, as when she sits on its edge."""
+        hwnd, hook = self._perch_hook
+        if hwnd == self._perched_hwnd:
+            return
+        from perception.window_interaction import unwatch_window_moves, watch_window_moves
+        unwatch_window_moves(hook)
+        hwnd = self._perched_hwnd
+        self._perch_hook = (hwnd, watch_window_moves(hwnd, self._ride_perch) if hwnd else 0)
+
+    def _ride_perch(self):
+        """Back to her place on the window she stands on; if that has gone, down she goes."""
+        if not self._perched_hwnd or self.is_dragging or self._nav_state or self._is_peeking or self._carry_state:
+            return
+        from perception.window_interaction import get_window_rect
+        rect = get_window_rect(self._perched_hwnd)
+        if not rect:
+            self._lose_support()
+            return
+        spot = self._perch_spot(rect)
+        if spot != (self.x(), self.y()):
+            self.move(*spot)
+            if self.bubble.isVisible():
+                self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
 
     def _repin_perch(self) -> bool:
         """Walked while standing on a window: stay on it from the new spot, or come down if she
@@ -1665,6 +1815,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._play_emotion("curious")
         elif do in GESTURE_KEYS:
             if not self.trigger_gesture(do, look.x() if look is not None else None, getattr(self, "_intent_text", None)):
+                if self._is_peeking and do in ("shy", "cry"):
+                    self._express(do)
+                    return True
                 if do not in ("wave", "heart", "hips"):
                     return False
                 self.trigger_happy_reaction()
@@ -1680,7 +1833,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             if self._is_peeking or self._sit_state is not None or self._is_moving_nav() or self._move_locked:
                 return False
             side = self._hiding_side()
-            if side is None:
+            if side is None or not self._near_edge(side):
                 return False
             self.enter_peek_mode(side, duration_ms=60000)
         elif do == "push":
@@ -1689,6 +1842,13 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         else:
             return False
         return True
+
+    def _near_edge(self, side: str) -> bool:
+        """She can slip behind that edge from here. (She walks there first; with walking and flying switched
+        off she may be far away, and does not leap across the screen for it.)"""
+        g = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        x = self.x() + self.width() / 2
+        return (x - g.x() if side == "left" else g.x() + g.width() - x) <= 0.8 * self.width()
 
     def move_to_focus(self, target_x: int, target_y: int, focus_rect=None, fly: bool = False,
                       free: bool = False):
@@ -1701,9 +1861,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         flying = (self._air == "hover" or self._nav_state == "jetpack_fly"
                   or (self.current_action_key in JET_KEYS and not self._on_ground()))
         aloft = not flying and self._aloft()        # standing in the air: she takes off to go anywhere
-        if self._sit_state is not None or self._air == "fall" or (
+        if self._sit_state is not None or self._is_peeking or self._air == "fall" or (
                 (flying or aloft) and not free and not self.config_mgr.move_modes()[1]):
-            # Sitting on a window edge, falling, or hovering with flying switched off: she stays
+            # Sitting on a window edge, peeking, falling, or hovering with flying switched off: she stays
             # put and looks from where she is
             if focus_rect is not None:
                 QTimer.singleShot(0, lambda: self.focus_arrived.emit(focus_rect))
@@ -1733,6 +1893,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self.set_action(self._nav_state)
         elif abs(dx) > 12:
             self._nav_state = "walking"
+            self._jet_free = free
             self._nav_target = (int(target_x), self.y())
             if abs(dx) > 520 or (abs(dx) > 320 and random.random() < 0.25):
                 self._nav_walk_action = "ninja_run"
@@ -1746,6 +1907,12 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             if focus_rect is not None:
                 self.focus_arrived.emit(focus_rect)
 
+    def _turning(self) -> bool:
+        """She sets off, and the live drawing still turns from the front to the side (or the drawings are not there yet)."""
+        r = self._rig
+        return self.current_action_key in WALK_SPEED and (self._before is not None or (
+            self._rig_active() and r.side is not None and (r._view != "side" or r._turn_u < 0.7)))
+
     def _step_60fps(self):
         # Clean facing-direction tracking (no whole-sprite jelly wobble)
         self._gaze_offset_x = 0.0
@@ -1756,12 +1923,17 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         win_interact_on = dev_on and bool(self.config_mgr.get("window_interaction_enabled", False))
         win_carry_on = dev_on and bool(self.config_mgr.get("window_carry_enabled", False))
 
+        self._feel_hand()
+        self.touch.tick()
+        self._ride_ground()
+        self._step_side()
         self._step_gravity(fly_on)
 
         if self._sit_state is not None and not self.is_dragging:
             self._follow_sit_window(fly_on)
         elif self._sit_state is None and self._sit_hook:
             self._unwatch_sit_window()           # sit ended elsewhere (picked up, fell asleep)
+        self._watch_perch()
 
         # Fun interaction: push/carry active window
         if self._carry_state and not self.is_dragging:
@@ -1824,23 +1996,18 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 self._perched_check_tick += 1
                 if self._perched_check_tick >= 12:
                     self._perched_check_tick = 0
-                    from perception.window_interaction import get_window_rect
-                    wrect = get_window_rect(self._perched_hwnd)
-                    if not wrect:
-                        self._lose_support()
-                    else:
-                        nx, ny = self._perch_spot(wrect)
-                        if abs(nx - self.x()) > 1 or abs(ny - self.y()) > 1:
-                            self.move(nx, ny)
-                            if self.bubble.isVisible():
-                                bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
-                                self.bubble.move(bx, by)
+                    self._ride_perch()              # backup for the move hook
 
+        self._walk_was = self._walk_v
+        if self._nav_state != "walking" or self.is_dragging or self.current_action_key not in WALK_SPEED:
+            self._walk_v = 0.0                  # she starts from standing
         if self._trip is not None and not self.is_dragging:
-            self._step_trip()
+            if not self._turning():
+                self._step_trip()
+                self._walk_v = WALK_SPEED.get(self.current_action_key, 0.0)
         elif self._nav_state and not self.is_dragging and self._nav_target:
             if (self._nav_state in JET_KEYS and not fly_on and not self._jet_free) or (
-                self._nav_state == "walking" and not walk_on
+                self._nav_state == "walking" and not walk_on and not self._jet_free
             ):
                 self._nav_state = None
                 self._nav_target = None
@@ -1855,6 +2022,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 dist = math.hypot(dx, dy)
                 if dist <= 3.5:
                     self.move(tx, ty)
+                    if self._sit_nav is not None and self._sit_nav.get("job") == "carry":
+                        self._nav_state = self._nav_target = None       # she keeps the jetpack on for that
+                        self._arrive_to_sit()
+                        return
                     if self._sit_nav is not None or self._on_ground() or self.gravity_mode() == "anti":
                         self._nav_state = "jetpack_end"
                         self.set_action("jetpack_end")
@@ -1879,7 +2050,8 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     self.bubble.move(bx, by)
             elif self._nav_state == "walking" and self.current_action_key in ("walk", "walk_slow", "ninja_run"):
                 dx = tx - self._nav_fx
-                if abs(dx) <= 2.5:
+                top = WALK_SPEED[self._nav_walk_action]
+                if abs(dx) <= max(0.5, self._walk_v):
                     self.move(tx, self.y())
                     rect = self._nav_focus_rect
                     self._nav_state = None
@@ -1903,9 +2075,10 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     if rect is not None:
                         self.focus_arrived.emit(rect)
                 else:
-                    step_speed = 4.6 if self._nav_walk_action == "ninja_run" else (1.5 if self._nav_walk_action == "walk" else 0.55)
-                    self._nav_fx += step_speed if dx > 0 else -step_speed
                     self._facing_left = dx < 0
+                    if not self._turning():         # gathers speed, and slows down before she arrives
+                        self._walk_v = min(top, self._walk_v + top / WALK_START, max(0.3, math.sqrt(2.0 * top / WALK_STOP * abs(dx))))
+                    self._nav_fx += math.copysign(self._walk_v, dx)
                     self.move(int(round(self._nav_fx)), self.y())
                     if self.bubble.isVisible():
                         bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
@@ -1967,8 +2140,9 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self.last_update_time = now
         self.time_counter += dt
 
-        act = self.actions.get(self.current_action_key)
-        if act:
+        if self._before is not None:
+            self._wait_for_pack(dt)
+        elif act := self.actions.get(self.current_action_key):
             target_fps = act["base_fps"] * self.playback_speed_multiplier
             frame_duration = 1.0 / max(1.0, target_fps)
             self.frame_accumulator += dt
@@ -1986,6 +2160,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     if act["loop"]:
                         self.current_frame = 0
                     else:
+                        self.current_frame = count - 1      # (what is shown until the next action, and fades out)
                         if self.current_action_key == "push_start":
                             if self._carry_state and self._carry_state.get("mode") == "push":
                                 self._carry_state["stage"] = "loop"
@@ -2008,7 +2183,6 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                             return
                         elif self.current_action_key == "sleep_wake":
                             self._is_sleeping_anim = False
-                            self._sleep_curled = False
                             if not self._flush_action_queue():
                                 self.set_action("idle")
                             return
@@ -2046,7 +2220,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self.scale_y_ease = 1.0
             self.scale_x_ease = 1.0
             self.target_tilt = 0.0
-            self.tilt_angle = 0.0
+            self.tilt_angle = 0.0 if self._rig is None or abs(self.tilt_angle) < 0.05 else self.tilt_angle * 0.78
         elif not self.is_dragging and (self._rig_active() or (self.current_action_key == "idle" and "CropX" in self.actions.get("idle", {}).get("meta", {}))):
             # Live2D idle already breathes/sways inside the frames; don't stretch the whole sprite on top
             self.scale_y_ease = 1.0
@@ -2065,7 +2239,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             else:
                 self.scale_y_ease = 1.015
                 self.scale_x_ease = 0.985
-            self.target_tilt = max(-22.0, min(22.0, -self.velocity_x * 0.8))
+            self.target_tilt = self._trail()
 
         squash = self._land_squash()
         if squash:
@@ -2075,25 +2249,61 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         self._sway_to_music(dt)
 
         if not (getattr(self, "_is_peeking", False) or self.current_action_key in ("peek_enter", "peek", "peek_exit")):
-            self.tilt_angle += (self.target_tilt - self.tilt_angle) * 0.22
+            if self.is_dragging or self._air == "fall" or self._held_k > 0.0:      # she hangs, and swings a little
+                if self._air == "fall":
+                    self.target_tilt = self._trail()
+                n = max(1, math.ceil(dt * 120.0))
+                for _ in range(n):
+                    self._tilt_v += (121.0 * (self.target_tilt - self.tilt_angle) - 12.0 * self._tilt_v) * dt / n
+                    self.tilt_angle += self._tilt_v * dt / n
+            else:
+                self._tilt_v = 0.0
+                self.tilt_angle += (self.target_tilt - self.tilt_angle) * 0.22
+        self._held_k = min(1.0, self._held_k + dt / 0.12) if self.is_dragging else max(0.0, self._held_k - dt / 0.4)
 
         if self.particles:
             self.particles = [p for p in self.particles if p.update()]
 
-        self._update_gaze()
         self._step_rig(dt)
-        self.update()
+        self._ride_bubble()
+        self._skip = not self._skip and self._standing_still()
+        if not self._skip:
+            self.update()
+
+    def _standing_still(self) -> bool:
+        """Nothing but her breathing to see: 30 pictures a second are enough for it, half the work."""
+        now = time.perf_counter()
+        if (self.current_action_key not in ("idle", "sit_loop", "sleep_loop", "peek") or self.is_dragging or self._nav_state or self._air
+                or self._carry_state or self.particles or self._is_voice_listening or self._fade is not None or self._music_k > 0.01
+                or self._held_k > 0.0 or abs(self.tilt_angle - self.target_tilt) > 0.3 or self._slide_now() != 0.0 or self._reaching()
+                or now < self._speak_until or now - self._land_t < 0.5):
+            self._still_key = None
+            return False
+        r = self._rig
+        if self.touch.stroking or r is not None and hasattr(r, "touching") and r.touching():
+            self._still_key = None
+            return False
+        key = (self.current_action_key, self._facing_left, self.pos(), self.scale_factor,
+               *((r.mood, r.expression, r.headwear, r.scarf, r.sit_style, r.talk_level, r.carried) if r is not None else ()))
+        if key != self._still_key or r is not None and (r.face is not None or r.pat_amt > 0.01 or r._turn_u < 1.0):
+            self._still_key, self._still_since = key, now       # something has just changed: that is shown in full
+        return now - self._still_since > 0.8 and not (r is not None and r.lively())      # (a blink, a glance)
 
     def _sway_to_music(self, dt: float):
         """Standing about while music plays she goes with its beat; the live drawing does it with head and body."""
         now = time.perf_counter()
-        beat = self.music_beat() if self.current_action_key == "idle" and not self.is_dragging and not self._is_moving_nav() else None
+        beat = self.music_beat() if self.current_action_key == "idle" and not self._is_peeking and not self.is_dragging and not self._is_moving_nav() else None
         if beat is not None and (now - beat.at > 3.0 or self.face_capture.on):
             beat = None
         self._music_k += ((1.0 if beat else 0.0) - self._music_k) * min(1.0, dt * 2.5)
         if beat is not None:
-            self._music_turn = beat.count(now) % 2 + beat.phase(now)
-            self._music_beat_s = beat.period
+            turn = beat.count(now) % 2 + beat.phase(now)
+            if self._music_k < 0.05:
+                self._music_turn, self._music_beat_s = turn, beat.period
+            else:                               # another tempo: she gets there gradually, never backwards
+                self._music_beat_s += (beat.period - self._music_beat_s) * min(1.0, dt * 2.0)
+                step, off = dt / self._music_beat_s, (turn - self._music_turn + 1.0) % 2.0 - 1.0
+                self._music_turn = (self._music_turn + max(0.5 * step, min(1.5 * step, off))) % 2.0
         elif self._music_k > 0.01:
             self._music_turn = (self._music_turn + dt / self._music_beat_s) % 2.0
         live = self._rig_active()
@@ -2124,6 +2334,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._press_global_pos = event.globalPosition().toPoint()
+            self.touch.end()
             self._moved_while_pressed = False
             self.is_dragging = True
             if self._nav_state == "jetpack_fly" and self.gravity_mode() == "normal":
@@ -2134,9 +2345,15 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._perched_hwnd = 0
             self._carry_state = None
             self._sit_nav = None
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            hold = QPointF(event.globalPosition().toPoint() - self.frameGeometry().topLeft())
+            if abs(self.tilt_angle) > 3.0 and not self._is_peeking:     # caught in the air, still swinging: by
+                hold = self._swing().inverted()[0].map(hold)            # that bit of her, in the same picture
+                self.move(event.globalPosition().toPoint() - hold.toPoint())
+                self._held_k = 1.0
+            self._drag_pos = hold.toPoint()
             self.last_global_pos = event.globalPosition().toPoint()
-            self.velocity_x = 0.0
+            self._drag_v, self._drag_seen = (0.0, 0.0), []
+            self._throw, self._fall_v = None, 0.0
             self._press_rig_idle = self._rig_active()
             # Real-time idle: only start dangling once the mouse actually drags, so a click can be a head pat.
             # Asleep: being picked up does not wake her (a click still does, on release).
@@ -2168,16 +2385,22 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                     elif getattr(self, "_press_rig_idle", False) and not getattr(self, "_is_peeking", False):
                         self.set_action("dangling")
                     if getattr(self, "_is_peeking", False):
-                        self._is_peeking = False
                         self._peek_timer.stop()
-                        # Keep dangling character centered right under mouse / edge instead of jumping inward
-                        drag_offset_x = int(round((570.0 - 319.5) * self.scale_factor))
-                        shift_x = -drag_offset_x if self._facing_left else drag_offset_x
-                        self._drag_pos = QPoint(self._drag_pos.x() - shift_x, self._drag_pos.y())
-                        self.set_action("dangling")
-            self.velocity_x = (curr_pos.x() - self.last_global_pos.x())
+                        if self._top is not None:
+                            self._taken_down(curr_pos.x() - press_pos.x())
+                        else:                       # the window goes to where her body is drawn, so she stays under the mouse
+                            shift_x = int(round(self._body_off()))
+                            self._keep_picture()    # (the part of her behind the edge comes back into sight)
+                            self._move_under(self.x() + shift_x)
+                            self._drag_pos = QPoint(self._drag_pos.x() - shift_x, self._drag_pos.y())
+                        self._is_peeking = False
+                        if ("sleep", None) in self._action_queue:
+                            self._flush_action_queue()
+                        else:
+                            self.set_action("dangling")
             self.last_global_pos = curr_pos
             self.move(curr_pos - self._drag_pos)
+            self._show_bar()
 
             # Move bubble alongside in real time
             if self.bubble.isVisible():
@@ -2188,11 +2411,17 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 dh = self.interaction_dialog.height()
                 self.interaction_dialog.move(self.x() - dw + 45, self.y() - dh - 10)
             event.accept()
+        elif event.buttons() == Qt.MouseButton.NoButton:
+            self.touch.moved(event.position(), event.globalPosition())
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and self._double_click:
+            self._double_click = False          # the second time: she was not picked up
+            event.accept()
+        elif event.button() == Qt.MouseButton.LeftButton:
+            clicked = self.touch.on and not getattr(self, "_moved_while_pressed", False)
             self.is_dragging = False
-            self.velocity_x = 0.0
+            self._show_bar()                    # (gone)
             if self._rig is not None:
                 self._rig.carried = False
             if getattr(self, "_is_sleeping_anim", False):
@@ -2204,61 +2433,30 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             if getattr(self, "_is_peeking", False):
                 if not getattr(self, "_moved_while_pressed", False):
                     if self.current_action_key != "peek_exit":
-                        self._exit_peek_mode()
+                        self._click_out()
                 event.accept()
                 return
             if getattr(self, "_press_rig_idle", False) and not getattr(self, "_moved_while_pressed", False):
                 self._press_rig_idle = False
-                if self._rig is not None and self._rig_hit_head(event.position()):
+                if clicked:
+                    self.touch.click(event.position())
+                elif self._rig is not None and self._rig_hit_head(event.position()):
                     self._rig.pat()
                 event.accept()
                 return
             self._press_rig_idle = False
-            screen_obj = self.screen() or QApplication.primaryScreen()
-            snapped_to_window = False
-            if screen_obj and bool(self.config_mgr.get("dev_desktop_agent_enabled", False)) and bool(self.config_mgr.get("window_interaction_enabled", False)):
-                try:
-                    from perception.window_interaction import get_interactable_window, find_window_snap_target
-                    geom = screen_obj.availableGeometry()
-                    win_info = get_interactable_window(geom)
-                    if win_info:                    # her own place is in Qt's coordinates
-                        box = window_box(win_info["rect"], screen_obj)
-                        real, win_info = win_info["rect"], {**win_info, "rect": dict(zip(("left", "top", "width", "height"), map(round, box)))}
-                    snap = find_window_snap_target(
-                        self.x(), self.y(), self.width(), self.height(),
-                        geom.x(), geom.y(), geom.width(), geom.height(),
-                        win_info, scale_factor=self.scale_factor,
-                    )
-                    if snap:
-                        kind, sx, sy, winfo = snap
-                        if kind == "top_perch":
-                            self.move(sx, sy)
-                            self._air = None
-                            self._perched_hwnd = int(winfo.get("hwnd") or 0)
-                            self._perched_win_offset = self._perch_offset(real)
-                            self.set_action("idle")
-                            snapped_to_window = True
-                        elif kind in ("peek_win_left", "peek_win_right") and self.actions.get("peek"):
-                            self.enter_peek_mode("left" if kind == "peek_win_left" else "right", edge_x=sx)
-                            snapped_to_window = True
-                except Exception:
-                    pass
-            if not snapped_to_window and screen_obj and self.actions.get("peek"):
-                geom = screen_obj.availableGeometry()
-                body_pad = int(round(200 * self.scale_factor))
-                if (self.x() + body_pad) <= geom.x() + 4 and self._can_hide("left"):
-                    self.enter_peek_mode("left")
-                elif (self.x() + self.width() - body_pad) >= geom.x() + geom.width() - 4 and self._can_hide("right"):
-                    self.enter_peek_mode("right")
-                else:
-                    self._put_down()
-            elif not snapped_to_window:
-                self._put_down()
+            hold = self._hold_here(fresh=True)
+            if hold is not None:
+                self._take_hold(hold)
+            else:
+                self._let_go()
             # Save pet desktop coordinates on drag end
             self.config_mgr.save({
                 "pet_pos_x": self.x(),
                 "pet_pos_y": self.y()
             })
+            if clicked and not self._is_peeking:
+                self.touch.click(event.position())
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton:
             self._right_press_timer.stop()
@@ -2270,7 +2468,11 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             event.accept()
 
     def mouseDoubleClickEvent(self, event):
-        self.trigger_happy_reaction(event.position().x(), event.position().y())
+        self._double_click = event.button() == Qt.MouseButton.LeftButton
+        self._back_in()
+        if not (self._double_click and self.touch.on and not self._is_sleeping_anim and not self._is_peeking
+                and self.touch.double(event.position())):
+            self.trigger_happy_reaction(event.position().x(), event.position().y())
         event.accept()
 
     def wheelEvent(self, event):
@@ -2279,7 +2481,7 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
 
     def _show_context_menu(self, global_pos: QPoint):
         menu = QMenu(self)
-        menu.setStyleSheet("""
+        menu.setStyleSheet(styled("""
             QMenu {
                 background-color: #2b2b36;
                 color: #e0e0e0;
@@ -2302,139 +2504,80 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
                 background-color: #4a4a5a;
                 margin: 4px 8px;
             }
-        """)
+        """))
 
-        critique_act = QAction("呼叫锐评 (Ctrl+F9)", self)
-        critique_act.triggered.connect(self.request_critique.emit)
-        menu.addAction(critique_act)
-
-        act_reopen = QAction("打开刚才的评论", self)
-        act_reopen.triggered.connect(self.reopen_last_bubble)
-        menu.addAction(act_reopen)
-
-        act_live = QAction("结束陪看" if self.switch_states().get("live") else "开始陪看（看屏幕、聊天）", self)
-        act_live.triggered.connect(self.toggle_live_watch.emit)
-        menu.addAction(act_live)
-
-        companion.add_menu(menu, self)
-        play_menu = menu.addMenu("互动")
+        play_menu = pet_menu.begin(menu, self)
         if self._rig_handles("wave"):
-            pose_menu = play_menu.addMenu("摆个动作")
+            pose_menu = play_menu.addMenu(tr("摆个动作"))
             for k in GESTURE_KEYS:
                 if not self._rig_handles(k):
                     continue
                 if k == PROP_KEYS[0]:
-                    pose_menu = play_menu.addMenu("拿点东西")
-                a = QAction(ACTION_DEFS[k]["title"], self)
+                    pose_menu = play_menu.addMenu(tr("拿点东西"))
+                a = QAction(tr(ACTION_DEFS[k]["title"]), self)
                 a.triggered.connect(lambda _checked=False, k=k: self.request_pose(k))
                 pose_menu.addAction(a)
             if self._rig_handles("sit_loop"):
-                pose_menu = play_menu.addMenu("坐下")
-                for st, title in (("floor", "伸腿坐着"), ("floor_laptop", "玩电脑"), ("floor_hug", "抱膝坐着")):
+                pose_menu = play_menu.addMenu(tr("坐下"))
+                for st, title in (("floor", tr("伸腿坐着")), ("floor_laptop", tr("玩电脑")), ("floor_hug", tr("抱膝坐着"))):
                     a = QAction(title, self)
                     a.triggered.connect(lambda _checked=False, st=st: self.request_pose(st))
                     pose_menu.addAction(a)
 
-        a = QAction("降落" if self.is_flying() else "起飞", self)
+        a = QAction(tr("降落") if self.is_flying() else tr("起飞"), self)
         a.triggered.connect(lambda _checked=False, up=not self.is_flying(): self.request_flight(up))
         play_menu.addAction(a)
         self.add_screen_entries(play_menu)
+        if self._rig is not None:
+            self.face_capture.fill(play_menu)
         if bool(self.config_mgr.get("dev_desktop_agent_enabled", False)):
             self._add_window_entries(play_menu)
 
         if self._rig is not None and "O:scarf" in self._rig.gest:
-            wear_menu = menu.addMenu("装扮")
+            wear_menu = menu.addMenu(tr("装扮"))
             cur = str(self.config_mgr.get("pet_headwear", "") or "")
             for k, title in HEADWEAR_TITLES.items():
-                a = QAction(title, self)
+                a = QAction(tr(title), self)
                 a.setCheckable(True)
                 a.setChecked(k == cur)
                 a.triggered.connect(lambda _checked=False, k=k: self.set_outfit(headwear=k))
                 wear_menu.addAction(a)
             wear_menu.addSeparator()
-            a = QAction("围巾", self)
+            a = QAction(tr("围巾"), self)
             a.setCheckable(True)
             a.setChecked(bool(self.config_mgr.get("pet_scarf", False)))
             a.triggered.connect(lambda checked=False: self.set_outfit(scarf=checked))
             wear_menu.addAction(a)
             wear_menu.addSeparator()
-            a = QAction("调色盘（瞳色 / 头发 / 衣服 / RGB）…", self)
+            a = QAction(tr("调色盘…"), self)
             a.triggered.connect(lambda _checked=False: self.open_palette())
             wear_menu.addAction(a)
 
-        if self._rig is not None:
-            self.face_capture.fill(menu)
-
-        menu.addSeparator()
-
-        state = self.switch_states()
-        switch_menu = menu.addMenu("快捷开关")
-        for title, on, sig in (("语音播报 (Ctrl+F10)", state["tts"], self.toggle_tts),
-                               ("自动感知", state["auto"], self.toggle_auto)):
-            a = QAction(title, self)
-            a.setCheckable(True)
-            a.setChecked(bool(on))
-            a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
-            switch_menu.addAction(a)
-        if sys.platform == "win32":
-            a = QAction("全屏游戏时退到后台", self)
-            a.setCheckable(True)
-            a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
-            a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
-            switch_menu.addAction(a)
-        a = QAction("鼠标穿透（点不到她）", self)
-        a.triggered.connect(lambda _checked=False: self.toggle_click_through.emit())
-        switch_menu.addAction(a)
-        air_menu = switch_menu.addMenu("重力")
-        for mode, title in MODE_TITLES.items():
-            a = QAction(title, self)
-            a.setCheckable(True)
-            a.setChecked(mode == self.gravity_mode())
-            a.triggered.connect(lambda _checked=False, m=mode: self.set_gravity_mode(m))
-            air_menu.addAction(a)
-        # Says what a click does; still = walking and flying both unticked in the settings
-        move_act = QAction("禁止移动" if any(self.config_mgr.move_settings()) else "恢复移动", self)
-        move_act.triggered.connect(self.toggle_lock_move.emit)
-        switch_menu.addAction(move_act)
-
-        settings_act = QAction("设置中心", self)
-        settings_act.triggered.connect(self.open_settings.emit)
-        menu.addAction(settings_act)
-
-        sleep_act = QAction("睡眠模式 (关闭立绘与感知)", self)
-        sleep_act.triggered.connect(self.enter_sleep_mode.emit)
-        menu.addAction(sleep_act)
-
-        menu.addSeparator()
-
-        quit_act = QAction("退出程序", self)
-        quit_act.triggered.connect(self.quit_app.emit)
-        menu.addAction(quit_act)
-
+        pet_menu.end(menu, self)
         menu.exec(global_pos)
 
     def _add_window_entries(self, menu):
         """What she can do with the user's windows, in 互动."""
         menu.addSeparator()
-        act_carry = QAction("扛着窗口跑一段", self)
+        act_carry = QAction(tr("扛着窗口跑一段"), self)
         act_carry.triggered.connect(lambda: self.trigger_window_carry(announce=True))
         menu.addAction(act_carry)
 
-        act_push = QAction("推一下当前窗口", self)
+        act_push = QAction(tr("推一下当前窗口"), self)
         act_push.triggered.connect(lambda: self.trigger_window_push(announce=True))
         menu.addAction(act_push)
 
-        act_sit = QAction("去窗口边上坐着", self)
+        act_sit = QAction(tr("去窗口边上坐着"), self)
         act_sit.triggered.connect(lambda: self.trigger_window_sit(announce=True))
         menu.addAction(act_sit)
 
-        act_restore = QAction("恢复被移动的窗口原位", self)
+        act_restore = QAction(tr("恢复被移动的窗口原位"), self)
         act_restore.triggered.connect(lambda: self.dev_action_requested.emit("restore_windows"))
         menu.addAction(act_restore)
 
         menu.addSeparator()
         stopped = bool(self.switch_states().get("stopped"))
-        act_abort = QAction("恢复桌面操作" if stopped else "紧急停止", self)
+        act_abort = QAction(tr("恢复桌面操作") if stopped else tr("紧急停止"), self)
         act_abort.triggered.connect(lambda: self.dev_action_requested.emit("resume" if stopped else "abort_all"))
         menu.addAction(act_abort)
 
@@ -2442,31 +2585,62 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
         act = self.actions.get(self.current_action_key)
         if not act:
             return
-        use_rig = self._rig_active()
-        if not use_rig and not act["frames"]:
-            self._ensure_action_loaded(self.current_action_key)
-            if not act["frames"]:
-                return
-
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self._paint_now(painter)
+        self._paint_overlays(painter)
 
-        cx = self.width() / 2.0
-        cy = self.height() - 15.0
+    def _paint_now(self, painter):
+        """Her, or two pictures of her fading over."""
+        if self._fade is not None:
+            old, was_at, since = self._fade
+            now = time.perf_counter()
+            if since is None:                       # it begins when it is seen: loading a pack takes a while
+                since = now
+                self._fade = (old, was_at, since)
+            u = (now - since) / FADE_SEC
+            if u < 1.0:
+                k = max(0.0, u * u * (3.0 - 2.0 * u))
 
-        transform = QTransform()
-        transform.translate(cx + self._gaze_offset_x, cy + self._gaze_offset_y)
-        transform.rotate(self.tilt_angle)
-        flip_x = -1.0 if self._facing_left else 1.0
-        transform.scale(flip_x * self.scale_x_ease, self.scale_y_ease)
-        transform.translate(-cx, -cy)
+                def share(p):                       # (Plus with an opacity would not add up to a solid picture)
+                    self._paint_her(p)
+                    p.setClipping(False)
+                    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+                    p.fillRect(QRectF(0, 0, self.width() + 1, self.height() + 1), QColor(0, 0, 0, round(255 * k)))
+                new = self._layer(share)
+                painter.save()
+                painter.setOpacity(1.0 - round(255 * k) / 255)     # the old one goes along with her body
+                painter.drawPixmap(QPointF(self._body_off() + self._slide_now() - was_at, 0.0), old)
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)    # (together solid)
+                painter.setOpacity(1.0)
+                painter.drawPixmap(QPointF(0.0, 0.0), new)
+                painter.restore()
+                return
+            self._fade = None
+        self._paint_her(painter)
+
+    def _her_transform(self) -> QTransform:
+        """Mirrored, tilted and moved, as she is drawn now."""
+        cx, cy = self.width() / 2.0, self.height() - 15.0
+        t = QTransform()
+        t.translate(cx, cy)
+        t.scale((-1.0 if self._facing_left else 1.0) * self.scale_x_ease, self.scale_y_ease)
+        t.translate(-cx, -cy)
+        return t * self._swing() * QTransform.fromTranslate(self._slide_now() + self._shift_now() + self._tucked() + self._gaze_offset_x,
+                                                            self._gaze_offset_y) * self._top_transform()
+
+    def _paint_her(self, painter):
+        act, frame = self._before or (self.actions[self.current_action_key], self.current_frame)
+        use_rig = self._rig_active()
+        clip = self._peek_clip(use_rig)
+        if clip is not None:                    # Peeking: the body slides past the edge of the screen or window
+            painter.setClipRect(clip)
+
+        transform = self._her_transform()
         painter.setTransform(transform)
 
         if use_rig:
-            if self.current_action_key.startswith("peek"):
-                # Peeking: the body slides past the frame edge (the screen / window edge)
-                painter.setClipRect(QRectF(0, 0, 15 + 640.0 * self.scale_factor, self.height()))
             rig_tf = self._rig_transform()
             self._rig.prepare(RIG_TO_LOGICAL * self.scale_factor * (self.devicePixelRatioF() or 1.0), wait=False)
             # The mirror below and the rig's left/right eye colours must come from the same flag:
@@ -2474,30 +2648,26 @@ class DynamicDesktopPetWidget(PlacesBubble, GravityMixin, TravelMixin, QWidget):
             self._rig.facing_left = self._facing_left
             self._rig.paint(painter, rig_tf * transform)
             painter.resetTransform()
-            self._paint_overlays(painter)
             return
 
+        if not act["frames"]:
+            self._ensure_action_loaded(self.current_action_key)
+            if not act["frames"]:
+                painter.resetTransform()
+                return
         crop_x, crop_y, crop_w, crop_h = act["crop"]
         sf = self.scale_factor
         frames = act["frames"]
         frames.fit(crop_w * sf * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
-        frames.paint(painter, self.current_frame, QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf))
-        self._paint_gaze(painter, act)
-
+        frames.paint(painter, int(frame), QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf))
         painter.resetTransform()
-        self._paint_overlays(painter)
 
     def _paint_overlays(self, painter):
         for p in self.particles:
-            color = QColor(p.color)
-            color.setAlpha(max(0, min(255, int(p.alpha))))
-            font = QFont("Segoe UI Emoji", int(p.size))
-            painter.setFont(font)
-            painter.setPen(color)
-            painter.drawText(int(p.x), int(p.y), p.char)
+            p.paint(painter)
 
         if self._is_voice_listening:
-            draw_listening_mic(painter, self.width(), self.time_counter)
+            draw_listening_mic(painter, self._mic_x(), self.time_counter)
 
     def showEvent(self, event):
         super().showEvent(event)

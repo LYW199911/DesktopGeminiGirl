@@ -6,7 +6,8 @@ from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QMenu, QApplication
 from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSignal, QTimer
 from PyQt6.QtGui import QAction, QImage, QImageReader, QPainter, QPixmap
-from . import companion
+from lang import styled, tr
+from . import pet_menu
 from .bubble_place import PlacesBubble
 from .bubble_widget import SpeechBubble
 from .hidpi import for_screen
@@ -14,6 +15,7 @@ from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
 from .pet_travel import StaysInSight
 from .screens import saved_screen
+from .touch import Touch, by_height
 from brain.emotions import known
 from config_manager import ConfigManager
 from app_paths import ASSETS_DIR
@@ -42,11 +44,14 @@ WIDE = 1.44         # wider pictures (width : height) than this are made less hi
 class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
+    ask_picture = pyqtSignal()
+    see_picture = pyqtSignal()
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
     toggle_auto = pyqtSignal()
     toggle_step_back = pyqtSignal()
     toggle_click_through = pyqtSignal()
+    toggle_voice_only = pyqtSignal()
     toggle_live_watch = pyqtSignal()
     enter_sleep_mode = pyqtSignal()
     quit_app = pyqtSignal()
@@ -109,6 +114,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         self._anim_timer.timeout.connect(self._step_hover)
         self._anim_timer.start(80)
         self._sprite_enabled = True
+        self.touch, self._pressed_at, self._touched = Touch(self), None, None
+        self.setMouseTracking(True)             # (stroked without a button held)
 
         self._is_voice_listening = False
         self._right_long_pressed = False
@@ -193,6 +200,27 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
             print(f"[DesktopPet] Emotion triggered avatar switch: [{emotion}] -> {filename}", flush=True)
             self._load_avatar(full_path)
 
+    # ---- touched by the mouse (ui/touch.py): another of her pictures for a moment ----
+    def touch_voice(self) -> str:
+        return "main"
+
+    def touch_part(self, pos) -> str:
+        return by_height(pos.y(), 7.0, self.height() - 7.0)
+
+    def may_be_stroked(self) -> bool:
+        return self._sprite_enabled and not self.switch_states().get("live")
+
+    def touch_react(self, part: str, how: str, dx: float, dy: float):
+        if how == "end":
+            return
+        if self._touched is None:
+            before = self.avatar_path
+            self.set_emotion("shy" if part == "head" else "shocked")
+            if self.avatar_path == before:
+                return
+            self._touched = 0.0, self.current_filename, before
+        self._touched = time.perf_counter() + 2.0, *self._touched[1:]
+
     def switch_states(self) -> dict:
         """What the menu ticks; the controller replaces this with the live states."""
         return {"tts": self.config_mgr.get("enable_tts", True), "auto": self.config_mgr.get("auto_mode", True)}
@@ -248,6 +276,11 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         self._hover_offset += 0.35 * self._hover_direction
         if abs(self._hover_offset) >= 2.5:
             self._hover_direction *= -1
+        self.touch.tick()
+        if self._touched and time.perf_counter() > self._touched[0]:
+            (_, shown, before), self._touched = self._touched, None
+            if self.current_filename == shown:  # (else she has changed it herself since)
+                self._load_avatar(before)
 
         # Static edition stays stationary (gentle breathing hover only; wandering is exclusive to Dynamic Edition)
         self._facing_left = False
@@ -327,7 +360,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         if sys.platform != "darwin":
             self.raise_()
         self.bubble.set_replies(replies)
-        bw, bh = self.bubble.calculate_size(text)
+        bw, bh = self.bubble.fit(text)
 
         bx, by = self._calc_bubble_pos(bw, bh, new=True)
         self.bubble.move(bx, by)
@@ -339,7 +372,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         """Reopens the last critique in the interaction dialog for chatting."""
         last_text = self.bubble._full_text
         if not last_text or not last_text.strip():
-            self.show_critique("刚才还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！")
+            self.show_critique(tr("刚才还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！"))
             return
 
         self.bubble.hide()
@@ -354,6 +387,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._pressed_at = event.globalPosition().toPoint()
+            self.touch.end()
             event.accept()
         elif event.button() == Qt.MouseButton.MiddleButton:
             self.cycle_next_outfit()
@@ -367,6 +402,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         if event.buttons() == Qt.MouseButton.LeftButton:
             new_pos = event.globalPosition().toPoint() - self._drag_pos
             self.move(new_pos)
+            if self._pressed_at is not None and (event.globalPosition().toPoint() - self._pressed_at).manhattanLength() > 6:
+                self._pressed_at = None         # carried, not clicked
             if self.bubble.isVisible():
                 self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
                 if sys.platform != "darwin":
@@ -376,6 +413,8 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
                 dh = self.interaction_dialog.height()
                 self.interaction_dialog.move(new_pos.x() - dw + 45, new_pos.y() - dh - 10)
             event.accept()
+        elif event.buttons() == Qt.MouseButton.NoButton:
+            self.touch.moved(event.position(), event.globalPosition())
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -383,6 +422,9 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
                 "pet_pos_x": self.x(),
                 "pet_pos_y": self.y()
             })
+            if self._pressed_at is not None and self.touch.on:
+                self.touch.click(event.position())
+            self._pressed_at = None
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton:
             self._right_press_timer.stop()
@@ -395,12 +437,13 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self.touch.forget()                 # no words about the first click
             self.request_critique.emit()
             event.accept()
 
     def _show_context_menu(self, pos: QPoint):
         menu = QMenu(self)
-        menu.setStyleSheet("""
+        menu.setStyleSheet(styled("""
             QMenu {
                 background-color: rgba(30, 25, 45, 245);
                 color: #ffffff;
@@ -417,75 +460,26 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
                 background-color: #ff4e88;
                 color: #ffffff;
             }
-        """)
+        """))
 
-        act_settings = QAction("控制台与设置中心", self)
-        act_settings.triggered.connect(self.open_settings.emit)
-        menu.addAction(act_settings)
-
-        menu.addSeparator()
-
-        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
-        act_critique = QAction(f"呼叫{pet_name}锐评 (Ctrl+F9)", self)
-        act_critique.triggered.connect(self.request_critique.emit)
-        menu.addAction(act_critique)
-
-        act_reopen = QAction("打开刚才的评论", self)
-        act_reopen.triggered.connect(self.reopen_last_bubble)
-        menu.addAction(act_reopen)
-
-        companion.add_menu(menu, self)
-
-        act_live = QAction("结束陪看" if self.switch_states().get("live") else "开始陪看（实时看屏幕、聊天）", self)
-        act_live.triggered.connect(self.toggle_live_watch.emit)
-        menu.addAction(act_live)
+        play_menu = pet_menu.begin(menu, self)
+        self.add_screen_entries(play_menu)
 
         # Outfit submenu
-        outfit_menu = menu.addMenu("切换造型 (滚轮/中键/Ctrl+F11)")
+        outfit_menu = menu.addMenu(tr("切换造型 (滚轮/中键/Ctrl+F11)"))
         outfit_menu.setStyleSheet(menu.styleSheet())
 
         cfg_outfits = self.config_mgr.get("outfits", {})
         for emo in ["confident", "curious", "shocked", "relieved"]:
             fn = cfg_outfits.get(emo, EMOTION_MAP[emo])
-            label = OUTFIT_LABELS.get(emo, emo)
+            label = tr(OUTFIT_LABELS.get(emo, emo))
             action = QAction(label, self)
             action.setCheckable(True)
             action.setChecked(self.current_filename == fn)
             action.triggered.connect(lambda checked=False, target_fn=fn: self.change_outfit(target_fn))
             outfit_menu.addAction(action)
-        self.add_screen_entries(menu)
 
-        menu.addSeparator()
-
-        state = self.switch_states()
-        switch_menu = menu.addMenu("快捷开关")
-        switch_menu.setStyleSheet(menu.styleSheet())
-        for title, on, sig in (("语音播报 (Ctrl+F10)", state["tts"], self.toggle_tts), ("自动感知", state["auto"], self.toggle_auto)):
-            a = QAction(title, self)
-            a.setCheckable(True)
-            a.setChecked(bool(on))
-            a.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
-            switch_menu.addAction(a)
-        if sys.platform == "win32":
-            a = QAction("全屏游戏时退到后台", self)
-            a.setCheckable(True)
-            a.setChecked(bool(self.config_mgr.get("fullscreen_step_back", False)))
-            a.triggered.connect(lambda _checked=False: self.toggle_step_back.emit())
-            switch_menu.addAction(a)
-        a = QAction("鼠标穿透（点不到她）", self)
-        a.triggered.connect(lambda _checked=False: self.toggle_click_through.emit())
-        switch_menu.addAction(a)
-
-        act_sleep = QAction("睡眠模式 (关闭立绘与感知)", self)
-        act_sleep.triggered.connect(self.enter_sleep_mode.emit)
-        menu.addAction(act_sleep)
-
-        menu.addSeparator()
-
-        act_quit = QAction("退出程序", self)
-        act_quit.triggered.connect(self.quit_app.emit)
-        menu.addAction(act_quit)
-
+        pet_menu.end(menu, self)
         menu.exec(pos)
 
     def closeEvent(self, event):

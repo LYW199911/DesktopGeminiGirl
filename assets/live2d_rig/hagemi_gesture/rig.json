@@ -1164,6 +1164,118 @@
     "w": 291,
     "h": 61
    }
+  },
+  {
+   "id": "S:eye_near_happy",
+   "file": "side_eye_near_happy",
+   "pivot": [
+    502.0,
+    408.5
+   ],
+   "bounds": {
+    "x": 458,
+    "y": 391,
+    "w": 88,
+    "h": 35
+   }
+  },
+  {
+   "id": "S:eye_far_happy",
+   "file": "side_eye_far_happy",
+   "pivot": [
+    610.0,
+    409.0
+   ],
+   "bounds": {
+    "x": 592,
+    "y": 394,
+    "w": 36,
+    "h": 30
+   }
+  },
+  {
+   "id": "S:eye_near_heart",
+   "file": "side_eye_near_heart",
+   "pivot": [
+    500.0,
+    408.5
+   ],
+   "bounds": {
+    "x": 456,
+    "y": 368,
+    "w": 88,
+    "h": 81
+   }
+  },
+  {
+   "id": "S:eye_far_heart",
+   "file": "side_eye_far_heart",
+   "pivot": [
+    617.0,
+    412.0
+   ],
+   "bounds": {
+    "x": 595,
+    "y": 372,
+    "w": 44,
+    "h": 80
+   }
+  },
+  {
+   "id": "S:eye_near_dizzy",
+   "file": "side_eye_near_dizzy",
+   "pivot": [
+    500.0,
+    408.5
+   ],
+   "bounds": {
+    "x": 456,
+    "y": 368,
+    "w": 88,
+    "h": 81
+   }
+  },
+  {
+   "id": "S:eye_far_dizzy",
+   "file": "side_eye_far_dizzy",
+   "pivot": [
+    617.0,
+    412.0
+   ],
+   "bounds": {
+    "x": 595,
+    "y": 372,
+    "w": 44,
+    "h": 80
+   }
+  },
+  {
+   "id": "S:eye_near_squeeze",
+   "file": "side_eye_near_squeeze",
+   "pivot": [
+    504.0,
+    415.5
+   ],
+   "bounds": {
+    "x": 464,
+    "y": 389,
+    "w": 80,
+    "h": 53
+   }
+  },
+  {
+   "id": "S:eye_far_squeeze",
+   "file": "side_eye_far_squeeze",
+   "pivot": [
+    612.5,
+    416.5
+   ],
+   "bounds": {
+    "x": 594,
+    "y": 392,
+    "w": 37,
+    "h": 49
+   }
   }
  ]
 }

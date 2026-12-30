@@ -33,9 +33,10 @@ def _share(a: QRect, b: QRect) -> float:
 
 
 def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, windows: List[Tuple[QRect, float]] = (),
-           last: str = "", mouse: Optional[QPoint] = None, others: List[QRect] = ()) -> Spot:
+           last: str = "", mouse: Optional[QPoint] = None, others: List[QRect] = (), speech: List[QRect] = (), at: Optional[QPoint] = None, only: str = "") -> Spot:
     """head: the top of her head, where a bubble above points to. windows: [(rect, how bad covering it is)].
-    last: the side of the bubble now, kept unless another one is clearly better. others: pets beside her."""
+    last: the side of the bubble now, kept unless another one is clearly better. others: pets beside her. speech: their bubbles, which are to be read too.
+    at: where the bubble is; it stays there if that is as good as any other place. only: this side, if there is room."""
     bw, bh = size
     left, top = screen.x() + EDGE, screen.y() + EDGE
     right, bottom = screen.x() + screen.width() - EDGE - bw, screen.y() + screen.height() - EDGE - bh
@@ -46,6 +47,7 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
     low, high = head.x() - (bw - CORNER), head.x() - CORNER
     xs = [(low, 0.0), (high, 0.02), (head.x() - bw // 2, 0.03)]
     xs += [(v, 0.02) for r in main for v in (r.x() + r.width() + GAP, r.x() - GAP - bw)]
+    xs += [(at.x(), -0.01)] if at is not None else []
     for x, dislike in xs:
         x = _clamp(_clamp(x, low, high), left, right)
         tail = _clamp(head.x() - x, CORNER, bw - CORNER)
@@ -58,6 +60,7 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
     low, high = points_from - (bh - CORNER), points_to - CORNER
     ys = [points_from - bh // 2, body.y() + body.height() - bh]
     ys += [v for r in main for v in (r.y() + r.height() + GAP, r.y() - GAP - bh)]
+    ys[:0] = [at.y()] if at is not None else []
     for y in ys:
         y = _clamp(_clamp(y, low, high), top, bottom)
         tail = _clamp(_clamp(points_from, y + CORNER, y + bh - CORNER) - y, CORNER, bh - CORNER)
@@ -65,6 +68,7 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
             spots.append((Spot(body.x() - bw, y, "left", tail), 0.05))
         if body.x() + body.width() <= right:
             spots.append((Spot(body.x() + body.width(), y, "right", tail), 0.05))
+    spots = [e for e in spots if e[0].side == only] or spots
     if not spots:                                   # a very small screen
         x, y = _clamp(head.x() - bw // 2, left, right), _clamp(head.y() - bh, top, bottom)
         return Spot(x, y, "above", _clamp(head.x() - x, CORNER, bw - CORNER))
@@ -77,7 +81,8 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
     def badness(entry):
         s, dislike = entry
         r = rect(s)
-        total = dislike + sum(bad * _share(r, w) for w, bad in windows) + 0.8 * sum(_share(r, b) for b in (body, *others))
+        total = dislike + sum(bad * _share(r, w) for w, bad in windows) + 0.8 * sum(_share(r, b) for b in (body, *others)) \
+            + sum(0.4 + 2.0 * _share(r, b) for b in speech if _share(r, b) > 0.002)
         if s.side == last:
             total -= 0.12
         if mouse is not None and r.contains(mouse):
@@ -122,19 +127,26 @@ class PlacesBubble:
     """For the pet widgets: keeps self.bubble at a good place. They say where her head and body are."""
     LOOK_MS = 700
     company = staticmethod(lambda: ())      # the bodies of other pets (ui/second_pet.py)
+    speech = staticmethod(lambda: ())       # and their bubbles
+    neighbours = staticmethod(lambda: ())   # the bodies of other programs' pets (ui/neighbour.py)
+    _bubble_only = staticmethod(lambda: "")     # the only side for it, see choose
 
     def _bubble_anchor(self) -> Tuple[QPoint, QRect]:
         raise NotImplementedError
 
-    def _calc_bubble_pos(self, bw: int, bh: int, new: bool = False) -> Tuple[int, int]:
-        """new: a new line, so she looks at the windows again and may choose any side."""
+    def _bubble_area(self, screen, bw: int) -> QRect:
+        return screen.availableGeometry()
+
+    def _calc_bubble_pos(self, bw: int, bh: int, new: bool = False, stay: bool = False) -> Tuple[int, int]:
+        """new: a new line, so she looks at the windows again and may choose any side. stay: not without a reason."""
         head, body = self._bubble_anchor()
         screen = QApplication.screenAt(body.center()) or self.screen() or QApplication.primaryScreen()
         now = time.monotonic()
         if new or now - getattr(self, "_windows_at", 0.0) > self.LOOK_MS / 1000:
             self._windows_seen, self._windows_at = windows_on(screen), now
-        s = choose((bw, bh), head, body, screen.availableGeometry(), self._windows_seen,
-                   "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None, self.company())
+        s = choose((bw, bh), head, body, self._bubble_area(screen, bw), self._windows_seen,
+                   "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None,
+                   [*self.company(), *self.neighbours()], self.speech(), self.bubble.pos() if stay else None, self._bubble_only())
         self._bubble_side = s.side
         self.bubble.set_tail(s.side, s.tail)
         if new:
@@ -154,7 +166,7 @@ class PlacesBubble:
         if not b.isVisible():
             self._bubble_timer.stop()
         elif not b.moved_by_hand and not b.geometry().contains(QCursor.pos()):       # not while the user reads or clicks it
-            spot = QPoint(*self._calc_bubble_pos(b.width(), b.height()))
+            spot = QPoint(*self._calc_bubble_pos(b.width(), b.height(), stay=True))
             if spot != b.pos():
                 b.move(spot)
 
@@ -163,8 +175,19 @@ class Tail:
     """For the bubble widgets: the comic tail, on any of the four sides. TAIL: (margin without it, with it,
     how wide, how far it reaches out of the card, the line's width)."""
     TAIL = (6, 12, 14, 10, 2.0)
+    SIDES = 34                  # what is left and right of the text
     moved_by_hand = False
     _tail_from, _tail_at = "above", None
+
+    def fit(self, text: str) -> Tuple[int, int]:
+        """Takes the size for the next text; call it before the bubble goes to its place. Her last words go first:
+        while they are there, a smaller bubble is refused and stays too high (Qt says "Unable to set geometry")."""
+        self.type_timer.stop()
+        self.label.setText("")
+        w, h = self.calculate_size(text)
+        self.label.setFixedWidth(w - self.SIDES)
+        self.setFixedSize(w, h)
+        return w, h
 
     def set_tail(self, side: str, at: int):
         """side: where the bubble is, seen from her; the tail is on the other side."""

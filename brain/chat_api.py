@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import requests
 
 from brain import lm_studio
+from lang import tr
 
 OPENAI_URL = "https://api.openai.com/v1"
 OPENAI_MODEL = "gpt-6-luna"             # sees pictures, may answer without thinking first; follows gpt-4o-mini
@@ -80,7 +81,7 @@ def post(endpoint: str, payload: dict, headers: dict, timeout, local: bool = Fal
     """The answer of the server. local: a server on this computer, which may also fail over a picture;
     words: the text alone, for a model there that cannot see."""
     if local and lm_studio.off(payload.get("model") or "", endpoint):
-        raise requests.exceptions.ConnectionError("本机模型已经卸载，或者还在加载")
+        raise requests.exceptions.ConnectionError(tr("本机模型已经卸载，或者还在加载"))
     key, changed = (endpoint, payload.get("model")), []
     for what in _fits.get(key, ()):
         _change(payload, what)
@@ -102,6 +103,12 @@ def post(endpoint: str, payload: dict, headers: dict, timeout, local: bool = Fal
     return r
 
 
+def cannot_see(error: str) -> bool:
+    """Whether a server refused because its model takes no pictures (there is no common code for that)."""
+    low = (error or "").lower()
+    return bool(re.search(r"image|vision|multi-?modal|mmproj", low)) and not re.search(r"too (?:large|big|long)|exceed|image size|resolution|decode", low)
+
+
 def trouble(status: int, text: str, url: str = "", key: str = "", model: str = "") -> str:
     """The error in full, and what to do about it where that is known."""
     try:
@@ -116,15 +123,15 @@ def trouble(status: int, text: str, url: str = "", key: str = "", model: str = "
     said = re.sub(r"sk-[\w*\-]{6,}", "sk-…", re.sub(r"\s+", " ", said)).strip()[:400]
     low, hint = said.lower(), ""
     if status == 401 and _host(url) == "openrouter.ai" and key.startswith("sk-") and not key.startswith("sk-or-"):
-        hint = f"这不是 OpenRouter 的 Key。如果是 OpenAI 的，把接口地址改成 {OPENAI_URL}（点「用 OpenAI 官方」就行）。"
+        hint = tr("这不是 OpenRouter 的 Key。如果是 OpenAI 的，把接口地址改成 {openai_url}（点「用 OpenAI 官方」就行）。", openai_url=OPENAI_URL)
     elif status == 401 and is_openai(url) and key.startswith("sk-or-"):
-        hint = "这是 OpenRouter 的 Key，接口地址要填 https://openrouter.ai/api/v1。"
+        hint = tr("这是 OpenRouter 的 Key，接口地址要填 https://openrouter.ai/api/v1。")
     elif status == 401:
-        hint = "Key 不对，或者不是这个接口地址的。"
+        hint = tr("Key 不对，或者不是这个接口地址的。")
     elif status == 429 and "quota" in low or status == 402:
-        hint = "这个账号没有可用的额度了，要先去它的网站充值。"
+        hint = tr("这个账号没有可用的额度了，要先去它的网站充值。")
     elif is_openai(url) and "/" in model:
-        hint = f"OpenAI 的模型名不带「厂商/」，比如 {OPENAI_MODEL}。点「刷新」可以看到能用的模型。"
+        hint = tr("OpenAI 的模型名不带「厂商/」，比如 {openai_model}。点「刷新」可以看到能用的模型。", openai_model=OPENAI_MODEL)
     elif status in (400, 403, 404) and "model" in low and re.search(r"not exist|not found|not have access|invalid model|not a valid", low):
-        hint = "这个模型名用不了，点「刷新」换一个。"
-    return f"API 返回错误 ({status})：{said}" + (f"\n\n{hint}" if hint else "")
+        hint = tr("这个模型名用不了，点「刷新」换一个。")
+    return tr("API 返回错误 ({status})：{said}", status=status, said=said) + (f"\n\n{hint}" if hint else "")

@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 from app_paths import ASSETS_DIR
 from config_manager import ConfigManager
+from lang import styled, tr
 from .hidpi import PictureLabel
 
 QQ_GROUP = "1135775083"
@@ -18,10 +19,10 @@ class QQGroupPopupDialog(QDialog):
     def __init__(self, config_mgr: ConfigManager = None, parent=None):
         super().__init__(parent)
         self.config_mgr = config_mgr or ConfigManager()
-        self.setWindowTitle("哈Gemi · 欢迎加入官方交流反馈群")
+        self.setWindowTitle(tr("哈Gemi · 欢迎加入官方交流反馈群"))
         self.setFixedWidth(450)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
-        self.setStyleSheet("""
+        self.setStyleSheet(styled("""
             QDialog {
                 background-color: #161224;
                 color: #f4f1fa;
@@ -85,18 +86,18 @@ class QQGroupPopupDialog(QDialog):
                 background-color: #393057;
                 border: 1px solid #ff4e88;
             }
-        """)
+        """))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 16)
         layout.setSpacing(12)
 
-        lbl_title = QLabel("欢迎使用哈Gemi！加入官方 QQ 交流反馈群")
+        lbl_title = QLabel(tr("欢迎使用哈Gemi！加入官方 QQ 交流反馈群"))
         lbl_title.setObjectName("TitleLbl")
         lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(lbl_title)
 
-        lbl_desc = QLabel("遇到 Bug、更新异常、想分享自定义立绘/语音包或提功能建议，欢迎扫码入群交流。")
+        lbl_desc = QLabel(tr("遇到 Bug、更新异常、想分享自定义立绘/语音包或提功能建议，欢迎扫码入群交流。"))
         lbl_desc.setWordWrap(True)
         lbl_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_desc.setStyleSheet("color: #b7afc9; font-size: 12px;")
@@ -117,12 +118,12 @@ class QQGroupPopupDialog(QDialog):
 
         row_qq = QHBoxLayout()
         row_qq.addStretch()
-        row_qq.addWidget(QLabel("QQ 群号:"))
+        row_qq.addWidget(QLabel(tr("QQ 群号:")))
         lbl_qq = QLabel(QQ_GROUP)
         lbl_qq.setObjectName("HighlightLbl")
         lbl_qq.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         row_qq.addWidget(lbl_qq)
-        btn_copy_qq = QPushButton("复制群号")
+        btn_copy_qq = QPushButton(tr("复制群号"))
         btn_copy_qq.setObjectName("SecondaryBtn")
         btn_copy_qq.clicked.connect(lambda: QApplication.clipboard().setText(QQ_GROUP))
         row_qq.addWidget(btn_copy_qq)
@@ -131,12 +132,12 @@ class QQGroupPopupDialog(QDialog):
 
         row_mail = QHBoxLayout()
         row_mail.addStretch()
-        row_mail.addWidget(QLabel("作者 Gmail:"))
+        row_mail.addWidget(QLabel(tr("作者 Gmail:")))
         lbl_mail = QLabel(DEV_EMAIL)
         lbl_mail.setStyleSheet("color: #e4dff0; font-size: 12px;")
         lbl_mail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         row_mail.addWidget(lbl_mail)
-        btn_copy_mail = QPushButton("复制邮箱")
+        btn_copy_mail = QPushButton(tr("复制邮箱"))
         btn_copy_mail.setObjectName("SecondaryBtn")
         btn_copy_mail.clicked.connect(lambda: QApplication.clipboard().setText(DEV_EMAIL))
         row_mail.addWidget(btn_copy_mail)
@@ -146,10 +147,10 @@ class QQGroupPopupDialog(QDialog):
         layout.addWidget(card)
 
         bottom_h = QHBoxLayout()
-        self.chk_dont_show = QCheckBox("不再弹出此提示（可在设置中随时查看）")
+        self.chk_dont_show = QCheckBox(tr("不再弹出此提示（可在设置中随时查看）"))
         bottom_h.addWidget(self.chk_dont_show)
         bottom_h.addStretch()
-        btn_ok = QPushButton("知道了")
+        btn_ok = QPushButton(tr("知道了"))
         btn_ok.setMinimumWidth(92)
         btn_ok.clicked.connect(self.accept)
         bottom_h.addWidget(btn_ok)

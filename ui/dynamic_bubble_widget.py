@@ -3,6 +3,7 @@ from typing import Optional
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
+from lang import fonts, tr
 from .bubble_place import Tail
 from .quick_replies import QuickReplyBar
 
@@ -13,6 +14,7 @@ class DynamicSpeechBubble(Tail, QWidget):
     """
     closed = pyqtSignal()
     clicked = pyqtSignal()
+    name = ""                   # another pet than the main one says it
     quick_reply = pyqtSignal(str)
 
     def __init__(self, parent=None):
@@ -57,7 +59,7 @@ class DynamicSpeechBubble(Tail, QWidget):
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(0, 0, 0, 0)
 
-        self.title_label = QLabel("哈Gemi", self.card)
+        self.title_label = QLabel(self.card)
         t_font = QFont()
         t_font.setFamilies(["PingFang SC", "Microsoft YaHei UI", "Segoe UI", "sans-serif"])
         t_font.setPointSize(9)
@@ -127,7 +129,7 @@ class DynamicSpeechBubble(Tail, QWidget):
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.card.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.card.setToolTip("点击打开评论框，与哈Gemi继续吐槽互动")
+
 
         # Forward mouse events on card directly to this widget
         self.card.mousePressEvent = self.mousePressEvent
@@ -158,12 +160,16 @@ class DynamicSpeechBubble(Tail, QWidget):
                 self._bubble_scale = 1.0
                 self._bubble_font_size = 11
         self._style_loaded = True
+        self.title_label.setText(self.name or tr("哈Gemi"))
+        self.card.setToolTip("" if self.name else tr("点击打开评论框，与哈Gemi继续吐槽互动"))
 
         lbl_font = self.label.font()
+        lbl_font.setFamilies(fonts("PingFang SC", "Microsoft YaHei UI", "Segoe UI", "sans-serif"))
         lbl_font.setPointSize(self._bubble_font_size)
         self.label.setFont(lbl_font)
 
         t_font = self.title_label.font()
+        t_font.setFamilies(lbl_font.families())
         t_font.setPointSize(max(9, self._bubble_font_size - 1))
         self.title_label.setFont(t_font)
 
@@ -222,12 +228,7 @@ class DynamicSpeechBubble(Tail, QWidget):
         self._full_text = text
         self._current_index = 0
 
-        target_width, target_height = self.calculate_size(text)
-        avail_w = target_width - 34
-
-        self.label.setFixedWidth(avail_w)
-        self.setFixedSize(target_width, target_height)
-        self.label.setText("")
+        self.fit(text)
 
         if sys.platform == "darwin":
             from ui.macos_window import apply_macos_always_on_top

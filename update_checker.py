@@ -10,6 +10,8 @@ import subprocess
 import shutil
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from lang import later, tr
+
 GITHUB_REPO_OWNER = "LYW199911"
 GITHUB_REPO_NAME = "DesktopGeminiGirl"
 API_LATEST_RELEASE = f"https://api.github.com/repos/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
@@ -27,7 +29,7 @@ def this_machine_label(platform_name: str = None, machine: str = None) -> str:
         return "Windows"
     if platform_name == "darwin":
         m = (machine or _pf.machine() or "").lower()
-        return "macOS Apple 芯片" if m in ("arm64", "aarch64") else "macOS Intel"
+        return later("macOS Apple 芯片") if m in ("arm64", "aarch64") else "macOS Intel"
     return platform_name
 
 
@@ -202,7 +204,7 @@ class UpdateChecker(QObject):
         final_url = resp.url or ""
         m = re.search(r"/releases/tag/([^/?#]+)", final_url)
         if not m:
-            raise ValueError("无法从 GitHub 网页解析最新版本号")
+            raise ValueError(tr("无法从 GitHub 网页解析最新版本号"))
         tag_name = m.group(1)
 
         assets = []
@@ -228,7 +230,7 @@ class UpdateChecker(QObject):
             "tag_name": tag_name,
             "name": f"Ha-Gemi {tag_name}",
             "html_url": final_url,
-            "body": "（当前 IP 触发 GitHub API 限流，已自动切换至网页通道获取最新版本信息，点击下方按钮即可直接更新或查看完整发布日志。）",
+            "body": tr("（当前 IP 触发 GitHub API 限流，已自动切换至网页通道获取最新版本信息，点击下方按钮即可直接更新或查看完整发布日志。）"),
             "assets": assets,
         }
 
@@ -255,9 +257,9 @@ class UpdateChecker(QObject):
                         newer = is_newer_version(self.current_version, remote_tag)
                         self.check_finished.emit(data, newer, "")
                     except Exception as fb_err:
-                        self.check_finished.emit({}, False, f"GitHub 返回状态码: {resp.status_code}（网页降级也失败: {fb_err}）")
+                        self.check_finished.emit({}, False, tr("GitHub 返回状态码: {status}（网页降级也失败: {why}）", status=resp.status_code, why=fb_err))
                 else:
-                    self.check_finished.emit({}, False, f"GitHub 返回状态码: {resp.status_code}")
+                    self.check_finished.emit({}, False, tr("GitHub 返回状态码: {status}", status=resp.status_code))
             except Exception as e:
                 self.check_finished.emit({}, False, str(e))
 

@@ -28,10 +28,12 @@ class Window(NamedTuple):
     covers: bool                        # nothing behind it shows through
 
 
-def windows_on_screen(blocklist: Sequence[str] = (), allow: Optional[Tuple[str, str]] = None) -> List[Window]:
+def windows_on_screen(blocklist: Sequence[str] = (), allow: Optional[Tuple[str, str]] = None, only_keys: bool = False) -> List[Window]:
     """Every visible window of other programs, and those of her own that are kept out, the front one first. `allow`: (process, title) the user has
-    told her to look at all the same; never a file with API keys in it."""
+    told her to look at all the same; never a file with API keys in it. `only_keys`: those files alone count as private."""
     def secret(process: str, title: str) -> bool:
+        if only_keys:
+            return shows_keys(process, title)
         return is_private(process, title, list(blocklist)) and ((process, title) != allow or shows_keys(process, title))
 
     if sys.platform == "win32":
