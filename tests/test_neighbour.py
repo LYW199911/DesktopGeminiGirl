@@ -205,7 +205,8 @@ class Beside(unittest.TestCase):
         import ui.dynamic_pet_widget as dpw
         import ui.neighbour as un
         from ui import screens
-        self.app, self.there = QApplication.instance() or QApplication([]), None
+        self.app = Beside.app = QApplication.instance() or QApplication([])
+        self.there = None
         for p in (mock.patch.object(cm.ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),
                   mock.patch.object(cm.ConfigManager, "load", lambda s: s.config), mock.patch.object(bp, "windows_on", lambda s: []),
                   mock.patch.object(screens, "full_screen_keys", lambda s: set()), mock.patch.object(un, "last_input_idle_seconds", lambda: 1.0),

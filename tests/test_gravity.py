@@ -32,7 +32,7 @@ class Gravity(unittest.TestCase):
         from config_manager import ConfigManager
         import ui.dynamic_pet_widget as dpw
         import ui.pet_gravity as pg
-        self.app = QApplication.instance() or QApplication([])
+        self.app = Gravity.app = QApplication.instance() or QApplication([])
         self.clock = Clock()
         base = {"gravity_mode": "normal", "move_locked": False, "walk_enabled": False, "jetpack_fly_enabled": False,
                 "dev_desktop_agent_enabled": False, "window_interaction_enabled": False,

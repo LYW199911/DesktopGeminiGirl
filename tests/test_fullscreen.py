@@ -53,7 +53,8 @@ class OutOfSight(unittest.TestCase):
         from PyQt6.QtWidgets import QApplication
         from config_manager import ConfigManager
         import ui.dynamic_pet_widget as dpw
-        self.app, self.dpw = QApplication.instance() or QApplication([]), dpw
+        self.app = OutOfSight.app = QApplication.instance() or QApplication([])
+        self.dpw = dpw
         base = {"dynamic_idle_style": "live2d_rt", "walk_enabled": False, "jetpack_fly_enabled": False,
                 "dev_desktop_agent_enabled": False, "pet_pos_x": None, "pet_pos_y": None, "target_height": 240}
         for p in (mock.patch.object(ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),

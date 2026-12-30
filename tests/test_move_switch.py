@@ -64,7 +64,7 @@ class MenuAndSettings(unittest.TestCase):
         import main
         from ui.dynamic_pet_widget import DynamicDesktopPetWidget
         from ui.settings_window import SettingsWindow
-        self.app = QApplication.instance() or QApplication([])
+        self.app = MenuAndSettings.app = QApplication.instance() or QApplication([])
         self.cfg = cm.ConfigManager()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

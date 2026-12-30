@@ -25,7 +25,7 @@ class NoJumps(unittest.TestCase):
         import ui.pet_gravity as pg
         import ui.pet_travel as pt
         import ui.second_pet as sp
-        self.app = QApplication.instance() or QApplication([])
+        self.app = NoJumps.app = QApplication.instance() or QApplication([])
         self.clock = Clock()
         base = {"gravity_mode": "normal", "move_locked": False, "walk_enabled": False, "jetpack_fly_enabled": False,
                 "dev_desktop_agent_enabled": False, "window_interaction_enabled": False, "live2d_gaze_follow": False,
