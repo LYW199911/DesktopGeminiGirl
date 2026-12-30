@@ -20,6 +20,7 @@ LOOK = 0.1              # s; while she is dragged the windows are looked at this
 CHECK = 12              # steps between two looks at the window she peeks out from (besides the hook)
 JITTER = 4              # physical px it may move without anything happening
 COVERED = 3             # looks in a row with another window over that bit of its side
+LIGHT = 175             # from this lightness of the screen on the bar is a deeper grey
 WIDE = 10               # px the bar stands out from the edge
 SHADE = 10              # px around it for its shadow
 COME, GO, PRESS = 0.5, 0.1, 0.36        # s it takes to spring out, to go back, and to be pressed in when she holds on
@@ -37,8 +38,9 @@ class Hold(NamedTuple):
     window: Optional[dict] = None
 
 
-def _tab_picture(long: int, deep: int, k: float) -> QImage:
-    """The tab in frosted grey with its shadow, SHADE px around it but not beyond the edge, which is on the left. k: physical px per px."""
+def _tab_picture(long: int, deep: int, k: float, on_light: bool = False) -> QImage:
+    """The tab in frosted grey with its shadow, SHADE px around it but not beyond the edge, which is on the left. k: physical px per px.
+    on_light: a deeper grey, to be seen on something light."""
     import numpy as np
     fine, h, w = 3, round((long + 2 * SHADE) * k), round((deep + SHADE) * k)
 
@@ -57,18 +59,24 @@ def _tab_picture(long: int, deep: int, k: float) -> QImage:
     x = (np.arange(w * fine) + 0.5) / fine / k
     tab = np.clip((out[:, None] - x) * fine * k + 0.5, 0.0, 1.0).reshape(h, fine, w, fine).mean((1, 3))
     soft = blur(tab, 0.75)
-    shade = 0.34 * blur(tab, 4.0) * (1.0 - soft)
+    shade = (0.45 if on_light else 0.34) * blur(tab, 4.0) * (1.0 - soft)
     down = np.clip(((np.arange(h) + 0.5) / k - SHADE) / long, 0.0, 1.0)[:, None]
     across = np.clip((np.arange(w) + 0.5) / k / deep, 0.0, 1.0)
     grain = np.random.default_rng(3).normal(0.0, 2.2, (h, w))
     body = soft * (0.84 - 0.12 * across)
     rgba = np.empty((h, w, 4))
     for i, (light, less, dark) in enumerate(((210, 12, 24), (211, 12, 24), (222, 9, 40))):
+        light -= 50 if on_light else 0
         rgba[..., i] = (light - less * down - less / 2 * across + grain) * body + dark * shade * (1.0 - body)
     rgba[..., 3] = 255.0 * (body + shade * (1.0 - body))
     data = np.clip(rgba + 0.5, 0, 255).astype(np.uint8)
     data[..., :3] = np.minimum(data[..., :3], data[..., 3:])
     return QImage(data.tobytes(), w, h, 4 * w, QImage.Format.Format_RGBA8888_Premultiplied).copy()
+
+
+def _grab(scr, box: QRect) -> QImage:
+    at = box.topLeft() - scr.geometry().topLeft()
+    return scr.grabWindow(0, at.x(), at.y(), box.width(), box.height()).toImage()
 
 
 class SnapBar(QWidget):
@@ -86,13 +94,18 @@ class SnapBar(QWidget):
         self.on = False                         # she would hold on; False: gone, or just going
         self.pressed = False                    # going because she has taken hold
         self._since, self._picture = -9.0, None     # (when it came or began to go)
+        self._on_light = False
 
-    def come(self, kind: str, tab: QRect):
+    def come(self, kind: str, tab: QRect, pet: Optional[QWidget] = None):
         if kind != self.kind or tab.size() != self.tab.size():
             self._picture = None
             self.update()
         if not self.on or kind != self.kind:
             self._since = time.perf_counter()
+            if not self.isVisible():            # (once, before it covers that itself)
+                light = self._behind(tab, pet) > LIGHT
+                if light != self._on_light:
+                    self._on_light, self._picture = light, None
         self.on, self.pressed, self.kind, self.tab = True, False, kind, QRect(tab)
         left, below = (0 if kind in ("peek_win_right", "screen_left") else SHADE), (0 if kind == "top_perch" else SHADE)
         room = tab.adjusted(-left, -SHADE, 0 if kind in ("peek_win_left", "screen_right") else SHADE, below)
@@ -101,6 +114,31 @@ class SnapBar(QWidget):
         if not self.isVisible():
             self.show()
             self.raise_()                       # (in front of her: her body is right there)
+
+    @staticmethod
+    def _behind(tab: QRect, pet: Optional[QWidget] = None) -> float:
+        """How light the screen is there, 0..255, looking past the pet: her hair often lies over it already."""
+        scr = QApplication.screenAt(tab.center())
+        if scr is None:
+            return 0.0
+        img = _grab(scr, tab)
+        if img.isNull():
+            return 0.0
+        her = QImage(tab.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        her.fill(0)
+        if pet is not None:
+            pet.render(her, pet.pos() - tab.topLeft(), flags=QWidget.RenderFlag.DrawChildren)
+        across, down = (24, 2) if tab.width() > tab.height() else (2, 24)
+        free, seen = [], []
+        for i in range(across):
+            for j in range(down):
+                x, y = (i + 0.5) / across, (j + 0.5) / down
+                light = img.pixelColor(int(x * img.width()), int(y * img.height())).lightness()
+                seen.append(light)
+                if her.pixelColor(int(x * her.width()), int(y * her.height())).alpha() == 0:
+                    free.append(light)
+        seen = sorted(free or seen)
+        return float(seen[len(seen) // 2])
 
     def go(self):
         if self.on:
@@ -131,7 +169,7 @@ class SnapBar(QWidget):
         w, h, flat = self.width(), self.height(), self.kind == "top_perch"
         if self._picture is None:
             k = self.devicePixelRatioF() or 1.0
-            self._picture = _tab_picture(*((self.tab.width(), self.tab.height()) if flat else (self.tab.height(), self.tab.width())), k)
+            self._picture = _tab_picture(*((self.tab.width(), self.tab.height()) if flat else (self.tab.height(), self.tab.width())), k, self._on_light)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if flat:                                # drawn as if the edge were on the left
@@ -223,7 +261,7 @@ class WindowSideMixin:
         if at is not None:
             if self._bar is None:
                 self._bar = SnapBar()
-            self._bar.come(at.kind, at.bar)
+            self._bar.come(at.kind, at.bar, self)
         elif self._bar is not None:
             self._bar.go()
 

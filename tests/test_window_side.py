@@ -401,6 +401,38 @@ class WindowSide(Pets):
             self.assertTrue(150 < c[3] < 235 and c[:3].min() > 170, c)
             self.assertTrue(0 < a[a.shape[0] // 2, tab.width() + 3, 3] < 90)       # its shadow
 
+    def test_it_can_be_told_from_what_is_behind_it(self):
+        for behind in (20, 90, 160, 200, 235, 255):
+            pic = QImage(40, 40, QImage.Format.Format_RGB32)
+            pic.fill(0x010101 * behind)
+            with mock.patch("ui.window_side._grab", lambda *a: pic):
+                p = self.beside(None)
+                self.carry(p, "right")
+            self.ticks(p, 60)
+            a = self.look_of_it(p)
+            r, g, b, alpha = a[a.shape[0] // 2, p._bar.tab.width() // 2]
+            seen = (g * alpha + behind * (255 - alpha)) / 255
+            self.assertGreater(abs(seen - behind), 25, behind)
+
+    def test_she_is_not_taken_for_what_is_behind_it(self):
+        from ui.window_side import SnapBar
+        from PyQt6.QtCore import QRect
+        p = self.pet()
+        full = QImage(p.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        for ground, her in ((255, 20), (20, 255)):
+            full.fill(0)
+            p.render(full, flags=p.RenderFlag.DrawChildren)
+            rows = [y for y in range(full.height()) if full.pixelColor(full.width() // 2, y).alpha() > 200]
+            box = QRect(full.width() // 2 - 5, rows[0] - 40, 10, rows[-1] - rows[0] + 60)
+            pic = QImage(box.size(), QImage.Format.Format_RGB32)
+            for y in range(box.height()):
+                for x in range(box.width()):
+                    on_her = full.pixelColor(box.x() + x, box.y() + y).alpha() > 0
+                    pic.setPixel(x, y, 0x010101 * (her if on_her else ground))
+            with mock.patch("ui.window_side._grab", lambda *a: pic):
+                self.assertEqual(SnapBar._behind(box.translated(p.pos()), p), ground)
+                self.assertEqual(SnapBar._behind(box.translated(p.pos())), her)     # (as it would be else)
+
     def test_it_springs_out_and_is_pressed_in(self):
         p = self.beside(None)
         self.carry(p, "right", 120)
