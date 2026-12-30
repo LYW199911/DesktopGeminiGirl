@@ -104,7 +104,7 @@ class Gravity(unittest.TestCase):
 
     @staticmethod
     def feet(p):
-        return p.y() + p.height() - round(12 * p.scale_factor)
+        return p.y() + p._soles()
 
     def test_on_a_window_edge_at_every_scaling(self):
         for k in (1.0, 1.25, 1.5, 2.0):
@@ -120,6 +120,48 @@ class Gravity(unittest.TestCase):
                 self.steps(p, 30)
                 self.assertAlmostEqual(p.x(), x + 120 / k, delta=1.5)
                 self.assertAlmostEqual(self.feet(p), 540 / k, delta=1)
+
+    def test_no_gap_between_her_and_the_window(self):
+        p = self.on_a_window(1.0)
+        self.steps(p, 30)
+        im = p.grab().toImage()
+        k = im.devicePixelRatio()
+        low = max(y for y in range(im.height()) if sum(im.pixelColor(x, y).alpha() > 120 for x in range(im.width())) > 6)
+        self.assertAlmostEqual(p.y() + low / k, 600, delta=5)
+
+    def test_her_window_goes_while_she_sits_on_it(self):
+        import perception.window_interaction as wi
+        p = self.on_a_window(1.0)
+        p._sit_state = {"hwnd": 0, "edge": "floor", "rel": 0.0, "dpr": 1.0, "until": 1e12, "tick": 0, "detached": False}
+        with mock.patch.object(wi, "get_window_rect", lambda h: None):
+            self.steps(p, 200)
+        self.assertIsNone(p._sit_state)
+        self.assertIsNone(p._air)                               # (not hanging there and struggling)
+        self.assertNotEqual(p.current_action_key, "dangling")
+        self.assertEqual(p.y(), p._ground_y())
+
+    def test_moves_in_the_same_instant_as_the_window(self):
+        import perception.window_interaction as wi
+        hooks, n = {}, iter(range(1, 9))
+
+        def watch(hwnd, call):
+            k = next(n)
+            hooks[k] = hwnd, call
+            return k
+        with mock.patch.object(wi, "watch_window_moves", watch), mock.patch.object(wi, "unwatch_window_moves", lambda h: hooks.pop(h, None)):
+            p = self.on_a_window(1.0)
+            self.steps(p, 2)
+            (hwnd, moved), = hooks.values()
+            self.assertEqual(hwnd, 77)
+            x, y = p.x(), p.y()
+            for i in range(1, 30):                              # dragged along, no step of her own in between
+                self.rect.update(left=150 + 7 * i, top=600 - 3 * i)
+                moved()
+                self.assertEqual((p.x() - x, p.y() - y), (7 * i, -3 * i))
+            self.mouse(p, QEvent.Type.MouseButtonPress, p.x() + p.width() // 2, p.y() + p.height() // 2)
+            self.steps(p, 2)
+            self.assertEqual(hooks, {})                         # taken off it: she does not look after it any more
+            self.mouse(p, QEvent.Type.MouseButtonRelease, p.x() + p.width() // 2, p.y() + p.height() // 2)
 
     def test_walking_on_a_window_edge(self):
         p = self.on_a_window(1.5)
@@ -142,7 +184,7 @@ class Gravity(unittest.TestCase):
         with mock.patch.object(dpw, "now", lambda: [a, b]):
             x, y = p._perch_spot({**self.rect, "left": 2700, "top": 500})
         self.assertAlmostEqual(x + p.width() / 2, 2700 + off, delta=1)
-        self.assertAlmostEqual(y + p.height() - round(12 * p.scale_factor), 500, delta=1)
+        self.assertAlmostEqual(y + p._soles(), 500, delta=1)
 
     def drag(self, p, dy, dx=0):
         x, y = p.x() + p.width() // 2, p.y() + p.height() // 2

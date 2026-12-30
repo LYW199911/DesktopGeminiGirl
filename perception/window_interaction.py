@@ -444,6 +444,7 @@ def find_window_snap_target(
     screen_h: int,
     win_info: Optional[Dict[str, Any]],
     scale_factor: float = 0.65,
+    feet: Optional[float] = None,
 ) -> Optional[Tuple[str, int, int, Dict[str, Any]]]:
     """
     Detect if (pet_x, pet_y) is near an interactable window's top edge (perch)
@@ -451,6 +452,7 @@ def find_window_snap_target(
     Returns (kind, snap_x, snap_y, win_info) where kind is
     'top_perch', 'peek_win_left', or 'peek_win_right'.
     win_info may have the "frame" one can see besides its "rect" (see get_window_frame_rect): she hides behind that.
+    feet: px from the top of the pet to the soles (default: just above the lower end of the picture).
     """
     if not win_info or not win_info.get("rect"):
         return None
@@ -462,13 +464,13 @@ def find_window_snap_target(
 
     pet_cx = pet_x + pet_w // 2
     pet_cy = pet_y + pet_h // 2
-    foot_overlap = int(round(12 * scale_factor))
-    pet_foot_y = pet_y + pet_h - foot_overlap
+    foot_y = int(round(pet_h - 12 * scale_factor if feet is None else feet))
+    pet_foot_y = pet_y + foot_y
 
     # 1. Top titlebar perch: pet feet near win_top and horizontally over the window
     min_perch_y = screen_top - int(round(10 * scale_factor))
     if abs(pet_foot_y - wt) <= 36 and (wl - 20) <= pet_cx <= (wr + 20):
-        snap_y = wt - pet_h + foot_overlap
+        snap_y = wt - foot_y
         if snap_y >= min_perch_y:
             snap_x = max(screen_left, min(screen_left + screen_w - pet_w, pet_x))
             return ("top_perch", snap_x, snap_y, win_info)

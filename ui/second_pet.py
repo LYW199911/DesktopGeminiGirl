@@ -268,6 +268,15 @@ class SecondPet(DynamicDesktopPetWidget):
             self.set_action("idle")
         return True
 
+    def _standing_y(self) -> int:
+        return self._hop[1] if self._hop else self.y()
+
+    def _go_with_ground(self, by: int):
+        if self._hop:
+            self._hop = self._hop[0], self._hop[1] + by, *self._hop[2:]
+        else:
+            super()._go_with_ground(by)
+
     def _step_gravity(self, fly_on: bool):
         if self._hop is None:
             super()._step_gravity(fly_on)
@@ -407,7 +416,7 @@ class SecondPetKeeper(QObject):
         if self.cfg.get("second_pet_x") is None:            # her first time: beside the main pet, on the ground
             here, x = main._here(screens.now()), p.beside(main._bubble_anchor()[1], 1.4)
             if x is not None:
-                p.move(x, here.avail[1] + here.avail[3] - round(p._soles()))
+                p.move(x, p._ground_y(QRect(*here.avail)))
         self.rules = Together(time.monotonic, disturbs=self._in_the_way)
         p.show()
 

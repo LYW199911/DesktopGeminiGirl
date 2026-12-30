@@ -111,6 +111,14 @@ class FullScreen(unittest.TestCase):
         self.assertEqual(pick([((2560, 0, 4480, 1080), True), film], [one, two]), set())
         self.assertEqual(pick([film, ((0, 0, 2560, 1440), False)], [one, two]), {0, 1})
 
+    def test_a_game_left_with_the_desktop_key_has_the_taskbar_over_it(self):
+        from perception.full_screen import under_a_bar
+        game = (0, 0, 2560, 1440)
+        self.assertTrue(under_a_bar(game, [(0, 1392, 2560, 1440)]))
+        self.assertFalse(under_a_bar(game, []))                                                # it is in front of the taskbar
+        self.assertFalse(under_a_bar(game, [(0, 1438, 2560, 1486)]))                           # a taskbar that hides by itself
+        self.assertFalse(under_a_bar(game, [(2560, 1032, 4480, 1080)]))                        # that of the other screen
+
 
 try:
     from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt

@@ -12,16 +12,19 @@ from __future__ import annotations
 import math
 import time
 
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QPoint, QRect
 from PyQt6.QtWidgets import QApplication
 
 from ui import screens
+from ui.ground import ground, level
 
 MODES = ("normal", "anti")
 JET_KEYS = ("jetpack_start", "jetpack_fly", "jetpack_end")
 FEET_Y = 323.0                      # frame row her soles rest on, in every action pack and the rig
 FALL_G, FALL_MAX = 2600.0, 1900.0   # px/s^2, px/s
 DOZE_G, DOZE_MAX = 420.0, 170.0     # asleep she sinks like a feather
+HEM_SITS, HEM_CURLED = 11.0, 7.0     # rows of the frame that she reaches below the ground, sitting and curled up asleep
+HEM_SEC = 0.3                       # (at the edge of the screen they would be cut off: there she is that much higher)
 SNAP = 12                           # this close to the ground counts as standing on it
 LAND_SEC = 0.28
 THROW_SLOW, THROW_FAST = 180.0, 420.0       # px/s of the hand: below it she was put down, from there on thrown
@@ -39,6 +42,10 @@ class GravityMixin:
         self._throw = None              # (from x, how far sideways, for how long, since how long) she flies
         self._jet_free = False          # this flight was asked for: the settings' flying switch does not matter
         self._land_t = 0.0
+        self._lows = ground.lows()      # how far below the taskbar's top the ground is, see _ride_ground
+        self._rode_at = 0.0
+        self._hem = 0.0                 # 0..HEM_SITS
+        self._on_lift = False           # it has just carried her
         self._gravity_seen = self.gravity_mode()
 
     def gravity_mode(self) -> str:
@@ -52,14 +59,19 @@ class GravityMixin:
 
     # ---- the ground ----
     def _ground_y(self, geom=None) -> int:
-        """Widget top at which her soles touch the taskbar of the screen she is on."""
+        """Widget top at which her soles touch the ground of the screen she is on: the taskbar, or the edge of the
+        screen while something in full screen covers that."""
+        return int(round(self._ground_line(geom)))
+
+    def _ground_line(self, geom=None, lows=None) -> float:
         if geom is None:
             mid = QPoint(self.x() + self.width() // 2, self.y() + self.height() // 2)
             screen = QApplication.screenAt(mid) or self.screen() or QApplication.primaryScreen()
             if screen is None:
                 return self.y()
             geom = screen.availableGeometry()
-        return int(round(geom.y() + geom.height() - 15 - FEET_Y * self.scale_factor))
+        return (level(self._lows if lows is None else lows, geom.x() + geom.width() / 2, geom.y() + geom.height() / 2,
+                      geom.y() + geom.height(), self._hem * self.scale_factor) - 15 - FEET_Y * self.scale_factor)
 
     def _on_ground(self) -> bool:
         return self.y() >= self._ground_y() - SNAP
@@ -74,6 +86,56 @@ class GravityMixin:
 
     def _bubble_follow(self):
         self._ride_bubble()
+
+    # ---- the ground goes down for a film, and up again ----
+    def _ride_ground(self):
+        """What stands, walks, sits or sleeps on the ground goes along with it, just as it is. With anti-gravity she
+        stays where she is when it goes down; only from below the taskbar she is lifted up again."""
+        self._on_lift = False
+        now = time.perf_counter()
+        dt, self._rode_at = max(0.0, min(0.05, now - self._rode_at)), now
+        ground.step()
+        lows, was = ground.lows(), self._lows
+        anti = self.gravity_mode() == "anti"
+        hem = (HEM_SITS if self._sit_state is not None and self._sit_state["edge"] == "floor" else
+               HEM_CURLED if self._is_sleeping_anim and (self._rig is None or self._sleep_curled) else 0.0)
+        if was:                                 # (else it makes no difference yet)
+            step = HEM_SITS * dt / HEM_SEC
+            hem = max(self._hem - step, min(self._hem + step, hem))
+        if lows == was and hem == self._hem:
+            return
+        spot, before, line = self._nav_ground(), self._ground_y(), self._ground_line()
+        stands = (abs(self._standing_y() - before) <= SNAP and self._air is None and self._trip is None
+                  and self._nav_state != "jetpack_fly" and not (self.is_dragging or self._is_peeking or self._carry_state or self._perched_hwnd)
+                  and (self._sit_state is None or self._sit_state["edge"] == "floor"))
+        self._lows, self._hem = lows, hem
+        if anti and not (stands and self._ground_line() < line):
+            self._lows, stands = ground.goals(), False
+        by = self._ground_y() - before
+        if spot is not None and self._nav_target[1] == spot:            # on her way down to it
+            trip = self._trip is not None and self._trip.mark is self._nav_target
+            self._nav_target = (self._nav_target[0], self._nav_ground())
+            if trip:
+                self._trip.mark = self._nav_target
+        if stands and by:
+            self._go_with_ground(by)
+            self._on_lift = True
+            if by > 0 and lows != was and self._ground_line() >= self._ground_line(lows=ground.goals()):
+                self._land_t = now
+
+    def _nav_ground(self):
+        """Her place on the ground where she is going, or None."""
+        if not self._nav_target:
+            return None
+        x, y = self._nav_target
+        at = screens.at(screens.now(), x + self.width() / 2, y + self.height() / 2)
+        return self._ground_y(QRect(*at.avail)) if at else None
+
+    def _standing_y(self) -> int:
+        return self.y()
+
+    def _go_with_ground(self, by: int):
+        self.move(self.x(), self.y() + by)
 
     # ---- in the air ----
     def _start_fall(self, vx: float = 0.0, vy: float = 0.0):
@@ -142,7 +204,9 @@ class GravityMixin:
         self._perched_hwnd = 0
         if self._on_ground():
             self.set_action("idle")
-        elif self.gravity_mode() == "anti":
+            return
+        self._sit_state = None          # (sat there on the window: nobody falls or flies sitting down)
+        if self.gravity_mode() == "anti":
             self._start_hover()
         else:
             self._start_fall()
@@ -203,7 +267,7 @@ class GravityMixin:
             self._gravity_changed(mode)
         if self._nav_state == "jetpack_end" and self._nav_target is None and self.current_action_key != "jetpack_end":
             self._nav_state = None          # something else played before the jetpack was away
-        if self._is_peeking:
+        if self._is_peeking and self._top is None:
             self._sink(dt)
         if (self._nav_state or self._carry_state or self._is_peeking or self._sit_state is not None
                 or self._perched_hwnd or self.current_action_key == "push_end"):

@@ -244,6 +244,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self._nav_walk_action = "walk_slow"
         self._nav_fx = 0.0
         self._nav_fy = 0.0
+        self._perch_hook = (0, 0)          # (window, WinEvent hook) that moves her with the window she stands on
         self._perched_hwnd = 0
         self._perched_win_offset = (0, 0)
         self._perched_check_tick = 0
@@ -580,15 +581,16 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
                 (rig.rig["eyeLCenter"][0] + rig.rig["eyeRCenter"][0]) / 2.0 + rig.pose["dx"],      # (beside an edge she is off the middle)
                 (rig.rig["eyeLCenter"][1] + rig.rig["eyeRCenter"][1]) / 2.0))
             lx = self.width() - c.x() if self._facing_left else c.x()
-            eye = self.mapToGlobal(QPoint(int(lx), int(c.y())))
+            at = self._top_transform().map(QPointF(lx, c.y()))
+            eye = self.mapToGlobal(QPoint(int(at.x()), int(at.y())))
             dx, dy = cur.x() - eye.x(), eye.y() - cur.y()
+            if self._head_down():
+                dx, dy = -dx, -dy
             gx = max(-1.0, min(1.0, dx / (abs(dx) + 260.0) * 1.15))
             gy = max(-1.0, min(1.0, dy / (abs(dy) + 200.0) * 1.15))
             rig.gaze_target = (gx, gy)
         else:
             rig.gaze_target = (0.0, 0.0)
-        if self.current_action_key == "peek" and self._peek_mouse_near():
-            rig.peek_notice()
         # Mouth: as loud as her voice is, or syllable-like flaps where that is not known
         now_t = time.perf_counter()
         if now_t < self._speak_until:
@@ -791,7 +793,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
             x = self._rig.pose["dx"] * RIG_TO_LOGICAL
         else:
             x = PACK_PEEK_X.get(self.current_action_key, 0.0)
-        return (-x if self._facing_left else x) * self.scale_factor + self._shift_now()
+        return (-x if self._facing_left else x) * self.scale_factor + self._shift_now() + self._tucked()
 
     def _slide_now(self) -> float:
         px, since, sec = self._slide
@@ -910,8 +912,8 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
             self._is_sleeping_anim = False
             self.set_action("idle")
 
-    def enter_peek_mode(self, side: str = "right", duration_ms: int = 180000, edge_x: Optional[int] = None):
-        """Hides half-body behind a screen or window edge and peeks head out until clicked or timer expires."""
+    def enter_peek_mode(self, side: str = "right", duration_ms: Optional[int] = 180000, edge_x: Optional[int] = None):
+        """Hides half-body behind a screen or window edge and peeks head out until clicked or timer expires (None: it never does)."""
         if not self.actions.get("peek"):
             return
         self._air = None
@@ -922,6 +924,10 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self._let_side_go()
         self._peek_shift = 0
         self._peek_restore_x = self.x()
+        self._reach, self._reach_v = 0.0 if self._rig_active() else 1.0, 0.0    # (the drawn frames go in as far as that)
+        if side == "top":
+            self._hang_up()
+            return
         to_left = side == "left"
         target_x = None
         if edge_x is not None:
@@ -945,14 +951,18 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self.scale_x_ease = 1.0
         self.scale_y_ease = 1.0
         self.set_action("peek_enter" if self.actions.get("peek_enter") else "peek")
-        self._peek_timer.start(max(10000, int(duration_ms)))
+        self._peek_timer.stop()
+        if duration_ms is not None:             # (None: the user put her there, so she stays)
+            self._peek_timer.start(max(10000, int(duration_ms)))
         self._bubble_to_edge()
 
     def _exit_peek_mode(self):
         if not getattr(self, "_is_peeking", False):
             return
         self._peek_timer.stop()
-        if self.actions.get("peek_exit") and self.current_action_key != "peek_exit":
+        if self._hanging():
+            self._come_down()
+        elif self.actions.get("peek_exit") and self.current_action_key != "peek_exit":
             self.set_action("peek_exit")
         else:
             self._finish_peek_exit()
@@ -973,13 +983,6 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self._move_under(aligned_x)
         if not self._flush_action_queue():
             self.set_action("idle")
-
-    def _peek_mouse_near(self) -> bool:
-        """The mouse is near the bit of her that shows beside the edge (tucked in that may be only an ear)."""
-        cur = self.mapFromGlobal(QCursor.pos())
-        edge = self._edge_in_widget()
-        top = self.height() - 15 - 301 * self.scale_factor
-        return abs(cur.x() - edge) < 150 * self.scale_factor and top - 40 < cur.y() < top + 160 * self.scale_factor
 
     def _is_moving_nav(self) -> bool:
         return self._nav_state in ("walking", "jetpack_start", "jetpack_fly", "jetpack_end")
@@ -1100,10 +1103,12 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
     def update_size(self, new_height: int):
         grounded = self._air is None and not self._nav_state and abs(self._ground_y() - self.y()) <= 12
-        soles = self.y() + self._soles()
+        soles, wide = self.y() + self._soles(), self.width()
         self.scale_factor = max(0.35, min(0.85, new_height / 380.0))
         self._apply_size()
-        if self._is_peeking and not self._peek_shift:
+        if self._hanging():
+            self.move(self.x() + (wide - self.width()) // 2, self.y())
+        elif self._is_peeking and not self._peek_shift:
             self.move(self._beside_edge(), round(soles - self._soles()))
         elif grounded:
             self.move(self.x(), self._ground_y())
@@ -1183,6 +1188,9 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         x, w, s = self.x(), self.width(), self.scale_factor
         head = QPoint(x + int(w * 0.5) - 8, self.y() + int(24 * s) + 14)
         body = QRect(x + int(w * 0.32), self.y() + int(24 * s), int(w * 0.36), self.height() - int(24 * s) - 28)
+        if self._head_down():
+            shown = self._shown(max(0.0, self._reach))
+            return QPoint(shown.center().x(), shown.y()), shown
         return self._peek_anchor(head, body) if self.current_action_key.startswith("peek") else (head, body)
 
     def switch_states(self) -> dict:
@@ -1638,7 +1646,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
     def _perch_feet(self):
         """Her feet from the top left of her window, as a perch counts them (find_window_snap_target)."""
-        return self.width() / 2, self.height() - int(round(12 * self.scale_factor))
+        return self.width() / 2, int(round(self._soles()))
 
     def _perch_offset(self, rect: dict):
         """Where her feet are on a window, in physical px from its corner. Win32 has physical px and
@@ -1653,6 +1661,31 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         lx, ly = nearest(now(), x, y).logical(x, y)
         fx, fy = self._perch_feet()
         return int(round(lx - fx)), int(round(ly - fy))
+
+    def _watch_perch(self):
+        """Standing on a window she moves in the same instant it does, as when she sits on its edge."""
+        hwnd, hook = self._perch_hook
+        if hwnd == self._perched_hwnd:
+            return
+        from perception.window_interaction import unwatch_window_moves, watch_window_moves
+        unwatch_window_moves(hook)
+        hwnd = self._perched_hwnd
+        self._perch_hook = (hwnd, watch_window_moves(hwnd, self._ride_perch) if hwnd else 0)
+
+    def _ride_perch(self):
+        """Back to her place on the window she stands on; if that has gone, down she goes."""
+        if not self._perched_hwnd or self.is_dragging or self._nav_state or self._is_peeking or self._carry_state:
+            return
+        from perception.window_interaction import get_window_rect
+        rect = get_window_rect(self._perched_hwnd)
+        if not rect:
+            self._lose_support()
+            return
+        spot = self._perch_spot(rect)
+        if spot != (self.x(), self.y()):
+            self.move(*spot)
+            if self.bubble.isVisible():
+                self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
 
     def _repin_perch(self) -> bool:
         """Walked while standing on a window: stay on it from the new spot, or come down if she
@@ -1892,6 +1925,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
         self._feel_hand()
         self.touch.tick()
+        self._ride_ground()
         self._step_side()
         self._step_gravity(fly_on)
 
@@ -1899,6 +1933,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
             self._follow_sit_window(fly_on)
         elif self._sit_state is None and self._sit_hook:
             self._unwatch_sit_window()           # sit ended elsewhere (picked up, fell asleep)
+        self._watch_perch()
 
         # Fun interaction: push/carry active window
         if self._carry_state and not self.is_dragging:
@@ -1961,17 +1996,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
                 self._perched_check_tick += 1
                 if self._perched_check_tick >= 12:
                     self._perched_check_tick = 0
-                    from perception.window_interaction import get_window_rect
-                    wrect = get_window_rect(self._perched_hwnd)
-                    if not wrect:
-                        self._lose_support()
-                    else:
-                        nx, ny = self._perch_spot(wrect)
-                        if abs(nx - self.x()) > 1 or abs(ny - self.y()) > 1:
-                            self.move(nx, ny)
-                            if self.bubble.isVisible():
-                                bx, by = self._calc_bubble_pos(self.bubble.width(), self.bubble.height())
-                                self.bubble.move(bx, by)
+                    self._ride_perch()              # backup for the move hook
 
         self._walk_was = self._walk_v
         if self._nav_state != "walking" or self.is_dragging or self.current_action_key not in WALK_SPEED:
@@ -2250,7 +2275,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         now = time.perf_counter()
         if (self.current_action_key not in ("idle", "sit_loop", "sleep_loop", "peek") or self.is_dragging or self._nav_state or self._air
                 or self._carry_state or self.particles or self._is_voice_listening or self._fade is not None or self._music_k > 0.01
-                or self._held_k > 0.0 or abs(self.tilt_angle - self.target_tilt) > 0.3 or self._slide_now() != 0.0
+                or self._held_k > 0.0 or abs(self.tilt_angle - self.target_tilt) > 0.3 or self._slide_now() != 0.0 or self._reaching()
                 or now < self._speak_until or now - self._land_t < 0.5):
             self._still_key = None
             return False
@@ -2267,7 +2292,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
     def _sway_to_music(self, dt: float):
         """Standing about while music plays she goes with its beat; the live drawing does it with head and body."""
         now = time.perf_counter()
-        beat = self.music_beat() if self.current_action_key == "idle" and not self.is_dragging and not self._is_moving_nav() else None
+        beat = self.music_beat() if self.current_action_key == "idle" and not self._is_peeking and not self.is_dragging and not self._is_moving_nav() else None
         if beat is not None and (now - beat.at > 3.0 or self.face_capture.on):
             beat = None
         self._music_k += ((1.0 if beat else 0.0) - self._music_k) * min(1.0, dt * 2.5)
@@ -2360,13 +2385,15 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
                     elif getattr(self, "_press_rig_idle", False) and not getattr(self, "_is_peeking", False):
                         self.set_action("dangling")
                     if getattr(self, "_is_peeking", False):
-                        self._is_peeking = False
                         self._peek_timer.stop()
-                        # The window goes to where her body is drawn, so she stays under the mouse
-                        shift_x = int(round(self._body_off()))
-                        self._keep_picture()        # (the part of her behind the edge comes back into sight)
-                        self._move_under(self.x() + shift_x)
-                        self._drag_pos = QPoint(self._drag_pos.x() - shift_x, self._drag_pos.y())
+                        if self._top is not None:
+                            self._taken_down(curr_pos.x() - press_pos.x())
+                        else:                       # the window goes to where her body is drawn, so she stays under the mouse
+                            shift_x = int(round(self._body_off()))
+                            self._keep_picture()    # (the part of her behind the edge comes back into sight)
+                            self._move_under(self.x() + shift_x)
+                            self._drag_pos = QPoint(self._drag_pos.x() - shift_x, self._drag_pos.y())
+                        self._is_peeking = False
                         if ("sleep", None) in self._action_queue:
                             self._flush_action_queue()
                         else:
@@ -2600,7 +2627,8 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         t.translate(cx, cy)
         t.scale((-1.0 if self._facing_left else 1.0) * self.scale_x_ease, self.scale_y_ease)
         t.translate(-cx, -cy)
-        return t * self._swing() * QTransform.fromTranslate(self._slide_now() + self._shift_now() + self._gaze_offset_x, self._gaze_offset_y)
+        return t * self._swing() * QTransform.fromTranslate(self._slide_now() + self._shift_now() + self._tucked() + self._gaze_offset_x,
+                                                            self._gaze_offset_y) * self._top_transform()
 
     def _paint_her(self, painter):
         act, frame = self._before or (self.actions[self.current_action_key], self.current_frame)

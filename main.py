@@ -63,7 +63,8 @@ from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
 from ui import click_through, code_idea_dialog, touch
-from ui import companion
+from ui import companion, screens
+from ui.ground import ground
 from ui.ask_picture import AskPicture
 from ui.helping_hands import HelpingHands
 from ui.web_answers import WebAnswers
@@ -236,6 +237,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.game_timer = QTimer(self)
         self.game_timer.timeout.connect(self._watch_fullscreen_game)
         self.game_timer.start(1000)
+        ground.leaves = self._hides_on
 
         # Her own free time: now and then she decides by herself what to do (config: ai_idle_think_enabled)
         self.idle_think_timer = QTimer(self)
@@ -1519,7 +1521,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     def _pet_state_text(self):
         pet = self.pet
         if getattr(pet, "_is_peeking", False):
-            state = "躲在屏幕边上偷看"
+            state = "倒挂在屏幕顶上，只露出耳朵和呆毛" if pet._hanging() else "躲在屏幕边上偷看"
         elif getattr(pet, "_sit_state", None) is not None:
             state = "坐着" if (pet._sit_state or {}).get("edge") == "floor" else "坐在窗口边上"
         elif getattr(pet, "_perched_hwnd", 0):
@@ -1739,6 +1741,16 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self._game_hwnd = game
         elif self._game_seen[1] >= 2:           # not for something that fills the screen for a moment
             self._step_back(game)
+
+    def _hides_on(self) -> set:
+        """The screen where a game is that she steps back for: there the ground need not go down before she is out of sight."""
+        if not self.config_mgr.get("fullscreen_step_back", False):
+            return set()
+        try:
+            game = self._game_hwnd or game_in_front(int(self.pet.winId()))
+        except Exception:                       # (_watch_fullscreen_game says so in the log)
+            game = 0
+        return {self.pet._here(screens.now()).key} if game and game != self._game_shown else set()
 
     def _step_back(self, game: int):
         """Out of sight for the window `game`, or back again (0). Looking, listening and speaking go on."""

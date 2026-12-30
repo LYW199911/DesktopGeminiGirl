@@ -77,6 +77,7 @@ SIT_BODY_HIDES = {"arm_far", "arm_far_lower", "hand_far", "foot_far", "thigh_far
 # arm swings out toward it before the swap (deg); how much it rides with the head (0 body, 1 head).
 GESTURES = {
     "wave": {"L": "wave_L", "slot": "top", "swing": 60.0, "head": 0.0},
+    "wave_out": {"R": "wave_L", "slot": "top", "swing": 60.0, "head": 0.0, "mirror": True},     # with the other hand, from behind an edge
     "cheer": {"L": "cheer_L", "R": "cheer_R", "slot": "mid", "swing": 80.0, "head": 0.0},
     "hips": {"L": "hip_L", "R": "hip_R", "slot": "mid", "swing": 22.0, "head": 0.0},
     "heart": {"both": "heart", "slot": "mid", "swing": 22.0, "head": 0.0},
@@ -239,13 +240,17 @@ PEEK_HIDE_X = 440.0 * _CANVAS_PER_LOGICAL       # all of her behind the edge, st
 # "half": about half her face (an eye, an ear, some hair); "tuck": only the tip of an ear and her ahoge.
 PEEK_HALF = (370.0 * _CANVAS_PER_LOGICAL, -26.0, -8.0)
 PEEK_TUCK = (436.0 * _CANVAS_PER_LOGICAL, -34.0, -8.0)
+PEEK_MORE = (320.0 * _CANVAS_PER_LOGICAL, -22.0, -5.0)      # all of her face, while the mouse is on her (peek_out)
 PEEK_X = PEEK_HALF[0]
 PEEK_WAIST = 760.0              # canvas row she bends at while she leans out (her legs go in behind the edge)
 PEEK_STAY = (8.0, 18.0)         # s she peeks out before she may tuck in again (at random within)
 PEEK_TUCK_CHANCE = 0.5          # ... and the chance that she does then (else she only looks about)
 PEEK_TUCKED = (3.0, 7.0)        # s she stays tucked in
 PEEK_IN, PEEK_OUT = 1.0, 1.6    # s to tuck in, and to come out again (the head first)
-PEEK_NOTICE = 6.0               # s she stays out after the mouse came near
+PEEK_EXTRAS = {"wave": (0.25, 1.9), "tail": (0.2, 2.3)}      # s from when to when, while she is farther out for the mouse
+TAIL_IN, TAIL_SEC = 130.0, 0.22         # deg her tail is turned in behind the edge; s it takes to come and to go
+PEEK_NOTICE = 2.0               # s after the mouse was on her before she may tuck in by herself
+PEEK_QUICK = 0.25               # s she takes to come out of that for the mouse
 PEEK_UNBEND = 0.45              # s to straighten up when pulled out of a peek
 # Texture px per screen px. Every part is drawn turned and moved by fractions of a pixel, which smears
 # textures of just the screen's size: at 1.5 the outlines stay as crisp as in the drawings.
@@ -697,8 +702,11 @@ class HagemiRig:
         self._pat_t = -1.0
         self._ear_twitch_t = -1.0
         # Peeking (see _peek_step): how far tucked in (offset, lean), toward where, for how long still
-        self._peek = {"d": 0.0, "l": 0.0, "to": 0.0, "wait": 10.0}
+        self._peek = {"d": 0.0, "l": 0.0, "to": 0.0, "wait": 10.0, "quick": False}
         self._peek_rng = random.Random()
+        self._extra = None              # [which of PEEK_EXTRAS, for how long already]
+        self._tail_out = 0.0            # 0..1: her tail is to be seen beside the edge
+        self.peek_out = 0.0             # 0..1 from half her face to all of it (the pet moves this)
         self._peek_from = None          # (offset, lean, tilt) where coming out starts
         self.peek_caught = False        # coming out because her window went: startled, in a hurry
         self._ear_side = 1
@@ -968,17 +976,42 @@ class HagemiRig:
 
     # ------------------------------------------------------------------ peeking
     def _peek_now(self):
-        """(offset, lean, tilt) of the held peek: between half her face out and tucked in."""
-        d, l = self._peek["d"], self._peek["l"]
-        return (PEEK_HALF[0] + (PEEK_TUCK[0] - PEEK_HALF[0]) * _ease(d),
-                PEEK_HALF[1] + (PEEK_TUCK[1] - PEEK_HALF[1]) * _ease(l),
-                PEEK_HALF[2] + (PEEK_TUCK[2] - PEEK_HALF[2]) * _ease(l))
+        """(offset, lean, tilt) of the held peek: between half her face out and tucked in, or farther out."""
+        d, l = _ease(self._peek["d"]), _ease(self._peek["l"])
+        return tuple(half + (tuck - half) * u + (more - half) * self.peek_out
+                     for half, tuck, more, u in zip(PEEK_HALF, PEEK_TUCK, PEEK_MORE, (d, l, l)))
 
     def peek_notice(self):
-        """The mouse came near: tucked in, she comes out to look; out, she stays a while."""
+        """The mouse is on her: tucked in, she comes out at once, and does not tuck in again just then."""
         if self.action == "peek":
             pk = self._peek
-            pk["to"], pk["wait"] = 0.0, max(pk["wait"], PEEK_NOTICE)
+            pk["to"], pk["wait"], pk["quick"] = 0.0, max(pk["wait"], PEEK_NOTICE), True
+
+    def peek_extra(self, name: str | None):
+        """Beside an edge she waves, or shows her tail and wags it, once ("wave", "tail"); None: away with it at once."""
+        self._extra = [name, 0.0] if name in PEEK_EXTRAS and self.action == "peek" else None
+
+    def _extra_step(self, dt: float):
+        if self._extra:
+            self._extra[1] += dt
+            if self.action != "peek" or self._extra[1] > PEEK_EXTRAS[self._extra[0]][1] + 0.3:
+                self._extra = None
+        out = self._extra_now() == "tail"
+        self._tail_out = (0.0 if not self.action.startswith("peek") else
+                          min(1.0, self._tail_out + dt / TAIL_SEC) if out else max(0.0, self._tail_out - dt / TAIL_SEC))
+
+    def _extra_now(self):
+        if self._extra:
+            since, until = PEEK_EXTRAS[self._extra[0]]
+            if since < self._extra[1] < until:
+                return self._extra[0]
+        return None
+
+    def perk_up(self):
+        """Hanging head down she notices the mouse: her ears twitch and her ahoge swings."""
+        self._ear_flick = {"L": 0.0, "R": 0.0}
+        self._touched = True
+        self.ahoge.v += self._rng.choice((-1.0, 1.0)) * 70.0
 
     def _peek_step(self, dt: float):
         """Now and then she tucks in until only an ear and her ahoge show, and slowly peeks out again."""
@@ -996,7 +1029,9 @@ class HagemiRig:
         out = pk["to"] < 0.5
         for key, sec in (("d", PEEK_OUT if out else PEEK_IN * 0.8), ("l", PEEK_OUT * 0.55 if out else PEEK_IN)):
             step = dt / sec
+            step *= sec / PEEK_QUICK if out and pk["quick"] else 1.0
             pk[key] = max(pk["to"], pk[key] - step) if out else min(pk["to"], pk[key] + step)
+        pk["quick"] = pk["quick"] and max(pk["d"], pk["l"]) > 0.0
 
     def _peek_pose(self, p: dict, a: str, u: float, t: float):
         """Going behind an edge, peeking out from it, and coming out. Offsets toward the edge, leans away from it."""
@@ -1038,7 +1073,9 @@ class HagemiRig:
             p["tilt"] = tilt + 2.0 * math.sin(t * 0.7 + 1.0)
             p["arm"] = {"L": (0.0, 0.0, 0.0), "R": (-8.0, -30.0, 0.0)}
             p["tail_amp"] = 0.5
-            p["ear"] = 3.0 * self._peek["l"]
+            p["ear"] = 3.0 * self._peek["l"] - 4.0 * self.peek_out
+            if self._extra_now() == "wave":
+                p["gesture"], p["expr"] = "wave_out", "happy"
         else:                                   # peek_exit: a look, a crouch, a little jump out, a soft landing
             fx, fl, ft = self._peek_from or (hx, hl, ht)
             caught = self.peek_caught
@@ -1998,7 +2035,7 @@ class HagemiRig:
         few pictures a second would show."""
         a = self.action
         return bool(
-            a not in CALM_ACTIONS or self.carried or self.face or (self.music and a == "idle")
+            a not in CALM_ACTIONS or self.carried or self._extra is not None or self._tail_out > 0.0 or self.face or (self.music and a == "idle")
             or self._blend_from is not None or self._turn_u < 1.0 or self._side_settle_t > 0.0
             or self._blink_t >= 0 or self._gaze_gap > 0.03 or self._pat_t >= 0 or self._ear_twitch_t >= 0
             or self.talk_level > 0.0 or self.mouth > 0.02 or self._touched
@@ -2018,6 +2055,7 @@ class HagemiRig:
         self._carry_k = _smooth(self._carry_k, 1.0 if self.carried else 0.0, 5.0, dt)
         if self.action == "peek":
             self._peek_step(dt)
+        self._extra_step(dt)
         pz = self._action_pose()
         if self._blend_from is not None:
             self._blend_t += dt
@@ -2358,7 +2396,7 @@ class HagemiRig:
             pid = g.get(side)
             if pid is None:
                 continue
-            s = -1.0 if side == "R" else 1.0
+            s = -1.0 if side == "R" and "mirror" not in g else 1.0
             pv = self.gest[pid]["pivot"]
             rot, sc = 0.0, 1.0
             if side != "both":
@@ -2382,7 +2420,7 @@ class HagemiRig:
                 rot += s * 1.6 * math.sin(t * (13.0 if s > 0 else 11.0)) * e
             elif sw.name == "cheer":
                 rot += s * 4.0 * math.sin(t * 11.0) * e
-            elif sw.name == "wave":
+            elif sw.name in ("wave", "wave_out"):
                 rot += 3.0 * math.sin(t * 10.0 - 0.6) * e
             elif sw.name == "point":
                 rot += 2.0 * math.sin(t * 3.2) * e
@@ -2390,8 +2428,8 @@ class HagemiRig:
                 sc = (0.9 + 0.1 * e) * (1.0 + 0.035 * max(0.0, math.sin(self.action_t * 7.0)) ** 2)
             elif sw.name == "hips":
                 rot += s * 0.8 * math.sin(t * 1.7) * e
-            arm = _about(pv[0], pv[1], rot=rot, sx=sc, sy=sc) * ride
-            if sw.name == "wave" and "wave_hand_L" in self.gest:     # waves from the wrist, behind the cuff
+            arm = _about(pv[0], pv[1], rot=rot, sx=sc, sy=sc) * (MIRROR_X * ride if "mirror" in g else ride)
+            if sw.name in ("wave", "wave_out") and "wave_hand_L" in self.gest:     # waves from the wrist, behind the cuff
                 hv = self.gest["wave_hand_L"]["pivot"]
                 self._draw(painter, "G:wave_hand_L", _about(hv[0], hv[1], rot=17.0 * math.sin(t * 10.0) * e) * arm * base, op)
             self._draw(painter, "G:" + pid, arm * base, op)
@@ -3391,7 +3429,12 @@ class HagemiRig:
             r1, r2, r3 = self.tail.x * 0.6 - 5.0 * air_hair, self.tail2.x * 0.7 - 5.0 * air_tail, self.tail3.x * 0.8 - 7.0 * air_tail
             if self._touched:
                 r1, r2, r3 = self._touched_tail("front", (r1, r2, r3))
-            t1 = _about(*piv("tail_1"), rot=r1) * body_t
+            if self._tail_out > 0.0:                # from behind the edge, on her other side, and wagging
+                k, wag = _ease(self._tail_out), 11.0 * math.sin(self.t * 9.0) * self._tail_out
+                r1, r2, r3 = -r1 + TAIL_IN * (1.0 - k) + wag, -r2 + 0.9 * wag, -r3 + 1.1 * wag
+                t1 = _about(*piv("tail_1"), rot=r1) * MIRROR_X * body_t
+            else:
+                t1 = _about(*piv("tail_1"), rot=r1) * body_t
             t2 = _about(*piv("tail_2"), rot=r2) * t1 if "tail_2" in parts else t1
             t3 = _about(*piv("tail_3"), rot=r3) * t2 if "tail_3" in parts else t2
             chain.update({"tail_1": t1, "tail_2": t2, "tail_3": t3})

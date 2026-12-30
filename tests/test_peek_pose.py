@@ -92,17 +92,24 @@ class PeekPose(test_no_jumps.NoJumps):
         steps = np.abs(np.diff(seen))
         self.assertLess(steps.max(), 1 / 60 / 0.5)      # slowly
 
-    def test_the_mouse_near_brings_her_out(self):
+    def test_the_mouse_on_her_brings_her_out(self):
         p, _ = self.peeking("right")
         p._rig._peek.update(d=1.0, l=1.0, to=1.0, wait=1e9)
+        clock = mock.patch("ui.window_side.time.perf_counter", lambda: self.clock.t)
+        clock.start()
+        self.addCleanup(clock.stop)
         edge = p.mapToGlobal(QPoint(p.width() - 15, int(p.height() - 15 - 250 * p.scale_factor)))
         with mock.patch("ui.dynamic_pet_widget.QCursor.pos", lambda: edge - QPoint(40, 0)):
-            self.tick(p, 2)
+            self.tick(p, 4)
+            self.assertEqual(p._rig._peek["to"], 1.0)               # (only passing over her: nothing)
+            self.tick(p, 10)
         self.assertEqual(p._rig._peek["to"], 0.0)
         far = edge - QPoint(600, 0)
         p._rig._peek.update(to=1.0, wait=1e9)
         with mock.patch("ui.dynamic_pet_widget.QCursor.pos", lambda: far):
-            self.tick(p, 2)
+            self.tick(p, 30)                                        # (gone for 0.3 s)
+            p._rig._peek.update(to=1.0, wait=1e9)
+            self.tick(p, 30)
         self.assertEqual(p._rig._peek["to"], 1.0)
 
     def out(self, p, caught=False):

@@ -33,10 +33,10 @@ def _share(a: QRect, b: QRect) -> float:
 
 
 def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, windows: List[Tuple[QRect, float]] = (),
-           last: str = "", mouse: Optional[QPoint] = None, others: List[QRect] = (), speech: List[QRect] = (), at: Optional[QPoint] = None) -> Spot:
+           last: str = "", mouse: Optional[QPoint] = None, others: List[QRect] = (), speech: List[QRect] = (), at: Optional[QPoint] = None, only: str = "") -> Spot:
     """head: the top of her head, where a bubble above points to. windows: [(rect, how bad covering it is)].
     last: the side of the bubble now, kept unless another one is clearly better. others: pets beside her. speech: their bubbles, which are to be read too.
-    at: where the bubble is; it stays there if that is as good as any other place."""
+    at: where the bubble is; it stays there if that is as good as any other place. only: this side, if there is room."""
     bw, bh = size
     left, top = screen.x() + EDGE, screen.y() + EDGE
     right, bottom = screen.x() + screen.width() - EDGE - bw, screen.y() + screen.height() - EDGE - bh
@@ -68,6 +68,7 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
             spots.append((Spot(body.x() - bw, y, "left", tail), 0.05))
         if body.x() + body.width() <= right:
             spots.append((Spot(body.x() + body.width(), y, "right", tail), 0.05))
+    spots = [e for e in spots if e[0].side == only] or spots
     if not spots:                                   # a very small screen
         x, y = _clamp(head.x() - bw // 2, left, right), _clamp(head.y() - bh, top, bottom)
         return Spot(x, y, "above", _clamp(head.x() - x, CORNER, bw - CORNER))
@@ -128,6 +129,7 @@ class PlacesBubble:
     company = staticmethod(lambda: ())      # the bodies of other pets (ui/second_pet.py)
     speech = staticmethod(lambda: ())       # and their bubbles
     neighbours = staticmethod(lambda: ())   # the bodies of other programs' pets (ui/neighbour.py)
+    _bubble_only = staticmethod(lambda: "")     # the only side for it, see choose
 
     def _bubble_anchor(self) -> Tuple[QPoint, QRect]:
         raise NotImplementedError
@@ -144,7 +146,7 @@ class PlacesBubble:
             self._windows_seen, self._windows_at = windows_on(screen), now
         s = choose((bw, bh), head, body, self._bubble_area(screen, bw), self._windows_seen,
                    "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None,
-                   [*self.company(), *self.neighbours()], self.speech(), self.bubble.pos() if stay else None)
+                   [*self.company(), *self.neighbours()], self.speech(), self.bubble.pos() if stay else None, self._bubble_only())
         self._bubble_side = s.side
         self.bubble.set_tail(s.side, s.tail)
         if new:

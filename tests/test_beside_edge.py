@@ -237,7 +237,7 @@ class Edge(ws.Pets):
                 self.stays(p, (where, side))
                 self.assertEqual((p.x(), p.y()), (x, y))
                 self.assertLess((p.bubble.pos() - bubble).manhattanLength(), 4)
-                self.assertTrue(p._peek_timer.isActive())
+                self.assertFalse(p._peek_timer.isActive())          # (no end to it, as before)
                 self.assertFalse(p._double_click)
 
     def test_slow_double_click_and_single_click(self):

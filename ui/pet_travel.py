@@ -383,6 +383,10 @@ class TravelMixin(StaysInSight):
         """No other screen goes on there: beside one she would peek out of nothing."""
         scrs = screens.now()
         here = self._here(scrs)
+        if side == "top":
+            x = self.x() + self.width() / 2
+            return not any(abs(o.center().x() - x) < 0.8 * o.width() and o.y() <= here.avail[1] + 4 and here.holds(o.center().x(), o.center().y())
+                           for o in [*self.company(), *self.neighbours()]) and screens.open_edge(scrs, here, "above", x)
         edge = here.avail[0] if side == "left" else here.avail[0] + here.avail[2]
         if any(abs(o.center().x() - edge) < 1.5 * o.width() and here.holds(o.center().x(), o.center().y())
                for o in [*self.company(), *self.neighbours()]):
