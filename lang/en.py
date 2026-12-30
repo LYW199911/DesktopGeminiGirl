@@ -242,7 +242,6 @@ TEXT = {
     "没清完：{why}": "Couldn't clear everything: {why}",
     # ui/companion.py
     "专注模式": "Focus mode",
-    "每周总结…": "Weekly summary…",
     "专注多久我来定…": "Custom focus time…",
     "休息中，还剩 {left} 分钟": "On break, {left} {left:minute|minutes} left",
     "专注中，还剩 {left} 分钟": "Focusing, {left} {left:minute|minutes} left",
@@ -260,9 +259,7 @@ TEXT = {
     "别的提醒直接跟她说：「20分钟后叫我关火」「每天早上8点提醒我吃药」「有哪些提醒」「取消提醒」。\n你在玩游戏、全屏看视频时，她会等你忙完再说；你自己定的时间会准点叫。": "For other reminders, just tell her: “Remind me to turn off the stove in 20 minutes”, “Remind me to take my meds every day at 8 AM”, “What reminders do I have?”, “Cancel reminders”.\nIf you're gaming or watching a fullscreen video, she'll wait until you're free. Reminders you set yourself still go off on time.",
     "陪你干活、听歌": "Work and music companion",
     "陪着编程助手干活": "Work with your coding assistant",
-    "Claude Code、Codex 或 Antigravity 做完了或者有话问你时，她来叫你。不上传。": "She calls you when Claude Code, Codex, or Antigravity finishes or needs your input. Nothing is uploaded.",
-    "说清楚进度和要你做什么": "Explain progress and what you need to do",
-    "把做到第几步、结果和它问你的话写在气泡里。只在本机读，不念出来；旁边的人看得到气泡。": "Puts the current step, result, and question in her bubble. Read locally only and not spoken aloud, though anyone nearby can see the bubble.",
+    "Claude Code、Codex 或 Antigravity 做完了或者有话问你时，她来叫你，把进度、结果和问你的话写在气泡里。只在本机读，不念出来；旁边的人看得到气泡。": "She calls you when Claude Code, Codex, or Antigravity finishes or needs your input, and puts the progress, result and question in her bubble. Read locally only and not spoken aloud, though anyone nearby can see the bubble.",
     "跟着音乐摇摆": "Sway to music",
     "电脑放歌时跟着节拍晃，要用动态立绘。声音只在本机算节拍，不保存。": "She sways to music playing on your PC. Requires animated character art. Audio is analyzed locally for the beat and never saved.",
     "每周总结": "Weekly summary",
@@ -940,7 +937,6 @@ TEXT = {
     "还没有记录": "No records yet",
     "清空失败": "Failed to clear",
     # ui/tray_icon.py
-    "检查更新…": "Check for updates…",
     "只听声音（藏起立绘和气泡）": "Voice only (hide her and her bubble)",
     "叫她回来（全屏时也显示）": "Call her back (stay over full screen)",
     "只想听声音？右键任务栏的小图标，点「只听声音」。": "Only want her voice? Right-click the taskbar icon and choose “Voice only”.",

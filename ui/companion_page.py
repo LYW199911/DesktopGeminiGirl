@@ -41,7 +41,7 @@ class CompanionPage:
         self._add("remind_quiet_from", Combo(NEVER, *((t, t) for t in QUIET_FROM)))
         self._add("remind_quiet_to", Combo(*((t, t) for t in QUIET_TO)))
         self.controls["remind_quiet_from"].currentIndexChanged.connect(self._fit)
-        self._add("agent_watch_enabled", Switch()).toggled.connect(self._fit)
+        self._add("agent_watch_enabled", Switch())
         c.row("安静时段", self.controls["remind_quiet_from"], QLabel(tr("到")), self.controls["remind_quiet_to"],
               hint="这段时间里只提醒睡觉。")
         c.note("别的提醒直接跟她说：「20分钟后叫我关火」「每天早上8点提醒我吃药」「有哪些提醒」「取消提醒」。\n"
@@ -50,9 +50,7 @@ class CompanionPage:
 
         c = Card("陪你干活、听歌")
         c.row("陪着编程助手干活", self.controls["agent_watch_enabled"],
-              hint="Claude Code、Codex 或 Antigravity 做完了或者有话问你时，她来叫你。不上传。")
-        self.row_words = c.row("说清楚进度和要你做什么", self._add("agent_watch_words", Switch()),
-                               hint="把做到第几步、结果和它问你的话写在气泡里。只在本机读，不念出来；旁边的人看得到气泡。")
+              hint="Claude Code、Codex 或 Antigravity 做完了或者有话问你时，她来叫你，把进度、结果和问你的话写在气泡里。只在本机读，不念出来；旁边的人看得到气泡。")
         row = c.row("跟着音乐摇摆", self._add("music_sway_enabled", Switch()), hint="电脑放歌时跟着节拍晃，要用动态立绘。声音只在本机算节拍，不保存。")
         row.setVisible(sys.platform == "win32")
         c.row("摸她会有反应", self._add("touch_reactions_enabled", Switch()), hint="点她，或者用鼠标来回摸她，不同的地方反应不一样。")
@@ -71,8 +69,6 @@ class CompanionPage:
 
     def _fit(self, *_):
         self.controls["remind_quiet_to"].setEnabled(bool(self.controls["remind_quiet_from"].currentData()))
-        if "agent_watch_words" in self.controls:
-            self.row_words.setVisible(self.controls["agent_watch_enabled"].isChecked())
 
     def load(self, cfg):
         for kind in DEFAULT_MINUTES:

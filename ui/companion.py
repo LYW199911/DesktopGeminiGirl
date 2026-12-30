@@ -253,7 +253,7 @@ class Companion(QObject):
                 self.agents.stop()
                 self._agent_news = None
         else:
-            self.agents.words = bool(self.get("agent_watch_words", False))
+            self.agents.words = True              # what it is about: in the bubble only
             self.agents.start()
         for n in self.agents.news():
             if n.kind == DONE and n.seconds < (self.WORTH_ASKING if "要你做：" in n.text else self.WORTH_TELLING):
@@ -415,8 +415,6 @@ class Companion(QObject):
             for n in PRESETS:
                 add(tr("专注 {n} 分钟", n=n), lambda n=n: self.start_focus(n))
             add(tr("专注多久我来定…"), self.choose_focus)
-        sub.addSeparator()
-        add(tr("每周总结…"), self.open_weekly)
 
 
 def attach(owner, pet):

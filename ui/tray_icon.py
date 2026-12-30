@@ -6,7 +6,6 @@ from lang import styled, tr
 
 class DesktopPetTray(QSystemTrayIcon):
     open_settings = pyqtSignal()
-    open_update_dialog = pyqtSignal()
     call_back = pyqtSignal()
     toggle_voice_only = pyqtSignal()
     toggle_tts = pyqtSignal()
@@ -96,10 +95,6 @@ class DesktopPetTray(QSystemTrayIcon):
         menu.addAction(self.act_sleep)
 
         menu.addSeparator()
-
-        act_update = entry("检查更新…")
-        act_update.triggered.connect(self.open_update_dialog.emit)
-        menu.addAction(act_update)
 
         act_settings = entry("设置中心")
         act_settings.triggered.connect(self.open_settings.emit)

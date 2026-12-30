@@ -188,7 +188,6 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Tray signals (delegated through controller methods so pet hot-swap stays valid)
         self.tray.open_settings.connect(self.show_settings)
-        self.tray.open_update_dialog.connect(self.settings_win.open_update_dialog)
         self.tray.call_back.connect(self.call_back)
         self.tray.stepped_back = lambda: bool(self._game_hwnd) and not self._voice_only()
         self.tray.toggle_voice_only.connect(self.toggle_voice_only)

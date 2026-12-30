@@ -311,7 +311,7 @@ class Page(unittest.TestCase):
     def test_rows_of_what_is_off_are_hidden(self):
         w = self.window()
         pairs = ((w.chk_auto, [w.row_cooldown]),
-                 (w.chk_tts, [w.row_engine, w.row_voice, *w.rows_edge]), (w.page_companion.controls["agent_watch_enabled"], [w.page_companion.row_words]))
+                 (w.chk_tts, [w.row_engine, w.row_voice, *w.rows_edge]),)
         before = w._values()
         for on in (False, True, False):
             for switch, rows in pairs:
@@ -319,9 +319,9 @@ class Page(unittest.TestCase):
                 self.assertEqual({r.isHidden() for r in rows}, {not on})
         w.save_and_apply()
         again = self.window(**self.disk())              # and so when the window is opened anew
-        for r in (again.row_cooldown, again.row_engine, again.row_voice, again.page_companion.row_words):
+        for r in (again.row_cooldown, again.row_engine, again.row_voice):
             self.assertTrue(r.isHidden())
-        off = {"auto_mode", "enable_tts", "agent_watch_enabled"}
+        off = {"auto_mode", "enable_tts"}
         self.assertEqual({k for k, v in again._values().items() if before[k] != v} - off, set())
 
     def test_more_options_cancel_defaults_and_unsaved_pages(self):
