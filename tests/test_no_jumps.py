@@ -206,6 +206,76 @@ class NoJumps(unittest.TestCase):
         with mock.patch.object(p, "isVisible", lambda: True):
             self.assertTrue(p._do_intent_action(("peek", None)))
 
+    # ---- while the frames of an action are read from the disk ----
+    def held_back(self, p):
+        """She is seen, and no pack arrives before the event returned here is set."""
+        import threading
+        import ui.dynamic_pet_widget as dpw
+        go, read = threading.Event(), dpw.read_sheet
+        self.addCleanup(go.set)
+        for patch in (mock.patch.object(p, "isVisible", lambda: True),
+                      mock.patch.object(dpw, "read_sheet", lambda *a: go.wait(20) and read(*a))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return go
+
+    def arrive(self, p, go):
+        go.set()
+        p.actions[p.current_action_key]["read"].result(20)
+        self.steps(p, 1)
+        self.assertIsNone(p._before)
+
+    def test_the_drawings_before_go_on_until_the_new_ones_are_there(self):
+        p = self.pet(dynamic_idle_style="classic", walk_enabled=True)
+        go, x = self.held_back(p), p.x()
+        p.move_to_focus(x - 200, p.y())
+        self.assertEqual(p.current_action_key, "walk_slow")
+        self.steps(p, 40)
+        self.assertEqual((p.current_frame, p.x()), (0, x))              # the walk has not begun ...
+        self.assertGreater(self.change(self.shots[0], self.shots[-1]), 0.0)      # ... and she breathes on
+        self.assertLess(self.worst(), 0.35)
+        self.arrive(p, go)
+        self.steps(p, 40)
+        self.assertLess(p.x(), x)
+
+    def test_changing_her_mind_while_they_are_read(self):
+        p = self.pet(dynamic_idle_style="classic")
+        go = self.held_back(p)
+        p.set_action("happy")
+        p.set_action("shocked")
+        self.assertIs(p._before[0], p.actions["idle"])
+        p.set_action("idle")
+        self.assertIsNone(p._before)
+        p.set_action("happy")
+        self.arrive(p, go)
+        self.steps(p, 900, lambda: p.current_action_key == "idle")      # shown to its end
+        p._evict_unused_actions()
+        self.assertEqual([k for k, a in p.actions.items() if a["read"]], [])
+
+    def test_hidden_while_they_are_read(self):
+        p = self.pet(dynamic_idle_style="classic")
+        self.held_back(p)
+        p.set_action("happy")
+        p.set_sprite_enabled(False)
+        self.assertIsNone(p._before)
+
+    def test_the_live_drawing_goes_on_and_fades_over(self):
+        p = self.pet()
+        go = self.held_back(p)
+        self.nap(p)
+        self.assertTrue(p._sleep_curled and p._rig_active())
+        self.steps(p, 20)
+        self.assertLess(self.worst(), 0.35)
+        self.arrive(p, go)
+        self.assertFalse(p._rig_active())
+        self.steps(p, 25)
+        self.assertLess(self.worst(), 0.35)
+
+    def test_actions_with_the_same_drawings_share_them(self):
+        p = self.pet(dynamic_idle_style="classic")
+        p.set_action("wave")
+        self.assertIs(p.actions["wave"]["frames"], p.actions["idle"]["frames"])
+
     # ---- between the live drawing and a frame pack ----
     def nap(self, p):
         with mock.patch("random.random", lambda: 0.1):          # the curled-up sleep
@@ -237,7 +307,7 @@ class NoJumps(unittest.TestCase):
                 self.assertLess(self.worst(), 0.3 * cut)
                 self.steps(p, 400, lambda: p.current_action_key == "sleep_loop")
                 p.wake_from_sleep_animation()
-                self.steps(p, 400, lambda: p.current_action_key == "idle")
+                self.steps(p, 900, lambda: p.current_action_key == "idle")
                 self.assertFalse(p._sleep_curled)
                 self.assertIsNotNone(p._fade)
                 self.shots = self.shots[-2:]                # the last one of the pack, and the first of the fade
@@ -265,7 +335,7 @@ class NoJumps(unittest.TestCase):
         self.look(p)
         self.steps(p, 30)
         self.assertLess(self.worst(), 0.4 * cut)
-        self.steps(p, 400, lambda: p.current_action_key == "idle")
+        self.steps(p, 900, lambda: p.current_action_key == "idle")
         self.assertFalse(p._is_sleeping_anim)
 
         p = self.pet()

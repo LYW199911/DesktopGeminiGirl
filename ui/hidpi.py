@@ -62,16 +62,33 @@ class Job:
             self._thread.join()
 
 
+def read_sheet(path: str, columns: int, rows: int, count: int):
+    """((width, height) of a cell, [(picture, where it is in the cell)]) of an animation sheet. Any thread may do this."""
+    sheet = QImageReader(path).read()
+    if sheet.depth() != 32:
+        sheet = sheet.convertToFormat(ARGB)
+    w, h = sheet.width() // columns, sheet.height() // rows
+    out = []
+    for i in range(count if w and h else 0):
+        cell = sheet.copy(i % columns * w, i // columns * h, w, h)
+        x0, y0, x1, y1 = _pil(cell).getchannel(3).getbbox() or (0, 0, 1, 1)
+        x, y = max(0, x0 - 1), max(0, y0 - 1)                   # a clear edge fades out smoothly
+        box = (x, y, min(w, x1 + 1) - x, min(h, y1 + 1) - y)
+        out.append((cell.copy(*box).convertToFormat(ARGB), QRectF(*box)))
+    return (w, h), out
+
+
 class FramePack:
     """The frames of an animation sheet: without the empty space around her, at about the size shown."""
     FINER = 1.25                 # pixels kept for each pixel on the screen, across
     SLACK = 0.08                 # a size this close is left as it is
 
-    def __init__(self, path: str, columns: int, rows: int, count: int):
+    def __init__(self, path: str, columns: int, rows: int, count: int, read=None):
+        """read: what read_sheet() gave, if that has been done already."""
         self._sheet = (path, columns, rows, count)
         self._job = Job()
         self.scale = 1.0         # pixels kept for each pixel in the file, across
-        self.cell, frames = self._read()
+        self.cell, frames = read or read_sheet(*self._sheet)
         self._show(1.0, frames)
         whole = self.cell[0] * self.cell[1] * columns * rows * 4
         self._most = math.sqrt(whole / max(1, self.bytes()))     # never more memory than the whole sheet
@@ -81,22 +98,6 @@ class FramePack:
 
     def bytes(self) -> int:
         return sum(p.width() * p.height() * 4 for p, _ in self._frames)
-
-    def _read(self):
-        """((width, height) of a cell, [(picture, where it is in the cell)])."""
-        path, columns, rows, count = self._sheet
-        sheet = QImageReader(path).read()
-        if sheet.depth() != 32:
-            sheet = sheet.convertToFormat(ARGB)
-        w, h = sheet.width() // columns, sheet.height() // rows
-        out = []
-        for i in range(count if w and h else 0):
-            cell = sheet.copy(i % columns * w, i // columns * h, w, h)
-            x0, y0, x1, y1 = _pil(cell).getchannel(3).getbbox() or (0, 0, 1, 1)
-            x, y = max(0, x0 - 1), max(0, y0 - 1)                   # a clear edge fades out smoothly
-            box = (x, y, min(w, x1 + 1) - x, min(h, y1 + 1) - y)
-            out.append((cell.copy(*box).convertToFormat(ARGB), QRectF(*box)))
-        return (w, h), out
 
     def _show(self, scale, frames):
         self.scale, self._frames = scale, [(QPixmap.fromImage(img), box) for img, box in frames]
@@ -113,7 +114,7 @@ class FramePack:
 
         def make():
             return want, [(resized(img, max(1, round(img.width() * want)), max(1, round(img.height() * want))), box)
-                          for img, box in frames or self._read()[1]]
+                          for img, box in frames or read_sheet(*self._sheet)[1]]
         done = self._job.run(make)
         if done:
             self._show(*done)
@@ -129,14 +130,25 @@ class FramePack:
 class PictureLabel(QLabel):
     """A label with a picture in a dialog, sharp on whichever screen the dialog is."""
 
-    def set_picture(self, path: str, w: int, h: int):
-        """The picture in the file, as large as it goes into w x h."""
-        self._source, self._room = QImage(path), (w, h)
-        self._rebuild()
+    _path = None
+
+    def set_picture(self, path: str, w: int, h: int, later: bool = False):
+        """The picture in the file, as large as it goes into w x h. later: read when the label is seen."""
+        self._path, self._room = path, (w, h)
+        if later and not self.isVisible():
+            self.clear()
+        else:
+            self._rebuild()
 
     def _rebuild(self):
-        size = self._source.size().scaled(*self._room, Qt.AspectRatioMode.KeepAspectRatio)
-        self.setPixmap(for_screen(self._source, size.width(), size.height(), self.devicePixelRatioF() or 1.0))
+        source = QImage(self._path)
+        size = source.size().scaled(*self._room, Qt.AspectRatioMode.KeepAspectRatio)
+        self.setPixmap(for_screen(source, size.width(), size.height(), self.devicePixelRatioF() or 1.0))
+
+    def showEvent(self, event):
+        if self._path and self.pixmap().isNull():
+            self._rebuild()
+        super().showEvent(event)
 
     def paintEvent(self, event):
         if not self.pixmap().isNull() and abs(self.pixmap().devicePixelRatio() - self.devicePixelRatioF()) > 0.01:

@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.test_gravity import Reader
 from ui import screens
 from ui.screens import Scr
 
@@ -150,6 +151,8 @@ class Clock:
 
 @unittest.skipIf(QApplication is None, "needs PyQt6")
 class OnScreens(unittest.TestCase):
+    reader = Reader()
+
     def pet(self, kind="dynamic", **cfg):
         from config_manager import ConfigManager
         import ui.bubble_place as bp
@@ -165,7 +168,7 @@ class OnScreens(unittest.TestCase):
                 "dynamic_idle_style": "live2d_rt", "pet_pos_x": None, "pet_pos_y": None, "target_height": 240}
         for p in (mock.patch.object(ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),
                   mock.patch.object(ConfigManager, "load", lambda s: s.config), mock.patch.object(bp, "windows_on", lambda s: []),
-                  mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock),
+                  mock.patch.object(dpw, "_reader", self.reader), mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock),
                   mock.patch.object(pt, "time", self.clock), mock.patch.object(screens, "full_screen_keys", lambda scrs: set())):
             p.start()
             self.addCleanup(p.stop)
@@ -250,6 +253,11 @@ class OnScreens(unittest.TestCase):
 
     def test_everywhere_with_the_webp_drawings(self):
         self.go_everywhere(walk_enabled=True, jetpack_fly_enabled=True, dynamic_idle_style="classic")
+
+    def test_everywhere_while_the_drawings_are_still_read(self):
+        self.reader = Reader(later=45)              # (3/4 s; also in the middle of a leap)
+        for fly in (False, True):
+            self.go_everywhere(walk_enabled=not fly, jetpack_fly_enabled=fly, dynamic_idle_style="classic")
 
     def test_anti_gravity_arrives_as_high_as_she_was(self):
         p = self.pet(gravity_mode="anti", jetpack_fly_enabled=True)

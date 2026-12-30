@@ -647,6 +647,7 @@ class HagemiRig:
         self._src = {}      # id -> QImage at full resolution (released after scaling)
         self._pix = {}      # id -> QPixmap pre-scaled to the current pixel scale
         self._job = Job()   # makes them for another screen or size
+        self._edged = {}    # id -> (key of its texture, *what _with_edge gives)
         self._pix_swap = {}  # iris id -> recoloured like the other eye (drawn when mirrored)
         self._pix_scale = 0.0
         self._eye_buf = {}  # side -> QImage scratch buffer
@@ -862,6 +863,7 @@ class HagemiRig:
                 except Exception as e:
                     print(f"[Live2DRig] iris recolour failed for {pid}: {e}")
         self._tints.clear()
+        self._edged.clear()
         if self.palette:
             self._apply_palette()
         self._src.clear()  # keep only the display-sized copies in memory
@@ -2302,6 +2304,22 @@ class HagemiRig:
              self.side_parts[pid[2:]] if pid.startswith("S:") else self.parts[pid])["bounds"]
         return QRectF(b["x"], b["y"], b["w"], b["h"])
 
+    def _with_edge(self, pid: str, pix: QPixmap):
+        """(where, picture, all of it) to draw. A clear pixel round the texture makes its edges as smooth as
+        antialiasing does, and Qt draws a turned picture twice as fast without that."""
+        key = pix.cacheKey()
+        ready = self._edged.get(pid)
+        if ready is None or ready[0] != key:
+            wide = QPixmap(pix.width() + 2, pix.height() + 2)
+            wide.fill(Qt.GlobalColor.transparent)
+            p = QPainter(wide)
+            p.drawPixmap(1, 1, pix)
+            p.end()
+            r = self._part_rect(pid)
+            x, y = r.width() / pix.width(), r.height() / pix.height()
+            ready = self._edged[pid] = key, r.adjusted(-x, -y, x, y), wide, QRectF(wide.rect())
+        return ready[1:]
+
     def _draw(self, painter: QPainter, pid: str, tf: QTransform, opacity: float = 1.0, half: int | None = None):
         """half: 0 / 1 = only the left / right half of the drawing."""
         if opacity <= 0.003:
@@ -2312,10 +2330,14 @@ class HagemiRig:
         painter.setTransform(tf)
         if opacity < 1.0:
             painter.setOpacity(opacity)
-        to, src = self._part_rect(pid), QRectF(pix.rect())
-        if half is not None:
-            to, src = (QRectF(r.x() + half * r.width() / 2, r.y(), r.width() / 2, r.height()) for r in (to, src))
-        painter.drawPixmap(to, pix, src)
+        if half is None:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            painter.drawPixmap(*self._with_edge(pid, pix))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        else:
+            to, src = (QRectF(r.x() + half * r.width() / 2, r.y(), r.width() / 2, r.height())
+                       for r in (self._part_rect(pid), QRectF(pix.rect())))
+            painter.drawPixmap(to, pix, src)
         if opacity < 1.0:
             painter.setOpacity(1.0)
 

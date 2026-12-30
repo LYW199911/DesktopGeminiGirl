@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +27,18 @@ class Clock:
     time = perf_counter
 
 
+class Reader:
+    """Reads the frame packs in place of the threads: the clock of the tests runs far faster than the disk.
+    later: so many times "not yet" first."""
+
+    def __init__(self, later=0):
+        self.later = later
+
+    def submit(self, read, *sheet):
+        left = iter(range(self.later))
+        return SimpleNamespace(done=lambda: next(left, None) is None, result=lambda: read(*sheet))
+
+
 @unittest.skipUnless(HAS_QT, "needs PyQt6")
 class Gravity(unittest.TestCase):
     def pet(self, **cfg):
@@ -39,7 +52,7 @@ class Gravity(unittest.TestCase):
                 "dynamic_idle_style": "live2d_rt", "pet_pos_x": None, "pet_pos_y": None, "target_height": 240}
         for p in (mock.patch.object(ConfigManager, "save", lambda s, new=None: s.config.update(new or {})),
                   mock.patch.object(ConfigManager, "load", lambda s: s.config),      # (never the user's own file)
-                  mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock)):
+                  mock.patch.object(dpw, "_reader", Reader()), mock.patch.object(dpw, "time", self.clock), mock.patch.object(pg, "time", self.clock)):
             p.start()
             self.addCleanup(p.stop)
         patch = mock.patch.dict(ConfigManager().config, {**base, **cfg})     # before she loads her drawings

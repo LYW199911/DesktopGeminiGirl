@@ -1251,7 +1251,7 @@ class SettingsWindow(QMainWindow):
         full_path = os.path.join(ASSETS_DIR, filename)
         lbl = self.outfit_cards[emo_key]["label_prev"]
         if os.path.exists(full_path):
-            lbl.set_picture(full_path, 130, 136)
+            lbl.set_picture(full_path, 130, 136, later=True)
         else:
             lbl.setText(tr("暂无图片"))
 

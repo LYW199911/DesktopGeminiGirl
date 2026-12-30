@@ -258,7 +258,7 @@ class Generating(Files):
                     yield {"type": "WordBoundary"}
         for stop_at, pieces in ((0, len(LINE)), (30, 30)):
             came.clear()
-            with mock.patch.object(es.edge_tts, "Communicate", Communicate, create=True):
+            with mock.patch.object(sys.modules["edge_tts"], "Communicate", Communicate, create=True):
                 s._generate_edge_tts("喵", self.path)
             self.assertEqual(len(came), pieces)
             if not stop_at:

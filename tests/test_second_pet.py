@@ -13,6 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brain import pet_chat as pc
 from brain.pet_chat import Seen, Together
+from tests.test_gravity import Reader
 
 try:
     from PyQt6.QtCore import QEvent, QObject, QPointF, Qt, pyqtSignal
@@ -198,6 +199,7 @@ class Both(unittest.TestCase):
             return []
         for p in (mock.patch.object(cm.ConfigManager, "save", save), mock.patch.object(cm.ConfigManager, "load", lambda s: s.config),
                   mock.patch.object(bp, "windows_on", lambda s: []), mock.patch.object(dpw, "time", self.clock),
+                  mock.patch.object(dpw, "_reader", Reader()),
                   mock.patch.object(pg, "time", self.clock), mock.patch.object(pt, "time", self.clock),
                   mock.patch.object(sp, "time", self.clock), mock.patch.object(sp, "PICTURES", tmp.name),
                   mock.patch.object(sp, "last_input_idle_seconds", lambda: 1.0),

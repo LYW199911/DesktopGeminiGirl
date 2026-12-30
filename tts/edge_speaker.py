@@ -12,7 +12,6 @@ import socket
 import subprocess
 from typing import Optional
 from urllib.parse import urlsplit
-import edge_tts
 from tts import loudness
 
 try:
@@ -291,6 +290,10 @@ class EdgeSpeaker:
             self._speech_queue.put((self._cuts, clean_text))
 
     def _tts_worker_loop(self):
+        try:
+            import edge_tts  # noqa: F401  (takes two seconds, which her start need not wait for)
+        except ImportError:
+            pass                                # told when it is needed
         while True:
             cuts, text = self._speech_queue.get()
             try:
@@ -606,6 +609,7 @@ class EdgeSpeaker:
     def _generate_edge_tts(self, text: str, output_path: str):
         if self._dropped():
             return
+        import edge_tts
         voice = self.voice or "zh-CN-XiaoyiNeural"
 
         async def _generate():

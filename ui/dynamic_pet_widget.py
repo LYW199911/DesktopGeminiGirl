@@ -7,6 +7,7 @@ import random
 import json
 import gc
 import ctypes
+from concurrent.futures import ThreadPoolExecutor
 from PyQt6.QtWidgets import QWidget, QMenu, QApplication
 from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, QPoint, QPointF, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QPixmap, QTransform, QAction
@@ -19,7 +20,7 @@ from ui import pet_menu
 from ui.bubble_place import PlacesBubble
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.face_capture import FaceCapture
-from ui.hidpi import FramePack
+from ui.hidpi import FramePack, read_sheet
 from ui.interaction_dialog import InteractionDialog
 from ui.mic_overlay import draw_listening_mic
 from ui.settings_kit import TitleBar
@@ -30,6 +31,7 @@ from ui.pet_travel import TravelMixin
 from ui.screens import nearest, now, of, saved_screen, spot, window_box, windows_here
 
 DYNAMIC_ACTIONS_DIR = os.path.join(ASSETS_DIR, "dynamic_actions")
+_reader = ThreadPoolExecutor(2, "frames")        # reads the frame packs, most of a second each
 
 ACTION_DEFS = {
     "idle": {"file": "待机呼吸休闲", "loop": True, "title": "待机呼吸"},
@@ -282,6 +284,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
         self.current_action_key = "idle"
         self.current_frame = 0
+        self._before = None                     # while the pack of the action is read: (action, frame) still shown, or (None, 0): the rig
         self.frame_accumulator = 0.0
         self.last_update_time = time.perf_counter()
 
@@ -366,6 +369,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
                 "meta": meta,
                 "webp_path": wp,
                 "frames": None,             # FramePack while loaded
+                "read": None,               # its sheet, on the way (Future)
                 "frame_w": int(meta.get("LogicalFrameWidth", fw)),
                 "frame_h": int(meta.get("LogicalFrameHeight", fh)),
                 "crop": (
@@ -387,7 +391,8 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         mode_tag = "low-RAM 12fps" if use_low_memory else f"high-RAM ({high_fps_count} packs @ 24fps)"
         print(f"[DynamicPet] Lazy-indexed {len(self.actions)} dynamic animation action packs ({mode_tag}, idle={self.idle_style}).")
 
-    def _ensure_action_loaded(self, key: str) -> bool:
+    def _ensure_action_loaded(self, key: str, later: bool = False) -> bool:
+        """later: read it in the background (act["read"]) and say False until that is done."""
         act = self.actions.get(key)
         if not act:
             return False
@@ -400,8 +405,30 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         if not wp or not os.path.exists(wp):
             return False
 
-        act["frames"] = FramePack(wp, act["columns"], act["rows"], act["count"])
+        for other in self.actions.values():     # several actions show the same drawings
+            if other["webp_path"] == wp and other["frames"]:
+                act["frames"] = other["frames"]
+                return True
+        sheet = (wp, act["columns"], act["rows"], act["count"])
+        if later:
+            if not act["read"]:
+                act["read"] = _reader.submit(read_sheet, *sheet)
+            if not act["read"].done():
+                return False
+        read, act["read"] = act["read"], None
+        act["frames"] = FramePack(*sheet, read.result() if read else None)
         return True
+
+    def _wait_for_pack(self, dt: float):
+        """What she showed before goes on until the frames of the action are there."""
+        if self._ensure_action_loaded(self.current_action_key, later=True):
+            self._keep_picture()
+            self._before = None
+            return
+        act, frame = self._before
+        if act is not None:
+            frame += dt * act["base_fps"] * self.playback_speed_multiplier
+            self._before = act, frame % act["count"] if act["loop"] else min(frame, act["count"] - 1)
 
     # ---- Live2D real-time idle (layered parts drawn with QPainter, see ui/live2d_rig.py) ----
     def _load_rig(self):
@@ -479,6 +506,8 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         return key in RIG_ACTIONS and bool(self.config_mgr.get("live2d_rt_actions", True))
 
     def _rig_active(self) -> bool:
+        if self._before is not None:
+            return self._before[0] is None
         return self._rig_handles(self.current_action_key)
 
     def _rig_active_style(self) -> bool:
@@ -649,6 +678,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
             return
         freed = False
         for k, act in self.actions.items():
+            act["read"] = None
             if k != "idle" and act["frames"] is not None:
                 act["frames"] = None
                 freed = True
@@ -663,8 +693,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
     def reload_textures(self):
         """Reloads action index (12fps low-RAM vs 24fps high-RAM) and active textures."""
         self.config_mgr.load()
-        for act in self.actions.values():
-            act["frames"] = None
+        self._before = None
         self._load_actions()
         self._ensure_action_loaded(self.current_action_key)
         self.current_frame %= max(1, self.actions.get(self.current_action_key, {}).get("count", 1))
@@ -728,11 +757,16 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         if key in self.actions and self.current_action_key != key:
             hiding = key in PACK_PEEK_X or self.current_action_key in PACK_PEEK_X
             was_at = self._body_off()
-            if not (self._rig_active() and self._rig_handles(key)):
+            live = self._rig_active()
+            before = self._before or ((None, 0) if live else (self.actions.get(self.current_action_key), self.current_frame))
+            # Nobody waits for a pack; only beside an edge, where the drawings are in other places, it is there at once
+            seen = self.isVisible() and (live or bool(before[0] and before[0]["frames"]))
+            ready = self._ensure_action_loaded(key, later=seen and not hiding)
+            if ready and not (live and self._rig_handles(key)):
                 self._keep_picture()
+            self._before = None if ready or not self.actions[key]["read"] else before
             if key not in SLEEP_KEYS:
                 self._sleep_curled = False
-            self._ensure_action_loaded(key)
             self.current_action_key = key
             self.current_frame = 0
             self.frame_accumulator = 0.0
@@ -1197,8 +1231,9 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
             self.bubble.hide()
             self.hide()
             self._fade, self._slide = None, (0.0, 0.0, 1.0)
+            self._before = None
             for act in self.actions.values():
-                act["frames"] = None
+                act["frames"] = act["read"] = None
             import gc
             gc.collect()
         else:
@@ -1840,10 +1875,10 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
                 self.focus_arrived.emit(focus_rect)
 
     def _turning(self) -> bool:
-        """She sets off, and the live drawing still turns from the front to the side."""
+        """She sets off, and the live drawing still turns from the front to the side (or the drawings are not there yet)."""
         r = self._rig
-        return (self.current_action_key in WALK_SPEED and self._rig_active() and r.side is not None
-                and (r._view != "side" or r._turn_u < 0.7))
+        return self.current_action_key in WALK_SPEED and (self._before is not None or (
+            self._rig_active() and r.side is not None and (r._view != "side" or r._turn_u < 0.7)))
 
     def _step_60fps(self):
         # Clean facing-direction tracking (no whole-sprite jelly wobble)
@@ -2080,8 +2115,9 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self.last_update_time = now
         self.time_counter += dt
 
-        act = self.actions.get(self.current_action_key)
-        if act:
+        if self._before is not None:
+            self._wait_for_pack(dt)
+        elif act := self.actions.get(self.current_action_key):
             target_fps = act["base_fps"] * self.playback_speed_multiplier
             frame_duration = 1.0 / max(1.0, target_fps)
             self.frame_accumulator += dt
@@ -2567,7 +2603,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         return t * self._swing() * QTransform.fromTranslate(self._slide_now() + self._shift_now() + self._gaze_offset_x, self._gaze_offset_y)
 
     def _paint_her(self, painter):
-        act = self.actions[self.current_action_key]
+        act, frame = self._before or (self.actions[self.current_action_key], self.current_frame)
         use_rig = self._rig_active()
         clip = self._peek_clip(use_rig)
         if clip is not None:                    # Peeking: the body slides past the edge of the screen or window
@@ -2595,7 +2631,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         sf = self.scale_factor
         frames = act["frames"]
         frames.fit(crop_w * sf * (self.devicePixelRatioF() or 1.0) / frames.cell[0])
-        frames.paint(painter, self.current_frame, QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf))
+        frames.paint(painter, int(frame), QRectF(15 + crop_x * sf, 15 + crop_y * sf, crop_w * sf, crop_h * sf))
         painter.resetTransform()
 
     def _paint_overlays(self, painter):

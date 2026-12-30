@@ -140,7 +140,7 @@ class LiveWatchTab(QWidget):
             c.setVisible(bool(cfg.get("live_watch_enabled", False)))
         problem = live_watch.provider_problem(cfg)
         if problem:
-            self.row_enabled.set_hint(tr("{problem}。", problem=tr(problem)), "#ffb86c")
+            self.row_enabled.set_hint(tr(problem).rstrip("。") + ("" if tr(problem).endswith(".") else "。"), "#ffb86c")
         elif cfg.get("live_watch_enabled", False):
             self.row_enabled.set_hint("已打开。在她身上点右键，选「开始陪看」。")
         else:

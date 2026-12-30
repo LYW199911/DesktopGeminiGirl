@@ -112,10 +112,10 @@ class SecondPet(DynamicDesktopPetWidget):
         self._sleep_curled = False              # asleep curled up there is only the main character, in her colours
         return super()._rig_handles(key)
 
-    def _ensure_action_loaded(self, key: str) -> bool:
+    def _ensure_action_loaded(self, key: str, later: bool = False) -> bool:
         if self._picture is not None:
             return key in self.actions          # the main character's frames are not hers
-        return super()._ensure_action_loaded(key)
+        return super()._ensure_action_loaded(key, later)
 
     def _picture_size(self):
         """In Qt's pixels: as high as the character, unless it is a very wide picture."""

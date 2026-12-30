@@ -27,6 +27,11 @@ import antigravity_watch
 if antigravity_watch.FLAG in sys.argv:       # waits for Antigravity, without loading Qt
     sys.exit(antigravity_watch.run())
 
+if "OPENBLAS_NUM_THREADS" not in os.environ:     # numpy's threads: none here is needed, and each sets 30 MB aside
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    import numpy  # noqa: F401
+    del os.environ["OPENBLAS_NUM_THREADS"]       # (not for the programs she starts)
+
 from PyQt6.QtWidgets import QApplication, QFileDialog, QWidget
 from PyQt6.QtCore import QObject, QPoint, pyqtSignal, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication
