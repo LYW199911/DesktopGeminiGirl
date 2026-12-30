@@ -205,7 +205,7 @@ class SecondPet(DynamicDesktopPetWidget):
     def reopen_last_bubble(self):
         """Her bubble clicked, or 「和她说话」: a box for words to her."""
         self.bubble.hide()
-        self.interaction_dialog.open_for_critique(self.last_critique_text or "嗯？找我呀？", self.pos())
+        self.interaction_dialog.open_for_critique(self.last_critique_text or "嗯？找我呀？", self._dialog_from())
 
     def cycle_next_outfit(self):
         if self._picture is None:
@@ -485,6 +485,8 @@ class SecondPetKeeper(QObject):
             return Seen(screen, x, pet.y() + pet.height(), 0.7 * pet.width(), not moved, not moved)
         still = not (moved or pet.is_dragging or pet._is_sleeping_anim or pet._is_peeking or pet._carry_state or pet._nav_state
                      or pet._air == "fall" or getattr(pet, "_hop", None))
+        if pet._is_peeking:
+            x = pet._bubble_anchor()[1].center().x()
         body = pet.body() if hasattr(pet, "body") else BODY * pet.width()
         return Seen(screen, x, pet.y() + pet._soles(), body, still,
                     still and pet._sit_state is None and pet._air is None and pet.current_action_key == "idle")
@@ -753,7 +755,7 @@ class SecondPetKeeper(QObject):
         head = QPoint(other.x() + other.width() // 2, other.y() + other.height() // 4)
         pet._intent_look = head, time.perf_counter() + seconds
         pet._wander_pause_ticks = max(pet._wander_pause_ticks, int(60 * seconds))      # and stays for it
-        if pet._sit_state is None and not pet._nav_state:
+        if pet._sit_state is None and not pet._nav_state and not pet._is_peeking:
             pet._facing_left = head.x() < pet.x() + pet.width() / 2
 
     def _sit_down(self, main, p):

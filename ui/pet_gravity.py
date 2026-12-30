@@ -73,8 +73,7 @@ class GravityMixin:
         return self._air is None and bool(self._perched_hwnd or self._on_ground() or self._aloft())
 
     def _bubble_follow(self):
-        if self.bubble.isVisible():
-            self.bubble.move(*self._calc_bubble_pos(self.bubble.width(), self.bubble.height()))
+        self._ride_bubble()
 
     # ---- in the air ----
     def _start_fall(self, vx: float = 0.0, vy: float = 0.0):
@@ -299,8 +298,8 @@ class GravityMixin:
         """Fly down to the ground under her."""
         if self._move_locked or not self.is_flying() or self.is_dragging or self._is_sleeping_anim:
             return False
-        if self._sit_state is not None:
-            return self.request_pose("land")        # gets up first
+        if self._sit_state is not None or self._is_peeking:
+            return self.request_pose("land")        # gets up, or comes out, first
         self._sit_nav = None
         self.move_to_focus(self.x(), self._ground_y(), fly=True, free=True)
         return True

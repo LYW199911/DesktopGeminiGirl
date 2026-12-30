@@ -8,12 +8,13 @@ import time
 from types import SimpleNamespace
 from typing import NamedTuple, Optional
 
-from PyQt6.QtCore import QRect, QRectF, Qt
+from PyQt6.QtCore import QPoint, QRect, QRectF, Qt
 from PyQt6.QtGui import QImage, QPainter, QTransform
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from perception import window_interaction as wi
 from ui import screens
+from ui.bubble_place import CORNER, EDGE
 from ui.pet_gravity import FALL_G, FEET_Y
 
 LOOK = 0.1              # s; while she is dragged the windows are looked at this often
@@ -27,6 +28,14 @@ COME, GO, PRESS = 0.5, 0.1, 0.36        # s it takes to spring out, to go back, 
 SHORT = 10              # a bar shorter than this: there is nothing to hold on to
 TALL = 301.0            # frame rows from her soles to the top of her head
 SINK_MAX, SINK_BRAKE = 1400.0, 6000.0     # px/s, px/s^2: sliding down an edge, and more softly at its end
+
+
+# What shows of her beside an edge, in frame px: (how far out, the middle of her head, its top, how far down), as the
+# live drawing peeks (half her face) and as the drawn frames do
+SHOWN, SHOWN_PACK = (102.0, 44.0, 34.0, 272.0), (138.0, 70.0, 39.0, 319.0)
+HELD, OUT = 370.0, 212.0        # her middle, frame px behind the window's: peeking, and when she has come out
+GLIDE, LEAP = 0.3, 14           # s her bubble takes to a new place; px in one step that are no movement of hers
+BACK_IN = 0.4                   # s after the click; from then on she is in the air (HagemiRig._peek_pose)
 
 
 class Hold(NamedTuple):
@@ -58,8 +67,8 @@ def _tab_picture(long: int, deep: int, k: float, on_light: bool = False) -> QIma
     out = deep * np.prod([(1.0 - (1.0 - e) ** 2.6) * smooth(e / 0.35) for e in ends], axis=0)     # how far it stands out: up steeply, round at the top
     x = (np.arange(w * fine) + 0.5) / fine / k
     tab = np.clip((out[:, None] - x) * fine * k + 0.5, 0.0, 1.0).reshape(h, fine, w, fine).mean((1, 3))
-    soft = blur(tab, 0.75)
-    shade = (0.45 if on_light else 0.34) * blur(tab, 4.0) * (1.0 - soft)
+    soft = blur(tab, 0.55)
+    shade = (0.31 if on_light else 0.24) * blur(tab, 3.2) * (1.0 - soft)
     down = np.clip(((np.arange(h) + 0.5) / k - SHADE) / long, 0.0, 1.0)[:, None]
     across = np.clip((np.arange(w) + 0.5) / k / deep, 0.0, 1.0)
     grain = np.random.default_rng(3).normal(0.0, 2.2, (h, w))
@@ -186,6 +195,11 @@ class WindowSideMixin:
     _peek_shift = 0             # found out: her window is under her, and her picture this much beside its usual place in it
     _sink_v = _sink_y = 0.0   # sliding down behind the edge
     _bar = None
+    _clicked_out = None         # a click made her come out: (when, what she did before, ms she would have stayed)
+    _riding = False
+    _anchor_was = None          # where her bubble was fastened at the last step, see _ride_bubble
+    _ride_at = None             # where that put the bubble
+    _place, _glide = (0, 0), (0.0, 0.0, 0.0)    # its place there; (px it is beside that still, since when)
     _seen_window = (-1.0, None)     # (when, what get_interactable_window found)
 
     # ---- where she would hold on ----
@@ -275,6 +289,7 @@ class WindowSideMixin:
         self._side = SimpleNamespace(hwnd=hwnd, right=right, edge=at.edge, rect=dict(at.window["frame"]), hook=0, tick=0, covered=0)
         if hwnd:
             self._side.hook = wi.watch_window_moves(hwnd, self._look_at_side)
+        self._bubble_to_edge()                          # (not over that window)
 
     def _let_side_go(self):
         side, self._side = self._side, None
@@ -320,7 +335,6 @@ class WindowSideMixin:
         else:                                           # (a jump that ends right there)
             self._sink_y = to + max(0.0, math.sqrt(-rest) - math.sqrt(FALL_G / 2) * dt) ** 2
         self.move(self.x(), int(round(self._sink_y)))
-        self._bubble_follow()
         if self.y() == to:
             self._sink_y, self._sink_v = float(to), 0.0
             self.config_mgr.save({"pet_pos_x": self.x(), "pet_pos_y": self.y()})
@@ -379,6 +393,144 @@ class WindowSideMixin:
             return None
         wide = 15 + 640.0 * self.scale_factor
         return QRectF(self.width() - wide if self._facing_left else 0.0, 0, wide, self.height())
+
+    # ---- where she is to be seen beside the edge ----
+    def _edge_in_widget(self) -> float:
+        """x of the edge she hides behind. She shows on its right if she faces left, else on its left."""
+        if self._side is not None:
+            s = screens.of(self._snap_screen())
+            return (self._side.edge - round(s.phys(self.x(), 0)[0])) / s.k
+        return self._shift_now() + (15 if self._facing_left else self.width() - 15)
+
+    def _beside_edge(self) -> int:
+        """x of her window when she hides behind that edge."""
+        if self._side is not None:
+            x = screens.of(self._snap_screen()).logical(self._side.edge, 0)[0]
+            edge = math.floor(x) if self._side.right else math.ceil(x)
+        else:
+            g = self._snap_screen().availableGeometry()
+            edge = g.x() if self._facing_left else g.x() + g.width()
+        return edge - 15 if self._facing_left else edge - self.width() + 15
+
+    def _peek_anchor(self, head: QPoint, body: QRect):
+        """_bubble_anchor beside an edge: the bit of her that shows. The same while she goes in, tucks in and looks out
+        again, so that her bubble keeps still; coming out it goes over to head and body as she stands."""
+        s, way = self.scale_factor, 1 if self._facing_left else -1
+        rig = self._rig_active()
+        wide, mid, top, low = SHOWN if rig else SHOWN_PACK
+        edge = self.x() + self._edge_in_widget()
+        a = [edge + way * mid * s, self.y() + 14 + top * s, edge if way > 0 else edge - wide * s, self.y() + 14 + top * s, wide * s, (low - top) * s]
+        if self.current_action_key == "peek_exit":
+            if rig:
+                out = abs(self._rig.pose["dx"]) * (301.0 / (1120.0 - 34.0))
+                u = (HELD - out) / (HELD - OUT)
+            else:
+                u = self.current_frame / max(1, self.actions["peek_exit"]["count"] - 1)
+            u = max(0.0, min(1.0, u))
+            off = self._shift_now() - way * OUT * s
+            b = [head.x() + off, head.y(), body.x() + off, body.y(), body.width(), body.height()]
+            a = [p + (q - p) * u for p, q in zip(a, b)]
+        a = [round(v) for v in a]
+        return QPoint(*a[:2]), QRect(*a[2:])
+
+    def _face_at(self):
+        """In her window: where hearts come from."""
+        if not self.current_action_key.startswith("peek"):
+            return self.width() / 2.0, self.height() / 3.0
+        head = self._bubble_anchor()[0]
+        return head.x() - self.x(), head.y() - self.y() + 70 * self.scale_factor
+
+    def _mic_x(self) -> float:
+        """How wide draw_listening_mic is to take her window for: the sign goes beside her head."""
+        if not self.current_action_key.startswith("peek"):
+            return self.width()
+        body = self._bubble_anchor()[1]
+        return 28 + (body.x() + body.width() + 14 if self._facing_left else body.x() - 14) - self.x()
+
+    def _dialog_from(self) -> QPoint:
+        """What the box for words to her takes for the corner of her window."""
+        if not self.current_action_key.startswith("peek") or self._facing_left:
+            return self.pos()
+        return QPoint(self._bubble_anchor()[1].x() - int(self.width() * 0.32), self.y())
+
+    # ---- her bubble goes along ----
+    def _bubble_area(self, screen, bw: int) -> QRect:
+        """Not over the window she hides behind, if there is room beside it."""
+        g = super()._bubble_area(screen, bw)
+        if self._side is None or not self.current_action_key.startswith("peek"):
+            return g
+        edge, need = round(self.x() + self._edge_in_widget()), bw + 2 * EDGE
+        if self._side.right:
+            left = max(g.x(), min(edge, g.x() + g.width() - need))
+            return QRect(left, g.y(), g.x() + g.width() - left, g.height())
+        return QRect(g.x(), g.y(), min(g.width(), max(edge - g.x(), need)), g.height())
+
+    def _fastened(self):
+        """The point of her the bubble hangs on, for the side it is on."""
+        head, b = self._bubble_anchor()
+        return {"left": (b.x(), b.y()), "right": (b.x() + b.width(), b.y()), "below": (head.x(), b.y() + b.height())}.get(
+            getattr(self, "_bubble_side", ""), (head.x(), head.y()))
+
+    def _bubble_to_edge(self):
+        """She has just gone to an edge: her bubble finds its place there and glides over."""
+        b = self.bubble
+        if b.isVisible() and not b.moved_by_hand:
+            was = b.pos()
+            x, y = self._place = self._calc_bubble_pos(b.width(), b.height())
+            self._anchor_was, self._ride_at = self._fastened(), was
+            self._glide = was.x() - x, was.y() - y, time.perf_counter()
+
+    def _ride_bubble(self):
+        """At each step: beside an edge and in a fall the bubble goes along just as she does, without looking for a new place."""
+        b = self.bubble
+        if not b.isVisible() or b.moved_by_hand:
+            self._anchor_was = None
+            return
+        at, was, self._anchor_was = self._fastened(), self._anchor_was, self._fastened()
+        riding = self.current_action_key.startswith("peek") or self._air == "fall"
+        go, self._riding = riding or self._riding, riding       # (and the last bit)
+        if self._ride_at != b.pos():
+            self._glide, self._place = (0.0, 0.0, 0.0), (b.x(), b.y())      # a new line, or something else has moved it
+        gx, gy, since = self._glide
+        if was is None or self.is_dragging or not (go or since):
+            self._ride_at = b.pos()
+            return
+        now = time.perf_counter()
+        dx, dy = at[0] - was[0], at[1] - was[1]
+        x, y = self._place[0] + dx, self._place[1] + dy
+        if abs(dx) > LEAP:                                      # (that was no step of hers)
+            gx, gy, since = b.x() - x, b.y() - y, now
+        g = self._bubble_area(self._snap_screen(), b.width())
+        x = max(g.x() + EDGE, min(x, g.x() + g.width() - EDGE - b.width()))
+        y = max(g.y() + EDGE, min(y, g.y() + g.height() - EDGE - b.height()))
+        side = getattr(self, "_bubble_side", "")
+        if side in ("above", "below"):
+            b.set_tail(side, max(CORNER, min(b.width() - CORNER, round(at[0] - x))))
+        u = min(1.0, max(0.0, (now - since) / GLIDE)) if since else 1.0
+        k = 1.0 - u * u * (3.0 - 2.0 * u)
+        self._place, self._glide = (x, y), (gx, gy, since) if k > 0.0 else (0.0, 0.0, 0.0)
+        b.move(round(x + gx * k), round(y + gy * k))
+        self._ride_at = b.pos()
+
+    def _bubble_look(self):
+        if not self._riding or self.current_action_key == "peek" and self._sink_v == 0.0:
+            super()._bubble_look()
+
+    # ---- a double click ----
+    def _click_out(self):
+        self._clicked_out = time.perf_counter(), self.current_action_key, self._peek_timer.remainingTime()
+        self._exit_peek_mode()
+
+    def _back_in(self) -> bool:
+        """It was the first half of a double click, and she has not jumped out yet: she stays."""
+        was, self._clicked_out = self._clicked_out, None
+        if was is None or self.current_action_key != "peek_exit" or not self._is_peeking or self._peek_shift \
+                or time.perf_counter() - was[0] > BACK_IN:
+            return False
+        near = abs(self._body_off()) < 285 * self.scale_factor      # (only just on her way in)
+        self.set_action("peek_enter" if was[1] == "peek_enter" and near and self._rig_active() else "peek")
+        self._peek_timer.start(max(10000, was[2]))
+        return True
 
     def _leave_edges(self):
         """She is taken off the screen."""

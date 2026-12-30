@@ -191,7 +191,9 @@ class WindowSide(Pets):
 
     def test_nothing_is_watched_any_more(self):
         def dragged(p): self.to(p, p.x() + 100, p.y() - 40)
-        def asleep(p): p.enter_sleep_animation()
+        def asleep(p):                                      # (comes out first)
+            p.enter_sleep_animation()
+            self.ticks(p, 200, lambda: p._is_sleeping_anim)
         def stepped_back(p): p.set_sprite_enabled(False)
         def replaced(p): p.hide(), p.close()
         def other_screen(p): p._before_brought_back()
@@ -304,7 +306,8 @@ class WindowSide(Pets):
         p.show_critique("x", duration_ms=60000)
         self.addCleanup(p.bubble.hide)
         self.ticks(p, 12)
-        self.assertEqual((p.bubble.x(), p.bubble.y()), p._calc_bubble_pos(p.bubble.width(), p.bubble.height()))
+        x, y = p._calc_bubble_pos(p.bubble.width(), p.bubble.height())
+        self.assertLessEqual(max(abs(p.bubble.x() - x), abs(p.bubble.y() - y)), 1)
 
     # ---- the bar ----
     def bar(self, p):
@@ -385,6 +388,7 @@ class WindowSide(Pets):
         img = p._bar.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
         return np.frombuffer(img.constBits().asstring(img.sizeInBytes()), np.uint8).reshape(img.height(), img.width(), 4).astype(int)
 
+    @mock.patch("ui.window_side._grab", lambda *a: QImage())       # (whatever else is on the screen)
     def test_the_tab_is_a_grey_trapezoid(self):
         p = self.beside(None)
         for side in ("right", "left"):

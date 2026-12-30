@@ -172,7 +172,7 @@ class NeighbourKeeper(QObject):
         head = QPoint(self.body.center().x(), self.body.y() + self.body.height() // 4)
         main._intent_look = head, time.perf_counter() + seconds
         main._wander_pause_ticks = max(main._wander_pause_ticks, int(60 * seconds))
-        if main._sit_state is None and not main._nav_state:
+        if main._sit_state is None and not main._nav_state and not main._is_peeking:
             main._facing_left = head.x() < main.x() + main.width() / 2
 
 

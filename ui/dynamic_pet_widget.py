@@ -174,7 +174,7 @@ class FloatingParticle:
         painter.drawPixmap(int(self.x) - side // 4, int(self.y) - side * 2 // 3, pic)
         painter.setOpacity(1.0)
 
-class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, TravelMixin, QWidget):
+class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, TravelMixin, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     ask_picture = pyqtSignal()
@@ -716,6 +716,9 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             # Sitting on a window edge: reactions show on her face instead of making her stand up
             self._express(key)
             return
+        if self._is_peeking and key not in PACK_PEEK_X and key not in SLEEP_KEYS and key != "dangling":
+            self._express(key)                  # beside an edge too: she peeks on
+            return
         if self._air is not None and key not in JET_KEYS and key not in SLEEP_KEYS and key != "dangling":
             # In the air: the same, she keeps hovering on the jetpack (or falling) until she is down
             self._express(key)
@@ -826,6 +829,12 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
 
     def enter_sleep_animation(self):
         """Play 3-stage sleep sequence: sleep_enter -> sleep_loop."""
+        if self._is_peeking and self.actions.get("peek_exit"):      # she comes out from behind the edge first
+            self.bubble.hide()
+            self._action_queue = [("sleep", None)] + [it for it in self._action_queue if it[0] != "sleep"]
+            if self.current_action_key != "peek_exit":
+                self._exit_peek_mode()
+            return
         self._air = None
         self._sit_state = None
         self._sit_nav = None
@@ -857,6 +866,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
     def wake_from_sleep_animation(self):
         """Play sleep_wake and return to idle."""
         if not getattr(self, "_is_sleeping_anim", False):
+            self._action_queue = [it for it in self._action_queue if it[0] != "sleep"]
             return
         if self.actions.get("sleep_wake"):
             self.set_action("sleep_wake")
@@ -900,6 +910,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         self.scale_y_ease = 1.0
         self.set_action("peek_enter" if self.actions.get("peek_enter") else "peek")
         self._peek_timer.start(max(10000, int(duration_ms)))
+        self._bubble_to_edge()
 
     def _exit_peek_mode(self):
         if not getattr(self, "_is_peeking", False):
@@ -930,11 +941,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
     def _peek_mouse_near(self) -> bool:
         """The mouse is near the bit of her that shows beside the edge (tucked in that may be only an ear)."""
         cur = self.mapFromGlobal(QCursor.pos())
-        edge = 15 if self._facing_left else self.width() - 15
-        if self._side is not None:
-            clip = self._peek_clip(True)
-            if clip is not None:
-                edge = clip.left() if self._side.right else clip.right()
+        edge = self._edge_in_widget()
         top = self.height() - 15 - 301 * self.scale_factor
         return abs(cur.x() - edge) < 150 * self.scale_factor and top - 40 < cur.y() < top + 160 * self.scale_factor
 
@@ -950,6 +957,9 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         if self._is_moving_nav() or getattr(self, "_is_peeking", False) or not self._action_queue:
             return False
         kind, payload = self._action_queue.pop(0)
+        if kind == "sleep":
+            self.enter_sleep_animation()
+            return True
         if kind == "thinking":
             if self._api_thinking:
                 self.set_action("thinking")
@@ -975,6 +985,8 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             self._thinking_safety_timer.start(45000)
             if self._is_moving_nav() or getattr(self, "_is_peeking", False):
                 self._enqueue_action("thinking", None)
+                if self._is_peeking:
+                    self._express("thinking")
             else:
                 self.set_action("thinking")
         else:
@@ -1001,7 +1013,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         em = known(emotion)
         self._mood = MOOD_FACES[em]
         self._mood_until = time.perf_counter() + hold_ms / 1000.0
-        if self._is_moving_nav() or getattr(self, "_is_peeking", False):
+        if self._is_moving_nav():
             self._enqueue_action("emotion", em)
             return
         self._play_emotion(em)
@@ -1041,15 +1053,23 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         except ValueError:
             next_idx = 0
         target = keys[next_idx]
-        self.set_action(target)
+        if self._is_peeking:                    # asked for: she comes out for it
+            self._enqueue_action("action", target)
+            if self.current_action_key != "peek_exit":
+                self._exit_peek_mode()
+        else:
+            self.set_action(target)
         title = ACTION_DEFS[target]["title"]
         self.show_critique(f"已切换动作：【{title}】喵~")
 
     def update_size(self, new_height: int):
         grounded = self._air is None and not self._nav_state and abs(self._ground_y() - self.y()) <= 12
+        soles = self.y() + self._soles()
         self.scale_factor = max(0.35, min(0.85, new_height / 380.0))
         self._apply_size()
-        if grounded:
+        if self._is_peeking and not self._peek_shift:
+            self.move(self._beside_edge(), round(soles - self._soles()))
+        elif grounded:
             self.move(self.x(), self._ground_y())
         self.update()
 
@@ -1060,10 +1080,8 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
     def trigger_happy_reaction(self, x=None, y=None):
         if not self._sprite_enabled:
             return
-        if x is None:
-            x = self.width() / 2.0
-        if y is None:
-            y = self.height() / 3.0
+        if x is None or y is None or self._is_peeking:
+            x, y = self._face_at()
         for _ in range(7):
             self.particles.append(FloatingParticle(x, y))
         self.set_action("happy")
@@ -1128,7 +1146,8 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
     def _bubble_anchor(self):
         x, w, s = self.x(), self.width(), self.scale_factor
         head = QPoint(x + int(w * 0.5) - 8, self.y() + int(24 * s) + 14)
-        return head, QRect(x + int(w * 0.32), self.y() + int(24 * s), int(w * 0.36), self.height() - int(24 * s) - 28)
+        body = QRect(x + int(w * 0.32), self.y() + int(24 * s), int(w * 0.36), self.height() - int(24 * s) - 28)
+        return self._peek_anchor(head, body) if self.current_action_key.startswith("peek") else (head, body)
 
     def switch_states(self) -> dict:
         """What the menu ticks; the controller replaces this with the live states."""
@@ -1149,6 +1168,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         enabled = bool(enabled)
         # Shown already (settings saved): she stays in her seat, or asleep; while she sits "idle" is not taken
         key = self.current_action_key if self._sprite_enabled and self.current_action_key in SIT_KEYS + SLEEP_KEYS else "idle"
+        peeks = self._sprite_enabled and self._is_peeking       # (she just goes on)
         self._sprite_enabled = enabled
         if not enabled:
             self._air = self._throw = None
@@ -1177,8 +1197,11 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             gc.collect()
         else:
             self._ensure_action_loaded("idle")
-            self.current_action_key = ""
-            self.set_action(key)                # (tells the live drawing, too)
+            if peeks:
+                self._ensure_action_loaded(self.current_action_key)
+            else:
+                self.current_action_key = ""
+                self.set_action(key)            # (tells the live drawing, too)
             if not self.physics_timer.isActive():
                 self.physics_timer.start(16)
             if sys.platform == "darwin":
@@ -1212,7 +1235,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             self.show_critique(tr("刚才还没有锐评记录喵~ 点击我或按 Ctrl+F9 呼叫锐评吧！"))
             return
         self.bubble.hide()
-        self.interaction_dialog.open_for_critique(last_text, self.pos())
+        self.interaction_dialog.open_for_critique(last_text, self._dialog_from())
 
     def abort_dev_actions(self):
         """Immediately stop any active window carry/push or perch state."""
@@ -1720,6 +1743,9 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             self._play_emotion("curious")
         elif do in GESTURE_KEYS:
             if not self.trigger_gesture(do, look.x() if look is not None else None, getattr(self, "_intent_text", None)):
+                if self._is_peeking and do in ("shy", "cry"):
+                    self._express(do)
+                    return True
                 if do not in ("wave", "heart", "hips"):
                     return False
                 self.trigger_happy_reaction()
@@ -1763,9 +1789,9 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
         flying = (self._air == "hover" or self._nav_state == "jetpack_fly"
                   or (self.current_action_key in JET_KEYS and not self._on_ground()))
         aloft = not flying and self._aloft()        # standing in the air: she takes off to go anywhere
-        if self._sit_state is not None or self._air == "fall" or (
+        if self._sit_state is not None or self._is_peeking or self._air == "fall" or (
                 (flying or aloft) and not free and not self.config_mgr.move_modes()[1]):
-            # Sitting on a window edge, falling, or hovering with flying switched off: she stays
+            # Sitting on a window edge, peeking, falling, or hovering with flying switched off: she stays
             # put and looks from where she is
             if focus_rect is not None:
                 QTimer.singleShot(0, lambda: self.focus_arrived.emit(focus_rect))
@@ -2174,6 +2200,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             self.particles = [p for p in self.particles if p.update()]
 
         self._step_rig(dt)
+        self._ride_bubble()
         self._skip = not self._skip and self._standing_still()
         if not self._skip:
             self.update()
@@ -2295,7 +2322,10 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
                         self._keep_picture()        # (the part of her behind the edge comes back into sight)
                         self._move_under(self.x() + shift_x)
                         self._drag_pos = QPoint(self._drag_pos.x() - shift_x, self._drag_pos.y())
-                        self.set_action("dangling")
+                        if ("sleep", None) in self._action_queue:
+                            self._flush_action_queue()
+                        else:
+                            self.set_action("dangling")
             self.last_global_pos = curr_pos
             self.move(curr_pos - self._drag_pos)
             self._show_bar()
@@ -2331,7 +2361,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             if getattr(self, "_is_peeking", False):
                 if not getattr(self, "_moved_while_pressed", False):
                     if self.current_action_key != "peek_exit":
-                        self._exit_peek_mode()
+                        self._click_out()
                 event.accept()
                 return
             if getattr(self, "_press_rig_idle", False) and not getattr(self, "_moved_while_pressed", False):
@@ -2367,6 +2397,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
 
     def mouseDoubleClickEvent(self, event):
         self._double_click = event.button() == Qt.MouseButton.LeftButton
+        self._back_in()
         if not (self._double_click and self.touch.on and not self._is_sleeping_anim and not self._is_peeking
                 and self.touch.double(event.position())):
             self.trigger_happy_reaction(event.position().x(), event.position().y())
@@ -2563,7 +2594,7 @@ class DynamicDesktopPetWidget(PlacesBubble, WindowSideMixin, GravityMixin, Trave
             p.paint(painter)
 
         if self._is_voice_listening:
-            draw_listening_mic(painter, self.width(), self.time_counter)
+            draw_listening_mic(painter, self._mic_x(), self.time_counter)
 
     def showEvent(self, event):
         super().showEvent(event)

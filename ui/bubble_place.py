@@ -33,9 +33,10 @@ def _share(a: QRect, b: QRect) -> float:
 
 
 def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, windows: List[Tuple[QRect, float]] = (),
-           last: str = "", mouse: Optional[QPoint] = None, others: List[QRect] = (), speech: List[QRect] = ()) -> Spot:
+           last: str = "", mouse: Optional[QPoint] = None, others: List[QRect] = (), speech: List[QRect] = (), at: Optional[QPoint] = None) -> Spot:
     """head: the top of her head, where a bubble above points to. windows: [(rect, how bad covering it is)].
-    last: the side of the bubble now, kept unless another one is clearly better. others: pets beside her. speech: their bubbles, which are to be read too."""
+    last: the side of the bubble now, kept unless another one is clearly better. others: pets beside her. speech: their bubbles, which are to be read too.
+    at: where the bubble is; it stays there if that is as good as any other place."""
     bw, bh = size
     left, top = screen.x() + EDGE, screen.y() + EDGE
     right, bottom = screen.x() + screen.width() - EDGE - bw, screen.y() + screen.height() - EDGE - bh
@@ -46,6 +47,7 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
     low, high = head.x() - (bw - CORNER), head.x() - CORNER
     xs = [(low, 0.0), (high, 0.02), (head.x() - bw // 2, 0.03)]
     xs += [(v, 0.02) for r in main for v in (r.x() + r.width() + GAP, r.x() - GAP - bw)]
+    xs += [(at.x(), -0.01)] if at is not None else []
     for x, dislike in xs:
         x = _clamp(_clamp(x, low, high), left, right)
         tail = _clamp(head.x() - x, CORNER, bw - CORNER)
@@ -58,6 +60,7 @@ def choose(size: Tuple[int, int], head: QPoint, body: QRect, screen: QRect, wind
     low, high = points_from - (bh - CORNER), points_to - CORNER
     ys = [points_from - bh // 2, body.y() + body.height() - bh]
     ys += [v for r in main for v in (r.y() + r.height() + GAP, r.y() - GAP - bh)]
+    ys[:0] = [at.y()] if at is not None else []
     for y in ys:
         y = _clamp(_clamp(y, low, high), top, bottom)
         tail = _clamp(_clamp(points_from, y + CORNER, y + bh - CORNER) - y, CORNER, bh - CORNER)
@@ -129,16 +132,19 @@ class PlacesBubble:
     def _bubble_anchor(self) -> Tuple[QPoint, QRect]:
         raise NotImplementedError
 
-    def _calc_bubble_pos(self, bw: int, bh: int, new: bool = False) -> Tuple[int, int]:
-        """new: a new line, so she looks at the windows again and may choose any side."""
+    def _bubble_area(self, screen, bw: int) -> QRect:
+        return screen.availableGeometry()
+
+    def _calc_bubble_pos(self, bw: int, bh: int, new: bool = False, stay: bool = False) -> Tuple[int, int]:
+        """new: a new line, so she looks at the windows again and may choose any side. stay: not without a reason."""
         head, body = self._bubble_anchor()
         screen = QApplication.screenAt(body.center()) or self.screen() or QApplication.primaryScreen()
         now = time.monotonic()
         if new or now - getattr(self, "_windows_at", 0.0) > self.LOOK_MS / 1000:
             self._windows_seen, self._windows_at = windows_on(screen), now
-        s = choose((bw, bh), head, body, screen.availableGeometry(), self._windows_seen,
+        s = choose((bw, bh), head, body, self._bubble_area(screen, bw), self._windows_seen,
                    "" if new else getattr(self, "_bubble_side", ""), QCursor.pos() if new else None,
-                   [*self.company(), *self.neighbours()], self.speech())
+                   [*self.company(), *self.neighbours()], self.speech(), self.bubble.pos() if stay else None)
         self._bubble_side = s.side
         self.bubble.set_tail(s.side, s.tail)
         if new:
@@ -158,7 +164,7 @@ class PlacesBubble:
         if not b.isVisible():
             self._bubble_timer.stop()
         elif not b.moved_by_hand and not b.geometry().contains(QCursor.pos()):       # not while the user reads or clicks it
-            spot = QPoint(*self._calc_bubble_pos(b.width(), b.height()))
+            spot = QPoint(*self._calc_bubble_pos(b.width(), b.height(), stay=True))
             if spot != b.pos():
                 b.move(spot)
 
