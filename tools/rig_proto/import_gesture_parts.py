@@ -89,7 +89,7 @@ PARTS = {
         (440, 399), (415, 414), (390, 416), (330, 434), (270, 454), (210, 459), (167, 443), (151, 412), (98, 409),
         (60, 396), (26, 384), (10, 332), (-8, 322), (-54, 304)]),
         keep=b([(235, 446), (240, 370), (255, 300), (280, 244), (345, 256), (440, 260), (484, 262), (540, 266), (538, 362), (488, 356), (425, 330), (400, 400), (320, 430)])),
-    "rock_R": dict(src="hand_R_rock", pivot=(352, 588), poly=[
+    "rock_R": dict(src="hand_R_rock", pivot=(352, 588), trim=[(359, 600), (366, 600), (366, 666), (361, 664), (359, 650)], poly=[
         (238, 585), (245, 573), (257, 564), (266, 565), (274, 569), (283, 567), (291, 574), (293, 591), (297, 596),
         (304, 597), (312, 592), (318, 590), (319, 582), (330, 580), (343, 583), (351, 593), (359, 603), (361, 612),
         (358, 637), (362, 662), (352, 684), (336, 699), (310, 712), (290, 708), (269, 697), (246, 683), (236, 661),
@@ -115,7 +115,7 @@ PARTS = {
         (285, 563), (300, 561), (310, 560), (320, 556), (340, 555), (350, 562), (358, 580), (367, 597), (362, 616),
         (355, 621), (354, 638), (344, 645), (337, 661), (320, 679), (300, 692), (275, 695), (248, 686), (235, 669),
         (229, 648)]),
-    "hold_R": dict(src="hands_hold_sign", pivot=(352, 588), mirror=True, poly=[
+    "hold_R": dict(src="hands_hold_sign", pivot=(352, 588), mirror=True, join=True, poly=[
         (318, 584), (333, 584), (343, 590), (359, 617), (359, 645), (354, 653), (355, 668), (347, 673), (348, 696),
         (336, 721), (317, 733), (290, 735), (271, 723), (256, 701), (252, 682), (260, 666), (252, 660), (271, 645),
         (270, 630), (290, 620), (296, 619), (294, 604), (300, 599), (316, 593)]),
@@ -178,6 +178,25 @@ SPLIT = {
                                  (1098, 400), (1075, 424), (1030, 402)]), (650, 541)),
     "S:hand_type_near": ("S:body_laptop", [(484, 978), (520, 974), (562, 990), (562, 1030), (520, 1030), (482, 1022)], (488, 1002)),
     "S:hand_type_far": ("S:body_laptop", [(552, 966), (575, 954), (600, 958), (614, 975), (612, 1000), (575, 1001), (550, 982)], (558, 980)),
+}
+
+# Her shoulder as each pose drawing has it, from the dress to the first folds of the puff. The body's own
+# shoulder is round and closed (made for a hanging arm), so without these the sleeve hangs beside it.
+# Traced on her right side; wave_L is traced on the mirrored drawing. dress = the edge they share.
+_DRESS = [(361, 618), (370, 603), (376, 588), (377, 575), (375, 560), (374, 547)]
+SHOULDERS = {
+    "joint_wave_L": ("wave_L", [(373, 548), (362, 551), (352, 557), (343, 566), (339, 569), (333, 568), (331, 580), (334, 600),
+                                (337, 620), (341, 632), (356, 632), (357, 625), *_DRESS]),
+    "joint_cheer_R": ("cheer_R", [(374, 546), (366, 541), (356, 538), (350, 540), (348, 552), (338, 561), (336, 575), (329, 582),
+                                  (323, 591), (328, 592), (340, 601), (350, 608), (356, 618), (357, 623), *_DRESS]),
+    "joint_heart_R": ("heart", [(373, 548), (362, 549), (352, 554), (342, 565), (335, 576), (330, 587), (322, 584), (318, 590),
+                                (319, 597), (331, 598), (345, 603), (353, 603), (361, 601), (372, 587), (377, 580), *_DRESS[3:]]),
+    "joint_hip_R": ("hip_R", [(373, 548), (362, 551), (352, 557), (344, 565), (339, 570), (334, 567), (331, 578), (343, 592),
+                              (349, 612), (351, 626), (357, 626), *_DRESS]),
+    "joint_point_R": ("point_R", [(374, 547), (362, 548), (352, 551), (344, 556), (341, 552), (337, 550), (338, 557), (342, 570),
+                                  (337, 585), (337, 604), (343, 606), (352, 604), (356, 604), (356, 623), *_DRESS]),
+    "joint_poke_R": ("poke_R", [(373, 547), (362, 548), (352, 552), (346, 557), (340, 555), (333, 560), (348, 572), (356, 590),
+                                (356, 624), *_DRESS]),
 }
 
 # Outfits. These drawings match the resting figure pixel for pixel, so the piece is simply what
@@ -368,6 +387,8 @@ def cut(spec, plain, ref):
         rgb = np.where(ext[..., None], fill_from(rgb, inner, ext | m), rgb)
         m = m | ext
     al = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8))).astype(float)
+    if "trim" in spec:                       # crumbs of the dress it was cut along (seen when this arm swings out)
+        al = np.where(poly_mask(spec["trim"]), 0.0, al)
     return rgb, al
 
 
@@ -428,6 +449,115 @@ def cut_face(src, outline):
     back = np.abs(img - skin).max(2) < 34
     m = biggest(area & ~flood(ring & back, area & back))
     return fill_from(img, m, grow(m, 2)), soften(m)
+
+
+def join_sleeve(spec, only=None):
+    """"hold_R" with its elbow redrawn. In the pose drawing her fist covers nearly all of the navy
+    over-sleeve that joins the puff to the lower sleeve, and what is left is as dark as the ink, so
+    she looked to have two loose pieces for an arm. The over-sleeve is painted in full, in the
+    colours of her resting arm; puff, lower sleeve and hand stay as drawn, inside clean outlines.
+    only: "puff" (stays at the shoulder) or "fore" (all below it), for when she lifts her hands;
+    "shoulder": just the bare upper arm, which the resting sleeve lacks too."""
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+    k, src = 4, QImage(os.path.join(POSES, spec["src"] + ".png")).convertToFormat(QImage.Format.Format_ARGB32)
+
+    def path(points, closed=True):               # smooth curve through points traced on a 5x crop at (215, 560)
+        q = [QPointF(x / 5 + 215, y / 5 + 560) for x, y in points]
+        n, out = len(q), QPainterPath(q[0])
+        at = (lambda i: q[i % n]) if closed else (lambda i: q[min(max(i, 0), n - 1)])
+        for i in range(n if closed else n - 1):
+            out.cubicTo(at(i) + (at(i + 1) - at(i - 1)) / 6, at(i + 1) - (at(i + 2) - at(i)) / 6, at(i + 1))
+        return out
+
+    puff = path([(528, 140), (560, 128), (605, 138), (640, 158), (672, 215), (706, 285), (712, 360), (708, 430),
+                 (680, 452), (560, 440), (440, 380), (412, 300), (410, 215), (440, 185), (515, 170)])
+    band = path([(300, 336), (345, 306), (420, 294), (505, 304), (590, 332), (650, 366), (694, 408), (704, 448), (692, 506),
+                 (656, 550), (600, 600), (420, 600), (330, 520), (250, 506), (204, 512), (236, 466), (282, 424), (288, 372)])
+    sleeve = path([(410, 408), (350, 416), (296, 452), (250, 506), (212, 566), (194, 640), (222, 722), (286, 808), (358, 862), (450, 862),
+                   (538, 828), (610, 780), (648, 706), (655, 620), (640, 545), (628, 500), (656, 455), (650, 405), (618, 385),
+                   (592, 356), (545, 342), (482, 366), (440, 404)])
+    star = QPainterPath()
+    for i, (x, y) in enumerate([(440, 404), (398, 396), (398, 386), (466, 352), (510, 310), (526, 346), (482, 372)]):
+        v = QPointF(x / 5 + 215, y / 5 + 560)
+        star.moveTo(v) if i == 0 else star.lineTo(v)
+    ink = QColor(24, 18, 58)
+    im = QImage(W * k, H * k, QImage.Format.Format_ARGB32_Premultiplied)
+    im.fill(0)
+    p = QPainter(im)
+    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+    p.scale(k, k)
+
+    def drawn(shape):
+        p.save(); p.setClipPath(shape); p.drawImage(0, 0, src); p.restore()
+
+    def line(shape, colour, width):
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(colour, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPath(shape)
+
+    if only != "fore":
+        # Her upper arm runs from the shoulder into the puff: the body's own shoulder is drawn round
+        # and closed, short of it, so without this the sleeve only hangs beside it
+        skin = QImage(W * k, H * k, QImage.Format.Format_ARGB32_Premultiplied)
+        skin.fill(0)
+        q = QPainter(skin)
+        q.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        q.scale(k, k)
+        shape = QPainterPath()
+        rim = [(608, 146), (636, 156), (658, 196), (678, 234), (708, 290)] if only == "shoulder" else [(608, 146), (640, 200), (690, 292), (712, 288)]
+        shape.addPolygon(QPolygonF([QPointF(x / 5 + 215, y / 5 + 560) for x, y in (
+            (686, 2), (664, 28), (642, 62), (622, 104), *rim, (735, 250), (735, 2))]))
+        q.setClipPath(shape)
+        q.drawImage(0, 0, src)
+        fade = QLinearGradient(QPointF(715 / 5 + 215, 0), QPointF(733 / 5 + 215, 0))      # melts into the skin of the body
+        fade.setColorAt(0.0, QColor(0, 0, 0, 255)); fade.setColorAt(1.0, QColor(0, 0, 0, 0))
+        q.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+        q.fillRect(0, 0, W, H, fade)
+        fade = QLinearGradient(QPointF(0, 561), QPointF(0, 573))
+        fade.setColorAt(0.0, QColor(0, 0, 0, 0)); fade.setColorAt(1.0, QColor(0, 0, 0, 255))
+        q.fillRect(0, 0, W, H, fade)
+        q.end()
+        p.save(); p.resetTransform(); p.drawImage(0, 0, skin); p.restore()
+    if only in (None, "puff"):
+        line(path([(528, 140), (515, 170), (440, 185), (410, 215), (412, 300), (440, 380)], False), ink, 2.6)
+        drawn(puff)
+    if only == "puff":                          # its lower part, behind her hand in the drawing
+        p.fillPath(path([(420, 330), (480, 318), (600, 330), (706, 340), (708, 430), (680, 452), (560, 440), (440, 380)]), QColor(238, 233, 250))
+        line(path([(412, 300), (440, 380), (560, 440), (680, 452), (708, 430), (712, 360)], False), ink, 1.6)
+    if only in (None, "fore"):
+        cloth = QLinearGradient(QPointF(272, 620), QPointF(352, 672))
+        for at, c in ((0.0, (62, 58, 130)), (0.35, (84, 78, 162)), (0.65, (62, 57, 130)), (1.0, (42, 37, 100))):
+            cloth.setColorAt(at, QColor(*c))
+        p.fillPath(band, cloth)
+        p.save(); p.setClipPath(band)
+        line(path([(270, 470), (330, 400), (410, 352), (500, 340), (590, 362), (655, 410), (690, 470), (690, 560)], False), QColor(38, 33, 92), 1.1)   # fold under the collar
+        line(path([(222, 500), (262, 452), (318, 408), (400, 384), (470, 372)], False), QColor(190, 160, 226), 1.2)               # stitched trim
+        p.restore()
+        line(band, ink, 1.9)
+        drawn(star)
+        line(sleeve, ink, 2.6)
+        drawn(sleeve)
+    p.end()
+    im = im.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+    ptr = im.constBits(); ptr.setsize(im.sizeInBytes())
+    c = np.frombuffer(ptr, np.uint8).reshape(H * k, W * k, 4).astype(float).reshape(H, k, W, k, 4).mean((1, 3))
+    al = c[..., 3]
+    rgb = np.where(al[..., None] > 0, c[..., :3] * 255.0 / np.maximum(al, 1.0)[..., None], 0.0)
+    return fill_from(rgb, al > 200, grow(al > 2, 1)), al
+
+
+def cut_shoulder(src, outline):
+    """One of SHOULDERS, on the side it belongs to."""
+    img = load(os.path.join(POSES, PARTS[src]["src"] + ".png"))
+    if src == "wave_L":
+        img = np.roll(img[:, ::-1], 1, 1)
+    r, g, b = img[..., 0], img[..., 1], img[..., 2]
+    m = poly_mask(outline)
+    m = biggest(shrink(m & ~((b > 125) & (b - g > 38) & (r < b + 25)) & ~is_green(img), 1))
+    m = grow(m, 1)
+    rgb, al = fill_from(img, m, grow(m, 3)), soften(m)
+    return (np.roll(rgb[:, ::-1], 1, 1), np.roll(al[:, ::-1], 1, 1)) if src == "wave_L" else (rgb, al)
 
 
 def draw_goggles(side):
@@ -495,8 +625,15 @@ def main():
     for pid, spec in PARTS.items():
         k = "side" if pid.startswith("S:") else "front"
         rf, pl = (floor, np.full_like(floor, -999.0)) if spec.get("ref") == "floor" else (ref[k], plain[k])
-        layers[pid] = cut(spec, pl, rf)
+        layers[pid] = join_sleeve(spec) if spec.get("join") else cut(spec, pl, rf)
         pivots[pid] = spec["pivot"]
+    for pid, piece in (("puff_R", "puff"), ("fore_R", "fore"), ("shoulder_R", "shoulder")):
+        layers[pid], pivots[pid] = join_sleeve(PARTS["hold_R"], piece), PARTS["hold_R"]["pivot"]
+    for pid, (src, outline) in SHOULDERS.items():
+        layers[pid], pivots[pid] = cut_shoulder(src, outline), PARTS[src]["pivot"]
+        if src == "wave_L":                  # white smeared over the shoulder, where the cuff has no line
+            rgb, al = layers[src]
+            layers[src] = (rgb, np.where(shrink(layers[pid][1] > 250, 2), 0.0, al))
     for pid, (src, outline, pivot) in SPLIT.items():
         rgb, al = layers[src]
         m = poly_mask(outline)
@@ -520,7 +657,8 @@ def main():
         pivots[pid] = (432, 560)
     for pid, (src, pivot, outline) in FACE.items():
         layers[pid], pivots[pid] = cut_face(src, outline), pivot
-    for pid, spec in PARTS.items():
+    for pid, spec in [*PARTS.items(), *((x, PARTS["hold_R"]) for x in ("puff_R", "fore_R", "shoulder_R")),
+                      *((x, dict(PARTS[src], mirror=src != "wave_L")) for x, (src, _) in SHOULDERS.items())]:
         if spec.get("mirror"):
             rgb, al = layers[pid]
             twin = pid[:-1] + "L"

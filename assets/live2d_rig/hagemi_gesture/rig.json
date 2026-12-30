@@ -179,10 +179,10 @@
     588.0
    ],
    "bounds": {
-    "x": 251,
-    "y": 583,
-    "w": 111,
-    "h": 153
+    "x": 252,
+    "y": 560,
+    "w": 110,
+    "h": 175
    }
   },
   {
@@ -600,9 +600,9 @@
    ],
    "bounds": {
     "x": 503,
-    "y": 583,
-    "w": 111,
-    "h": 153
+    "y": 560,
+    "w": 110,
+    "h": 175
    }
   },
   {
@@ -1275,6 +1275,244 @@
     "y": 392,
     "w": 37,
     "h": 49
+   }
+  },
+  {
+   "id": "puff_R",
+   "file": "puff_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 295,
+    "y": 560,
+    "w": 67,
+    "h": 92
+   }
+  },
+  {
+   "id": "puff_L",
+   "file": "puff_L",
+   "pivot": [
+    512.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 503,
+    "y": 560,
+    "w": 67,
+    "h": 92
+   }
+  },
+  {
+   "id": "fore_R",
+   "file": "fore_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 252,
+    "y": 617,
+    "w": 105,
+    "h": 118
+   }
+  },
+  {
+   "id": "fore_L",
+   "file": "fore_L",
+   "pivot": [
+    512.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 508,
+    "y": 617,
+    "w": 105,
+    "h": 118
+   }
+  },
+  {
+   "id": "shoulder_R",
+   "file": "shoulder_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 336,
+    "y": 560,
+    "w": 26,
+    "h": 58
+   }
+  },
+  {
+   "id": "shoulder_L",
+   "file": "shoulder_L",
+   "pivot": [
+    512.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 503,
+    "y": 560,
+    "w": 26,
+    "h": 58
+   }
+  },
+  {
+   "id": "joint_wave_L",
+   "file": "joint_wave_L",
+   "pivot": [
+    530.0,
+    592.0
+   ],
+   "bounds": {
+    "x": 485,
+    "y": 547,
+    "w": 51,
+    "h": 88
+   }
+  },
+  {
+   "id": "joint_cheer_R",
+   "file": "joint_cheer_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 323,
+    "y": 537,
+    "w": 57,
+    "h": 88
+   }
+  },
+  {
+   "id": "joint_cheer_L",
+   "file": "joint_cheer_L",
+   "pivot": [
+    512.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 485,
+    "y": 537,
+    "w": 57,
+    "h": 88
+   }
+  },
+  {
+   "id": "joint_heart_R",
+   "file": "joint_heart_R",
+   "pivot": [
+    432.0,
+    600.0
+   ],
+   "bounds": {
+    "x": 316,
+    "y": 546,
+    "w": 64,
+    "h": 60
+   }
+  },
+  {
+   "id": "joint_heart_L",
+   "file": "joint_heart_L",
+   "pivot": [
+    432.0,
+    600.0
+   ],
+   "bounds": {
+    "x": 485,
+    "y": 546,
+    "w": 64,
+    "h": 60
+   }
+  },
+  {
+   "id": "joint_hip_R",
+   "file": "joint_hip_R",
+   "pivot": [
+    350.0,
+    592.0
+   ],
+   "bounds": {
+    "x": 329,
+    "y": 546,
+    "w": 51,
+    "h": 83
+   }
+  },
+  {
+   "id": "joint_hip_L",
+   "file": "joint_hip_L",
+   "pivot": [
+    514.0,
+    592.0
+   ],
+   "bounds": {
+    "x": 485,
+    "y": 546,
+    "w": 51,
+    "h": 83
+   }
+  },
+  {
+   "id": "joint_point_R",
+   "file": "joint_point_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 335,
+    "y": 546,
+    "w": 45,
+    "h": 78
+   }
+  },
+  {
+   "id": "joint_point_L",
+   "file": "joint_point_L",
+   "pivot": [
+    512.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 485,
+    "y": 546,
+    "w": 45,
+    "h": 78
+   }
+  },
+  {
+   "id": "joint_poke_R",
+   "file": "joint_poke_R",
+   "pivot": [
+    352.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 331,
+    "y": 546,
+    "w": 49,
+    "h": 80
+   }
+  },
+  {
+   "id": "joint_poke_L",
+   "file": "joint_poke_L",
+   "pivot": [
+    512.0,
+    588.0
+   ],
+   "bounds": {
+    "x": 485,
+    "y": 546,
+    "w": 49,
+    "h": 80
    }
   }
  ]

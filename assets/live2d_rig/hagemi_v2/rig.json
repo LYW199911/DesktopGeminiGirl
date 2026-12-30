@@ -207,8 +207,8 @@
    },
    "origin": "new",
    "pivot": [
-    332.0,
-    594.0
+    361.0,
+    580.0
    ],
    "overlay": false,
    "parent": "body"
@@ -258,8 +258,8 @@
    },
    "origin": "new",
    "pivot": [
-    532.0,
-    594.0
+    503.0,
+    580.0
    ],
    "overlay": false,
    "parent": "body"

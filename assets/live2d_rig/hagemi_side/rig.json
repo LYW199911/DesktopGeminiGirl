@@ -41,16 +41,16 @@
    770.0
   ],
   "shoulder_far": [
-   495.0,
-   570.0
+   509.0,
+   572.0
   ],
   "elbow_far": [
-   566.0,
-   660.0
+   580.0,
+   662.0
   ],
   "wrist_far": [
-   625.0,
-   730.0
+   639.0,
+   732.0
   ],
   "neck": [
    497.0,
@@ -244,30 +244,30 @@
    "zIndex": 5,
    "overlay": false,
    "bounds": {
-    "x": 465,
-    "y": 544,
+    "x": 479,
+    "y": 546,
     "w": 184,
     "h": 148
    }
   },
   {
    "id": "arm_far_lower",
-   "zIndex": 6,
+   "zIndex": 7,
    "overlay": false,
    "bounds": {
-    "x": 542,
-    "y": 637,
+    "x": 556,
+    "y": 639,
     "w": 126,
     "h": 124
    }
   },
   {
    "id": "hand_far",
-   "zIndex": 7,
+   "zIndex": 6,
    "overlay": false,
    "bounds": {
-    "x": 606,
-    "y": 701,
+    "x": 628,
+    "y": 709,
     "w": 100,
     "h": 64
    }
@@ -679,5 +679,7 @@
     "h": 81
    }
   }
- ]
+ ],
+ "armsJoined": true,
+ "sideTidied": true
 }
