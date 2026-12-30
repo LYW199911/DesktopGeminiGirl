@@ -2232,8 +2232,13 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
             beat = None
         self._music_k += ((1.0 if beat else 0.0) - self._music_k) * min(1.0, dt * 2.5)
         if beat is not None:
-            self._music_turn = beat.count(now) % 2 + beat.phase(now)
-            self._music_beat_s = beat.period
+            turn = beat.count(now) % 2 + beat.phase(now)
+            if self._music_k < 0.05:
+                self._music_turn, self._music_beat_s = turn, beat.period
+            else:                               # another tempo: she gets there gradually, never backwards
+                self._music_beat_s += (beat.period - self._music_beat_s) * min(1.0, dt * 2.0)
+                step, off = dt / self._music_beat_s, (turn - self._music_turn + 1.0) % 2.0 - 1.0
+                self._music_turn = (self._music_turn + max(0.5 * step, min(1.5 * step, off))) % 2.0
         elif self._music_k > 0.01:
             self._music_turn = (self._music_turn + dt / self._music_beat_s) % 2.0
         live = self._rig_active()

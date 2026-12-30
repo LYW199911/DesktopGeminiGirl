@@ -17,6 +17,9 @@ WINDOW = 6 * HOPS               # the pulse is looked for in the last 6 s
 ENOUGH = 4 * HOPS
 FAST, SLOW = int(0.33 * HOPS), int(1.0 * HOPS)      # 180 to 60 beats a minute
 SURE, UNSURE = 0.42, 0.28       # how regular it must be to begin, and to go on
+KIN = (1 / 3, 1 / 2, 2 / 3, 3 / 4, 4 / 3, 3 / 2, 2.0, 3.0)      # two ways to count the same music
+BETTER, LONG = 1.3, 20          # she goes over to the other one if it fits so much better for so many looks (10 s)
+GONE, SOON = 0.1, 4             # each look counts for so many if there is hardly anything left of hers: another song
 QUIET = 60.0                    # RMS of 16-bit samples: as good as nothing
 
 
@@ -41,6 +44,7 @@ class Beats:
         self._left = b""
         self._loud = 0.0
         self._good = 0
+        self._other = 0                         # looks in favour of counting twice as fast, half as fast...
         self._window = np.hanning(HOP * 2)
         self._before = np.zeros(HOP)
         f = np.fft.rfftfreq(HOP * 2, 1.0 / RATE)
@@ -99,12 +103,13 @@ class Beats:
             if not self._good:
                 self.beat = None
             return
+        lag, times = self._as_before(lag, r)
         self._good = min(6, self._good + 1)
         if self._good < 3:                      # a second and a half of it: no accident
             return
         a, b, c = r[lag - 1], r[lag], r[lag + 1]
         bend = a - 2 * b + c
-        period = lag + (0.5 * (a - c) / bend if bend < -1e-9 else 0.0)
+        period = (lag + (max(-0.5, min(0.5, 0.5 * (a - c) / bend)) if bend < -1e-9 else 0.0)) / times
         # where in the period the swells lie
         back = np.arange(n - 1, -1, -1)
         bins = 32
@@ -122,6 +127,26 @@ class Beats:
             off = (at - due + period / 2) % period - period / 2
             at = due + 0.35 * off
         self.beat = Beat(at, period, number)
+
+    def _as_before(self, lag: int, r: np.ndarray):
+        """Drums that get busier or rest make another way to count the same music look best; she keeps to hers.
+        (the distance to go by, how many of her beats that is)"""
+        was = self.beat.period * HOPS if self.beat else 0.0
+        times = next((k for k in KIN if was and abs(lag / was / k - 1.0) < 0.06), None)
+        if times is None:
+            self._other = 0
+            return lag, 1.0
+        near = np.arange(max(FAST, round(was) - 1), min(SLOW, round(was) + 1) + 1)
+        own = int(near[r[near].argmax()])
+
+        def fits(n):
+            return float(0.6 * r[n] + 0.4 * r[min(2 * n, len(r) - 1)])
+        gone = fits(own) < GONE and times not in (2.0, 3.0)     # (drums at each second beat only are still hers)
+        self._other = max(0, self._other + (SOON if gone else 1 if fits(lag) > BETTER * fits(own) else -1))
+        if self._other >= LONG:
+            self._other = 0
+            return lag, 1.0
+        return (own, 1.0) if r[own] > 0.5 * r[lag] else (lag, times)
 
 
 class MusicEar:

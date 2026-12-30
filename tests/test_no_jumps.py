@@ -172,6 +172,29 @@ class NoJumps(unittest.TestCase):
                 self.shots[0] = np.roll(self.shots[0], step, axis=1)    # (the mouse moved her by that: only peeking out she is narrow)
                 self.assertLess(self.worst(), 0.35)
 
+    def test_music_that_changes_its_tempo(self):
+        from perception.music_beat import Beat
+        p = self.pet()
+        beat = Beat(self.clock.t, 0.8)
+        p.music_beat = lambda: beat
+        turns = []
+        for i in range(900):
+            if i in (300, 600):
+                beat = Beat(self.clock.t + 0.13, 0.4 if i == 300 else 0.9, 1)
+            elif self.clock.t - beat.at > 1.0:
+                n = beat.count(self.clock.t)
+                beat = Beat(beat.at + (n - beat.number) * beat.period, beat.period, n)
+            self.clock.t += 1 / 60
+            p._step_60fps()
+            turns.append(p._music_turn)
+            if i in (299, 599, 899):                            # with the beat again
+                off = (turns[-1] - beat.count(self.clock.t) - beat.phase(self.clock.t) + 1.0) % 2.0 - 1.0
+                self.assertAlmostEqual(off, 0.0, delta=0.06)
+        steps = np.diff(turns)[60:] % 2.0
+        self.assertGreater(steps.min(), 0.0)                    # never back
+        self.assertLess(steps.max(), 1.6 / 60 / 0.4)            # and no leap
+        self.assertLess(np.abs(np.diff(steps)).max(), 0.035)
+
     def test_she_does_not_leap_across_the_screen_to_hide(self):
         p = self.pet()                                          # neither walking nor flying is allowed
         with mock.patch.object(p, "isVisible", lambda: True), mock.patch.object(p, "_near_edge", lambda side: False):

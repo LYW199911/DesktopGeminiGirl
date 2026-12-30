@@ -83,6 +83,29 @@ class Finding(unittest.TestCase):
         self.assertGreaterEqual(min(b - a for a, b in zip(counts, counts[1:])), -1)       # (just before a beat it may waver)
         self.assertAlmostEqual(counts[-1] - counts[0], (seen[-1][0] - seen[0][0]) / 0.5, delta=1.5)
 
+    def test_busier_drums_are_no_other_tempo(self):
+        """The same song with more and fewer drums: she must not go twice or half as fast all of a sudden."""
+        for bpm in (72, 96, 110, 124, 160):
+            step, parts = 60.0 / bpm, []
+            for i, k in enumerate((1, 2, 1, 0.5, 1)):            # drums on each beat, twice, each, each other, each
+                secs = 12 * step
+                t = np.arange(int(secs * RATE)) / RATE
+                x = np.random.default_rng(i).normal(size=len(t)) * 300 + 900 * np.sin(2 * np.pi * 220 * t)
+                for n in range(int(12 * k)):
+                    a = int(n * step / k * RATE)
+                    u = np.arange(min(len(t) - a, RATE // 4)) / RATE
+                    x[a:a + len(u)] += (9000 if n % max(1, int(k)) == 0 else 6500) * np.sin(2 * np.pi * 60 * u) * np.exp(-u * 18)
+                parts.append(x)
+            seen = [b.period for _, b in play(mb.Beats(), np.concatenate(parts)) if b]
+            self.assertGreater(len(seen), 400, bpm)
+            self.assertLess(max(seen) / min(seen), 1.15, bpm)
+
+    def test_another_song_is_followed(self):
+        for a, b in ((90, 120), (120, 100), (128, 96)):
+            seen = play(mb.Beats(), np.concatenate((song(a, 12), song(b, 14, seed=2))))
+            for t, beat in seen[-75:]:
+                self.assertLess(min(abs(beat.period * b / 60 - k) for k in (0.5, 1, 2)), 0.05, (a, b))
+
     def test_phase(self):
         b = mb.Beat(10.0, 0.5)
         self.assertAlmostEqual(b.phase(10.25), 0.5)
