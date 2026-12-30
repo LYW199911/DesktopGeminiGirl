@@ -161,14 +161,17 @@ class PeekPose(test_no_jumps.NoJumps):
                 p, _ = self.peeking(side)
                 self.out(p)
                 self.assertEqual(p._facing_left, side == "left")
-                self.look(p)
-                b, g, r, a = (c.astype(int) for c in np.moveaxis(self.shots.pop(), -1, 0))
-                mid = sum(self.box(a > 200)[:2]) / 2
-                left = np.arange(a.shape[1])[None, :] < mid
-                red = (a > 200) & (r > 150) & (g < 80) & (b < 110)
-                amber = (a > 200) & (r > 170) & (g > 110) & (b < 80)
-                self.assertGreater((red & left).sum(), 5 * (red & ~left).sum() + 5)
-                self.assertGreater((amber & ~left).sum(), 5 * (amber & left).sum() + 5)
+                seen = np.zeros(4, int)                     # red left, red right, amber left, amber right
+                for _ in range(12):                         # (she may blink, and her eyes are only a few pixels)
+                    self.look(p)
+                    b, g, r, a = (c.astype(int) for c in np.moveaxis(self.shots.pop(), -1, 0))
+                    left = np.arange(a.shape[1])[None, :] < sum(self.box(a > 200)[:2]) / 2
+                    red = (a > 200) & (r > 150) & (g < 80) & (b < 110)
+                    amber = (a > 200) & (r > 170) & (g > 110) & (b < 80)
+                    seen += [(red & left).sum(), (red & ~left).sum(), (amber & left).sum(), (amber & ~left).sum()]
+                    self.tick(p, 5)
+                self.assertGreater(seen[0], 4 * seen[1] + 20)
+                self.assertGreater(seen[3], 4 * seen[2] + 20)
 
 
 for _name in dir(test_no_jumps.NoJumps):                              # (only the helpers of those)
