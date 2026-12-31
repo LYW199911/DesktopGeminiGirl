@@ -18,6 +18,7 @@ from config_manager import ConfigManager
 from lang import later, room, styled, tr
 from ui import pet_menu
 from ui.bubble_place import PlacesBubble
+from ui.click_through import Beside
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.face_capture import FaceCapture
 from ui.hidpi import FramePack, read_sheet
@@ -326,6 +327,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self._place_at_bottom_right()
 
         # 60 FPS Render & Physics Loop (16ms)
+        self._beside = Beside(self, self._as_seen)
         self.physics_timer = QTimer(self)
         self.physics_timer.timeout.connect(self._step_60fps)
         self.physics_timer.start(16)
@@ -864,6 +866,10 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         paint(p)
         p.end()
         return pic
+
+    def _as_seen(self) -> QPixmap:
+        """She alone, without the hearts and stars that fly about."""
+        return self._layer(self._paint_now)
 
     def enter_sleep_animation(self):
         """Play 3-stage sleep sequence: sleep_enter -> sleep_loop."""
@@ -1925,6 +1931,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
         self._feel_hand()
         self.touch.tick()
+        self._beside.tick()
         self._ride_ground()
         self._step_side()
         self._step_gravity(fly_on)

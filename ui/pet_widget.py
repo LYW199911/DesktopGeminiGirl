@@ -10,6 +10,7 @@ from lang import styled, tr
 from . import pet_menu
 from .bubble_place import PlacesBubble
 from .bubble_widget import SpeechBubble
+from .click_through import Beside
 from .hidpi import for_screen
 from .interaction_dialog import InteractionDialog
 from .mic_overlay import draw_listening_mic
@@ -110,6 +111,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         self._init_sight()
 
         # Subtle hovering animation, eye tracking & wandering timer
+        self._beside = Beside(self, self.grab)
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._step_hover)
         self._anim_timer.start(80)
@@ -277,6 +279,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
         if abs(self._hover_offset) >= 2.5:
             self._hover_direction *= -1
         self.touch.tick()
+        self._beside.tick()
         if self._touched and time.perf_counter() > self._touched[0]:
             (_, shown, before), self._touched = self._touched, None
             if self.current_filename == shown:  # (else she has changed it herself since)

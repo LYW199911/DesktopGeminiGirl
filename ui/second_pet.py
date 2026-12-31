@@ -193,6 +193,9 @@ class SecondPet(DynamicDesktopPetWidget):
         self._paint_overlays(p)
         p.end()
 
+    def _as_seen(self) -> QPixmap:
+        return super()._as_seen() if self._picture is None else self.grab()
+
     def _standing_still(self) -> bool:
         """For her also while she speaks or makes a gesture: 30 pictures a second, unless she moves about."""
         return not (self.is_dragging or self._nav_state or self._air or self._hop or self.particles or self.touch.stroking
