@@ -97,6 +97,9 @@ def extract_update_zip(zip_path: str, extract_dir: str) -> str:
         shutil.rmtree(extract_dir, ignore_errors=True)
     os.makedirs(extract_dir, exist_ok=True)
 
+    if sys.platform == "darwin":
+        return _extract_app(zip_path, extract_dir)
+
     with zipfile.ZipFile(zip_path, 'r') as zf:
         zf.extractall(extract_dir)
 
@@ -106,6 +109,66 @@ def extract_update_zip(zip_path: str, extract_dir: str) -> str:
             if f.endswith('.exe') or f in ('Ha-Gemi', 'Ha-Gemi-Dynamic'):
                 return root
     return extract_dir
+
+def _extract_app(zip_path: str, extract_dir: str) -> str:
+    """macOS: the .app in the package. ditto keeps its links and what may be run, which zipfile does not."""
+    subprocess.run(["ditto", "-x", "-k", zip_path, extract_dir], check=True, capture_output=True)
+    for root, dirs, _files in os.walk(extract_dir):
+        for d in dirs:
+            if d.endswith(".app"):
+                return os.path.join(root, d)
+    raise FileNotFoundError("Ha-Gemi.app")
+
+# The whole app is replaced, not only the program in it: its pictures and libraries belong to it. The new one is put
+# together beside the old one first, so that there always is one that works. Settings and memory are elsewhere
+# (app_paths.USER_DATA_DIR); the still pictures the user has chosen (custom_*) are in the app and come along.
+_MAC_INSTALLER = """#!/bin/bash
+PID="$1"; SRC="$2"; DST="$3"
+NEW="$DST.new"; OLD="$DST.old"; PICS="Contents/Resources/assets"
+
+while kill -0 "$PID" 2>/dev/null; do sleep 1; done
+
+put_together() {
+    rm -rf "$NEW" "$OLD"
+    ditto "$SRC" "$NEW" || return 1
+    for f in "$DST/$PICS"/custom_*; do
+        if [ -e "$f" ]; then cp -p "$f" "$NEW/$PICS/" || return 1; fi
+    done
+    xattr -cr "$NEW"
+    return 0
+}
+
+if put_together && mv "$DST" "$OLD"; then
+    if mv "$NEW" "$DST"; then
+        rm -rf "$OLD" "$SRC"
+    else
+        mv "$OLD" "$DST"
+    fi
+fi
+if [ -e "$SRC" ]; then
+    rm -rf "$NEW"
+    open -R "$SRC"
+fi
+open "$DST"
+rm -f -- "$0"
+"""
+
+def _replace_app(new_app: str, program_dir: str, pid: int) -> bool:
+    """program_dir: .../Ha-Gemi.app/Contents/MacOS of the app that runs now. False: it cannot be replaced from here."""
+    app = os.path.dirname(os.path.dirname(os.path.abspath(program_dir)))
+    if not app.endswith(".app") or not new_app.endswith(".app"):
+        return False
+    if "/AppTranslocation/" in app or not os.access(os.path.dirname(app), os.W_OK):
+        return False                        # (started where it was downloaded, macOS runs a read-only copy)
+    script = os.path.join(tempfile.gettempdir(), "hagemi_auto_updater.sh")
+    try:
+        with open(script, "w", encoding="utf-8", newline="\n") as f:
+            f.write(_MAC_INSTALLER)
+        subprocess.Popen(["bash", script, str(pid), new_app, app], start_new_session=True)
+        return True
+    except Exception as e:
+        print(f"[UpdateChecker] Launch macOS updater failed: {e}", flush=True)
+        return False
 
 def launch_auto_installer(src_dir: str, dst_dir: str, exe_name: str, pid: int = None) -> bool:
     """Spawns an independent detached updater script to overwrite dst_dir from src_dir and restarts the app."""
@@ -150,33 +213,7 @@ rd /s /q "{src_dir}" 2>nul
             return False
 
     elif sys.platform == "darwin":
-        updater_sh = os.path.join(tempfile.gettempdir(), "hagemi_auto_updater.sh")
-        sh_script = f"""#!/bin/bash
-PID={pid}
-SRC="{src_dir}"
-DST="{dst_dir}"
-EXE="{exe_name}"
-
-while kill -0 "$PID" 2>/dev/null; do
-    sleep 1
-done
-sleep 1
-
-rsync -av --exclude="config.json" --exclude="memory.json" --exclude="token_usage.json" --exclude="user_profile_skill.md" --exclude="activity.db" --exclude="long_memory.json" --exclude="token_usage/" "$SRC/" "$DST/"
-chmod +x "$DST/$EXE" 2>/dev/null || true
-open "$DST/$EXE" 2>/dev/null || "$DST/$EXE" &
-rm -rf "$SRC"
-rm -- "$0"
-"""
-        try:
-            with open(updater_sh, "w", encoding="utf-8") as f:
-                f.write(sh_script)
-            os.chmod(updater_sh, 0o755)
-            subprocess.Popen(["bash", updater_sh])
-            return True
-        except Exception as e:
-            print(f"[UpdateChecker] Launch macOS updater failed: {e}", flush=True)
-            return False
+        return _replace_app(src_dir, dst_dir, pid)
 
     return False
 

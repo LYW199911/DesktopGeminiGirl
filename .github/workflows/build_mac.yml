@@ -42,6 +42,10 @@ jobs:
           pip3 install -r requirements.txt
           pip3 install pyinstaller
 
+      - name: Test what only macOS can show
+        timeout-minutes: 3
+        run: python3 -m unittest -v tests.test_mac_update
+
       - name: Build macOS Applications
         run: |
           chmod +x build_mac.sh
