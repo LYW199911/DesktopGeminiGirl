@@ -23,7 +23,7 @@ import os
 import random
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PyQt6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform
 
 from app_paths import ASSETS_DIR
 from lang import fonts, original, tr
@@ -69,6 +69,7 @@ SIT_STYLES["floor_hug"] = dict(SIT_STYLES["floor"], body="S:body_hug")
 SIT_STYLES["floor_laptop"] = dict(SIT_STYLES["floor"], body="S:body_laptop")
 SIT_BODY_LEAN = -0.33      # breathing lean (deg) the drawings were made at
 # Parts the drawn body replaces
+SIDE_LOCK = QRectF(255.0, 520.0, 205.0, 140.0)       # canvas px of the side drawing: the lock of hair over her near shoulder
 SIT_BODY_HIDES = {"arm_far", "arm_far_lower", "hand_far", "foot_far", "thigh_far", "shin_far", "foot_near",
                   "thigh_near", "shin_near", "skirt_back", "neck", "torso", "skirt_front", "collar",
                   "arm_near_lower", "arm_near_upper", "hand_near"}
@@ -90,7 +91,7 @@ GESTURES = {
     "goggles": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0},
     "poke": {"R": "poke_R", "slot": "top", "swing": 55.0, "head": 0.0},
     # Holding something: "both hands" props sit between her fists, the others stick out of one fist
-    "sign": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:sign", 432.0, 566.0)},
+    "sign": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:sign", 432.0, 622.0)},
     "game": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:gamepad", 432.0, 662.0)},
     "read": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:diary", 432.0, 652.0)},
     "popcorn": {"L": "hold_L", "R": "hold_R", "slot": "top", "swing": 25.0, "head": 0.0, "prop": ("P:popcorn", 432.0, 660.0)},
@@ -111,6 +112,13 @@ SIGN_TEXTS = ("喵~", "加油!", "摸鱼中", "看我!", "休息一下")
 # Jetpack: hover height, when the engines catch and when her soles touch down again, nozzles (canvas)
 FLY_HOP = 46.0
 JET_IGNITE, JET_LIFT, JET_TOUCH = 1.25, 1.65, 0.62
+# The body's round shoulder below a raised arm (her right one, canvas px): not there in these drawings
+SHOULDER_ENDS = {
+    "cheer": ((326.0, 594.0), (340.0, 599.0), (350.0, 604.0), (357.0, 611.0), (357.8, 616.5), (355.8, 619.5), (326.0, 619.5)),
+    "point": ((330.0, 602.0), (343.0, 602.0), (360.3, 601.0), (359.6, 608.0), (357.8, 616.5), (355.8, 619.5), (330.0, 619.5)),
+}
+CHEER_HAND = QRectF(640.0, 320.0, 120.0, 137.0)    # canvas px of "cheer_L": the open hand and its cuff
+HIPS_IN = (6.0, 3.0)        # canvas px her arms are set nearer to her body and lower than drawn (the shoulders looked too broad)
 # (x, y, angle): the fire splays away from her legs and skirt
 JET_NOZZLES = {"front": ((252.0, 752.0, 7.0), (612.0, 752.0, -7.0)), "side": ((282.0, 752.0, 17.0),)}
 JET_WIDE = 1.26                       # front: the rockets stand out past her sleeves
@@ -429,6 +437,19 @@ class _Swap:
 
     def old(self) -> float:
         return 1.0 - _ease((self.k - 0.5) / 0.15) if self.name is not None else 1.0
+
+
+class _ArmSwap(_Swap):
+    """Arms are cut from one drawing to the other while they move: raised and hanging ones lie far
+    apart, so faded into each other she would have four of them."""
+
+    __slots__ = ()
+
+    def new(self) -> float:
+        return 1.0 if self.name is not None and self.k >= 0.45 else 0.0
+
+    def old(self) -> float:
+        return 1.0 - self.new()
 
 
 
@@ -776,7 +797,7 @@ class HagemiRig:
         self._view = "front"           # view being turned to (or shown)
         self._turn_u = 1.0             # 0..1 progress of the turn into _view; 1 = not turning
         self._side_still = False       # draw the side view standing still (turning away from it)
-        self._gesture = _Swap()        # arm drawing (GESTURES key)
+        self._gesture = _ArmSwap()     # arm drawing (GESTURES key)
         self._ear_shape = _Swap()      # "flat" / "droop"
         self._puff = _Swap()           # bristling tail
         self._sit_body = _Swap()       # drawn seated body
@@ -1092,7 +1113,7 @@ class HagemiRig:
                 if caught:
                     p["squash"] = 0.06 * max(0.0, 1.0 - abs(u - 0.05) / 0.06)
                     p["ear"], p["ears"], p["puff"], p["expr"] = -12.0, "flat", True, "shock"
-                    p["arm"] = {"L": (55.0 * k, -35.0 * k, 0.0), "R": (55.0 * k, -35.0 * k, 0.0)}
+                    p["arm"] = {"L": (48.0 * k, -10.0 * k, 0.0), "R": (48.0 * k, -10.0 * k, 0.0)}
                     p["fx"] = [("fx_exclaim", 610.0, 150.0, _ease(u / 0.1), 0.7)]
                 else:
                     p["arm"] = {"L": (0.0, 0.0, 0.0), "R": (-8.0, -30.0, 0.0)}
@@ -1118,10 +1139,10 @@ class HagemiRig:
                 p["legs"] = (-5.0 * math.sin(math.pi * f), 5.0 * math.sin(math.pi * f))
                 if caught:
                     flail = math.sin(u * 30.0)
-                    p["arm"] = {"L": (50.0 + 15.0 * flail, -25.0, 10.0 * flail), "R": (50.0 - 15.0 * flail, -25.0, -10.0 * flail)}
+                    p["arm"] = {"L": (44.0 + 12.0 * flail, -8.0, 10.0 * flail), "R": (44.0 - 12.0 * flail, -8.0, -10.0 * flail)}
                     p["ears"], p["puff"], p["expr"] = "flat", True, "shock"
                 else:
-                    p["arm"] = {"L": (40.0 * math.sin(math.pi * f), -20.0, 0.0), "R": (40.0 * math.sin(math.pi * f), -20.0, 0.0)}
+                    p["arm"] = {"L": (36.0 * math.sin(math.pi * f), -6.0, 0.0), "R": (36.0 * math.sin(math.pi * f), -6.0, 0.0)}
                     p["expr"] = "happy"
             else:                               # lands: pressed down, springs back, settles
                 f = (u - up) / (down - up)
@@ -1197,9 +1218,9 @@ class HagemiRig:
                 p["hop"] = 48.0 * math.sin(math.pi * (u - 0.1) / 0.38)
             p["lean"] = (-5.0 * jolt) * (1.0 - 0.6 * settle)
             shake = 2.0 * math.sin(u * 40.0) * max(0.0, 1.0 - u / 0.6)
-            raise_ = 75.0 * jolt - 35.0 * settle
-            p["arm"] = {"L": (raise_, -40.0 * jolt + 15.0 * settle, shake),
-                        "R": (raise_, -40.0 * jolt + 15.0 * settle, -shake)}
+            raise_ = 54.0 * jolt - 24.0 * settle
+            p["arm"] = {"L": (raise_, -10.0 * jolt + 4.0 * settle, shake),
+                        "R": (raise_, -10.0 * jolt + 4.0 * settle, -shake)}
             p["tilt"] = shake
             p["tail_amp"], p["tail_freq"] = 0.35, 2.5
             p["ear"] = -14.0 * jolt * (1.0 - 0.5 * settle)
@@ -1234,8 +1255,8 @@ class HagemiRig:
             kick = math.sin(t * 7.5)
             p["legs"] = (-(6.0 + 5.0 * kick) * env, (6.0 - 5.0 * kick) * env)  # alternate, never crossing
             flail = math.sin(t * 9.0)
-            p["arm"] = {"L": ((35.0 + 14.0 * flail) * env, -20.0 * env, 10.0 * flail),
-                        "R": ((35.0 - 14.0 * flail) * env, -20.0 * env, -10.0 * flail)}
+            p["arm"] = {"L": ((32.0 + 12.0 * flail) * env, -6.0 * env, 10.0 * flail),
+                        "R": ((32.0 - 12.0 * flail) * env, -6.0 * env, -10.0 * flail)}
             p["squash"] = -0.010 * env  # gentle hanging stretch without thinning chibi proportions
             p["tail_amp"], p["tail_freq"] = 1.6, 1.8
             p["ear"] = 8.0 * env
@@ -2379,6 +2400,89 @@ class HagemiRig:
         if opacity < 1.0:
             painter.setOpacity(1.0)
 
+    def _draw_torso(self, painter: QPainter, body: QTransform):
+        """The body, with her shoulders as the current gesture's own drawing has them."""
+        sw, op = self._gesture, self._gesture.new()
+        g = GESTURES.get(sw.name, {}) if op > 0.003 else {}
+        sides = [s for s in ("L", "R") if s in g or "both" in g]
+        ends = SHOULDER_ENDS.get(sw.name) if sides else None
+        if ends is None:
+            self._draw(painter, "torso", body)
+        else:
+            cut = QPainterPath()
+            for s in sides:
+                cut.addPolygon(QPolygonF([QPointF(x if s == "R" else 864.0 - x, y) for x, y in ends]))
+                cut.closeSubpath()
+            whole = QPainterPath()
+            whole.addRect(0.0, 0.0, 864.0, 1152.0)
+            for path, k in ((whole - cut, 1.0), (cut, 1.0 - op)):
+                painter.save()
+                painter.setTransform(body)
+                painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
+                self._draw(painter, "torso", body, k)
+                painter.restore()
+        for s in sides:
+            mirror = "mirror" in g
+            pid = "joint_%s_%s" % ({"hips": "hip", "wave_out": "wave"}.get(sw.name, sw.name), "L" if mirror else s)
+            if pid in self.gest:
+                tf = MIRROR_X * body if mirror else body
+                if sw.name == "hips":           # narrowed as much as the arms come in, its inner edge stays at the dress
+                    tf = _about(375.0 if s == "R" else 489.0, 547.0, sx=1.0 - HIPS_IN[0] / 36.0, sy=1.0 + HIPS_IN[1] / 24.0) * tf
+                self._draw(painter, "G:" + pid, tf, op)
+
+    def _draw_shoulder(self, painter: QPainter, side: str, arm: QTransform, body: QTransform, op: float):
+        """The bare upper arm, from the round shoulder of the body into a sleeve that turned with `arm`."""
+        turn = arm * body.inverted()[0]
+        out = -1.0 if side == "R" else 1.0
+        up = -out * math.degrees(math.atan2(turn.m12(), turn.m11()))
+        k = op * _ease((up - 6.0) / 10.0)
+        if op <= 0.003:
+            return
+
+        def at(x, y):
+            return QPointF(432.0 + out * (432.0 - x), y)
+
+        def ink(colour, width):
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(colour, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        if k < 0.99:                        # (raised, its own top line would show inside her shoulder)
+            self._draw(painter, "G:shoulder_" + side, arm, op - k)
+        frill = [(335.5, 588.5), (341.5, 590.5), (344.0, 596.5), (348.0, 601.0), (350.0, 607.5), (354.5, 611.5), (357.0, 617.5)]
+        # The line of her shoulder runs on to the upper edge of the cuff, rounder the lower the arm hangs
+        high = _ease(up / 38.0)
+        top = QPainterPath(at(359.0, 556.0))
+        top.quadTo(at(343.0 + 4.0 * high, 565.0 - 4.5 * high), turn.map(at(335.5, 588.5)))
+        painter.setTransform(body)
+        if k > 0.01:
+            # Raised: skin over the end of the round shoulder, and one line under the arm from her body to the cuff
+            pit = QPainterPath(at(356.0, 616.0))
+            pit.quadTo(at(352.0, 611.0), turn.map(at(357.0, 617.0)))
+            skin = QPainterPath(top)
+            for q in (turn.map(at(*f)) for f in frill[1:]):
+                skin.lineTo(q)
+            skin.quadTo(at(352.0, 611.0), at(356.0, 616.0))
+            for q in (at(359.0, 602.0), at(355.0, 590.0), at(359.0, 568.0)):
+                skin.lineTo(q)
+            tone = QLinearGradient(at(354.5, 0.0), at(359.0, 0.0))       # melts into the body's own skin
+            tone.setColorAt(0.0, QColor(254, 242, 232))
+            tone.setColorAt(1.0, QColor(254, 242, 232, 0))
+            painter.setOpacity(k)
+            painter.fillPath(skin, tone)
+            ink(QColor(92, 30, 34), 1.6)
+            painter.drawPath(pit)
+        painter.setOpacity(op)
+        ink(QColor(92, 30, 34), 1.6)
+        painter.drawPath(top)
+        if k > 0.01:                        # the frilly edge of the cuff, which the resting arm is drawn without
+            painter.setTransform(arm)
+            painter.setOpacity(k)
+            edge = QPainterPath(at(*frill[0]))
+            for (x0, y0), (x1, y1) in zip(frill, frill[1:]):
+                edge.quadTo(at((x0 + x1) / 2 + 1.3, (y0 + y1) / 2 - 1.0), at(x1, y1))
+            ink(QColor(104, 70, 104), 1.3)
+            painter.drawPath(edge)
+        painter.setOpacity(1.0)
+
     def _draw_gesture(self, painter: QPainter, base: QTransform, body_t: QTransform, head_t: QTransform):
         """The drawn arms of the current gesture. body_t / head_t: canvas transforms before `base`."""
         sw = self._gesture
@@ -2390,8 +2494,13 @@ class HagemiRig:
         if sw.name == "goggles":
             self._draw_goggle_hands(painter, base, body_t, head_t, op, e)
             return
+        still = ride
+        if sw.name == "sign" and "puff_L" in self.gest:        # the board hides her upper sleeves; only the fists are before it
+            for side, s in (("L", 1.0), ("R", -1.0)):
+                pv = self.gest[g[side]]["pivot"]
+                self._draw(painter, "G:puff_" + side, _about(pv[0], pv[1], rot=s * 0.45 * g["swing"] * (1.0 - e)) * still * base, op)
         if "prop" in g:
-            ride = self._draw_prop(painter, base, sw.name, ride, op, e)
+            ride = self._draw_prop(painter, base, sw.name, ride, _ease((sw.k - 0.4) / 0.2), e)
         for side in ("L", "R", "both"):
             pid = g.get(side)
             if pid is None:
@@ -2428,11 +2537,22 @@ class HagemiRig:
                 sc = (0.9 + 0.1 * e) * (1.0 + 0.035 * max(0.0, math.sin(self.action_t * 7.0)) ** 2)
             elif sw.name == "hips":
                 rot += s * 0.8 * math.sin(t * 1.7) * e
+            if sw.name == "hips":
+                ride = _move(-s * HIPS_IN[0], HIPS_IN[1]) * still
             arm = _about(pv[0], pv[1], rot=rot, sx=sc, sy=sc) * (MIRROR_X * ride if "mirror" in g else ride)
             if sw.name in ("wave", "wave_out") and "wave_hand_L" in self.gest:     # waves from the wrist, behind the cuff
                 hv = self.gest["wave_hand_L"]["pivot"]
                 self._draw(painter, "G:wave_hand_L", _about(hv[0], hv[1], rot=17.0 * math.sin(t * 10.0) * e) * arm * base, op)
+            if sw.name == "tea" and "puff_" + side in self.gest:       # lifts from the elbow: the puff stays at her shoulder
+                self._draw(painter, "G:puff_" + side, _about(pv[0], pv[1], rot=rot) * still * base, op)
+                pid = "fore_" + side
+            elif sw.name == "sign" and "fore_" + side in self.gest:
+                pid = "fore_" + side
+            if sw.name in ("flag", "inspect"):                       # her whole arm swings: skin between sleeve and shoulder
+                self._draw_shoulder(painter, side, arm * base, body_t * base, op)
             self._draw(painter, "G:" + pid, arm * base, op)
+            if pid == "cheer_L":
+                self._cheer_hand = arm * base
 
     def _draw_prop(self, painter: QPainter, base: QTransform, name: str, ride: QTransform, op: float, e: float) -> QTransform:
         """The thing she holds, behind her fists. Returns the transform the arms should move with."""
@@ -2475,7 +2595,7 @@ class HagemiRig:
             font.setPixelSize(int(min(86.0 if "\n" not in text else 64.0, 270.0 / widest)))
             painter.setFont(font)
             painter.setPen(QColor(74, 52, 128))
-            painter.drawText(QRectF(-150.0, -105.0, 300.0, 158.0), int(Qt.AlignmentFlag.AlignCenter), text)
+            painter.drawText(QRectF(-150.0, -105.0 if "\n" in text else -123.0, 300.0, 158.0), int(Qt.AlignmentFlag.AlignCenter), text)
             painter.setOpacity(1.0)
         elif name == "tea":
             pen = QPen(QColor(255, 255, 255), 7.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
@@ -3274,6 +3394,27 @@ class HagemiRig:
                 if mouth != pid or mouth_open > 0.04:
                     continue
             self._draw(painter, "S:" + pid, t * base, op)
+            if pid == "arm_near_upper" and op > 0.01:
+                # Hanging, her upper arm runs into the body without a line; swung away it needs one
+                swung = math.degrees(math.atan2(t.m12(), t.m11()) - math.atan2(body.m12(), body.m11()))
+                k = op * _ease((abs(swung) - 22.0) / 20.0)
+                if k > 0.01:
+                    path = QPainterPath(QPointF(437.0, 603.0))
+                    path.quadTo(QPointF(442.0, 588.0), QPointF(440.5, 574.0))
+                    if swung < 0.0:             # forward: this edge is the top of her arm, up to the shoulder
+                        path.quadTo(QPointF(438.0, 553.0), QPointF(421.0, 544.5))
+                    painter.setTransform(t * base)
+                    painter.setOpacity(k)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(122, 28, 45), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    painter.drawPath(path)
+                    painter.setOpacity(1.0)
+                # The lock in front of her ear falls over the shoulder: it is part of the bangs, below the arm
+                painter.save()
+                painter.setTransform(tf["bangs_front"] * base)
+                painter.setClipRect(SIDE_LOCK, Qt.ClipOperation.IntersectClip)
+                self._draw(painter, "S:bangs_front", tf["bangs_front"] * base, op)
+                painter.restore()
             if pid == "bangs_front":
                 # As from the front: moved brows show faintly through the hair, and a drop runs down it
                 if brow_k > 0.01 and self._goggles < 0.5:
@@ -3578,6 +3719,12 @@ class HagemiRig:
                 elif pid in ("tail_2", "tail_3"):
                     op = puff_old
                 self._draw(painter, pid, chain[pid] * base, op)
+            elif pid == "torso" and "shoulder_L" in self.gest and "arm_L_upper" in chain:
+                # The torso's shoulders are round and closed: her upper arms run on from them into the sleeves
+                self._draw_torso(painter, body)
+                for side in ("L", "R"):
+                    tf = chain["arm_%s_upper" % side] * base
+                    self._draw_shoulder(painter, side, tf, body, arm_op[side])
             elif pid in ("back_hair_center", "back_hair_L", "back_hair_R"):
                 raw_rot = self.hair.x + (
                     self.hair_l.x if pid == "back_hair_L" else
@@ -3703,6 +3850,12 @@ class HagemiRig:
         self._draw_goggles(painter, "front", head_layer("eye"), body, False)
         if slot == "top":
             self._draw_gesture(painter, base, body_t, head_t)
+        elif gsw.name == "cheer" and gsw.new() > 0.0 and "cheer_L" in self.gest:
+            painter.save()                        # her arm is behind the hair, but the raised hand is before the star clip
+            painter.setTransform(self._cheer_hand)
+            painter.setClipRect(CHEER_HAND, Qt.ClipOperation.IntersectClip)
+            self._draw(painter, "G:cheer_L", self._cheer_hand, gsw.new())
+            painter.restore()
         self._draw_smoke(painter, base)
         self._place_signs(painter, head, "front")
         painter.restore()
