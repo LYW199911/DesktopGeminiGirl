@@ -15,7 +15,7 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, 
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from brain.control_memory import memory_block
-from brain.full_control import FullControlRunner
+from brain.full_control import FullControlRunner, gemini_key
 from lang import later, tr
 from perception.smooth_input import hold_key_down, keep_alt_from_the_menu
 from ui.screens import spot
@@ -759,8 +759,7 @@ class FullControlBar(QWidget):
             self._start_acp_control(agy_path)
             return
         self._stop_acp_control(close_proc=True)
-        raw_key = getattr(self.engine, "api_key", "")
-        api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+        api_key = gemini_key(self.engine)
         if want in ("auto", "live") and api_key:
             live = self._live_ctl
             if live is None or not (live.is_open or live.connecting):

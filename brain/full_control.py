@@ -480,6 +480,14 @@ _NOT_TO_LAUNCH = {"cmd", "powershell", "pwsh", "wt", "windowsterminal", "bash", 
                   "format", "taskkill", "wscript", "cscript", "mshta", "rundll32", "msiexec", "schtasks", "sc", "net", "python", "pythonw"}
 
 
+def gemini_key(engine) -> str:
+    """The key for Google's own service. All providers share one field: OpenRouter's key must not go to Google."""
+    key = getattr(engine, "api_key", "")
+    key = key.strip() if isinstance(key, str) else ""
+    other = getattr(engine, "provider", "") == "openai_compatible" or key.startswith("sk-")
+    return "" if other else key
+
+
 def launch_app(name: str) -> bool:
     """Start a program by its plain name. The name comes from a model that reads the screen: never through a shell."""
     name = (name or "").strip()
@@ -800,8 +808,7 @@ class FullControlRunner:
                 t0 = time.monotonic()
                 cfg = getattr(self.engine, "config_mgr", None)
                 use_live = bool(cfg and cfg.get("full_control_engine", "auto") == "live")
-                raw_key = getattr(self.engine, "api_key", "")
-                api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+                api_key = gemini_key(self.engine)
                 raw = ""
                 memory = memory_block(self.engine, cfg) if cfg else ""
                 system = f"{SYSTEM_PROMPT}\n\n{memory}" if memory else SYSTEM_PROMPT

@@ -546,6 +546,15 @@ class Bar(unittest.TestCase):
             call("scroll", x=500, y=500, delta=-5)
             self.assertEqual(run.call_count, live_control.MAX_CALLS)
 
+    def test_the_key_of_another_provider_does_not_go_to_google(self):
+        self.cfg["full_control_engine"] = "auto"
+        for provider, key, live in (("openai_compatible", "sk-or-v1-x", False), ("openai_compatible", "local", False),
+                                    ("antigravity", "sk-left-over", False), ("gemini", "AIzaX", True), ("antigravity", "AIzaX", True)):
+            self.bar.engine.provider, self.bar.engine.api_key = provider, key
+            with mock.patch.object(self.bar, "_start_live_control") as start:
+                self.bar._choose_engine()
+            self.assertEqual(start.called, live, (provider, key))
+
     def test_memory_only_when_wanted(self):
         from brain.control_memory import memory_block
         engine = mock.Mock()
