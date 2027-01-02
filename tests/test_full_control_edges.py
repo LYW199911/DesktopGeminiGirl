@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import QApplication
 import brain.acp_control as acp
 import brain.full_control as fc
 import brain.live_control as live
+import main
 from brain import pet_duo
 from perception import smooth_input as si
 from perception import uia_som
@@ -603,6 +604,45 @@ class Bar(unittest.TestCase):
         self.assertGreater(pill.height(), 40)
         pill.set_text("这是一个比较长的回答，" * 6, active=True)
         self.assertEqual(pill.height(), 26)
+
+    def test_she_talks_by_herself_again_after_it(self):
+        C = main.DesktopPetController
+        c = mock.Mock(auto_mode=True, _auto_paused=False, full_control_bar=self.bar)
+        self.bar.left.connect(lambda: C._full_control_left(c))
+        for end in (self.bar.stop_and_hide, self.bar.close):
+            C._open_full_control(c)
+            C._open_full_control(c)                         # asked for twice
+            self.assertFalse(c.auto_mode)
+            self.bar._on_stop()                             # only the task is stopped
+            self.assertFalse(c.auto_mode)
+            end()
+            self.assertTrue(c.auto_mode)
+        c.auto_mode = False                                 # switched off by the user before
+        C._open_full_control(c)
+        self.bar.stop_and_hide()
+        self.assertFalse(c.auto_mode)
+        c.auto_mode = True
+        C._open_full_control(c)
+        C.toggle_auto(c)                                    # on and off again meanwhile
+        self.assertTrue(c.auto_mode)
+        C.toggle_auto(c)
+        self.bar.stop_and_hide()
+        self.assertFalse(c.auto_mode)
+
+    def test_saved_settings_do_not_wake_her_while_it_is_open(self):
+        C = main.DesktopPetController
+        for saved, after in ((True, True), (False, False)):
+            c = mock.MagicMock(auto_mode=True, _auto_paused=False, full_control_bar=self.bar)
+            c.config_mgr.config = {"auto_mode": saved}
+            C._open_full_control(c)
+            try:
+                C.reload_settings(c)
+            except Exception:                               # (the rest of it needs the whole program)
+                pass
+            self.assertFalse(c.auto_mode)
+            C._full_control_left(c)
+            self.assertEqual(c.auto_mode, after)
+            self.bar.stop_and_hide()
 
     def test_late_news_does_not_light_it_up_again(self):
         self.bar._enable_mic()
