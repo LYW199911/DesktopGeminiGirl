@@ -28,6 +28,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from brain.full_control import (
     _ACTION_CN,
     _to_px,
+    back_to_window,
     check_action_safety,
     clean_display_text,
     focus_window,
@@ -85,7 +86,7 @@ ACP_SYSTEM_INSTRUCTION = """你是桌面宠物哈Gemi的「实时桌面操控接
    - 输入：`{"action":"type_text","text":"你好","press_enter":true}`
    - 滚屏：`{"action":"scroll","delta_x":0,"delta_y":-6}`（负下正上，建议 -4 ~ -10）
    - 快捷键：`{"action":"hotkey","keys":["ctrl","w"]}`（最小化 `["WindowMinimize"]`、最大化 `["WindowMaximize"]`、关闭 `["alt","f4"]`、桌面 `["win","d"]`、取消弹窗 `["esc"]`）
-   - 切窗口：`{"action":"focus_window","title_contains":"微信"}`
+   - 切窗口：`{"action":"focus_window","title_contains":"微信"}`（「回到/切到某软件」一律用它，名字照「已打开的窗口」里写的填；不要去点任务栏图标。列表里没有才用 launch_app）
    - 开软件：`{"action":"launch_app","name":"chrome"}`
    - 开全新网页：`{"action":"open_url","url":"https://www.bilibili.com"}`（当前页已在该站点内时严禁新开标签页）
    - 媒体控制：`{"action":"media_control","command":"play_pause"}`（`play_pause`/`next`/`previous`/`volume_up`/`volume_down`/`mute`）
@@ -696,6 +697,15 @@ class AcpControlSession:
         self.on_status(label, False)
         return True
 
+    def _go_back_to(self, hwnd: int, title: str) -> bool:
+        if not focus_window(hwnd):
+            self._log("窗口没能切到前面，交给模型继续", "warning")
+            return False
+        self._log("已切换到主人说的窗口")
+        self.on_status(tr("已切换到 {title}", title=title), False)
+        self.on_clear()
+        return True
+
     def _say_blocked(self, why: str):
         self._log(f"已拦截：{why}", "warning")
         self.on_status(tr("已拦截：{why}", why=tr(why)), False)
@@ -792,6 +802,9 @@ class AcpControlSession:
             if parsed["heard"] and rnd == 0:
                 self._log(f"听清指令：{parsed['heard']}")
                 self.on_transcript(parsed["heard"])
+                back = back_to_window(parsed["heard"])
+                if back and self._go_back_to(*back):    # sure and at once, whatever the model would click
+                    return
             if parsed["reply"]:
                 self.on_status(parsed["reply"], bool(parsed["action_batch"]))
 
@@ -838,7 +851,7 @@ class AcpControlSession:
             self._system_sent = True
             self._memory_sent = ""
         else:
-            parts.append("[Skydive] 极简 1 句短话；主人只是提问或聊天就直接回答、不要输出动作；优先用 som_id，无控件再用 norm:true 坐标；动作放 <skydive_plan>JSON</skydive_plan>。")
+            parts.append("[Skydive] 极简 1 句短话；主人只是提问或聊天就直接回答、不要输出动作；优先用 som_id，无控件再用 norm:true 坐标；回到/切到某软件用 {\"action\":\"focus_window\",\"title_contains\":\"软件名\"}，不要点任务栏；动作放 <skydive_plan>JSON</skydive_plan>。")
 
         memory = self.memory_fn()
         if memory and memory != self._memory_sent:          # once per session, and again when it has changed
@@ -848,8 +861,10 @@ class AcpControlSession:
         rw, rh = int(region.get("width", 1920)), int(region.get("height", 1080))
         title = window_for_model(str(win_info.get("process") or ""), str(win_info.get("title") or "(未知窗口)").strip(), self.blocklist_fn())
         manifest = format_elements_manifest(elements, max_elements=70)
+        names = (window_for_model(p, t, self.blocklist_fn(), ":", 20) for _, p, t in list_open_windows()[:12])
+        opened = "、".join(dict.fromkeys(names)) or "（无）"
         parts.append(
-            f"[桌面上下文]\n前台窗口: {title} | 分辨率: {rw}x{rh} | 截图已附带: 是(含SoM编号)\n{manifest}"
+            f"[桌面上下文]\n前台窗口: {title} | 分辨率: {rw}x{rh} | 截图已附带: 是(含SoM编号)\n已打开的窗口: {opened}\n{manifest}"
         )
         if user_text:
             parts.append(f"[用户指令]\n{user_text}")
@@ -928,6 +943,8 @@ class AcpControlSession:
                 return (False, clicked_rel, had_nav)
 
             ok = True
+            if act not in ("click", "long_press"):      # (what is typed stays out of the log)
+                self._log(f"执行 {act}")
             if act in ("click", "long_press"):
                 pt = self._resolve_xy(step, elements, region, norm)
                 if pt is None:              # (going on would type into whatever has the focus)
@@ -987,6 +1004,9 @@ class AcpControlSession:
                         self._missed = f"没有找到标题包含「{target}」的窗口"
                         return (False, clicked_rel, had_nav)
                     ok = focus_window(found)
+                if not ok and not (self._stopped or self._guard.check()):
+                    self._missed = f"「{target}」的窗口没能切到前面"
+                    return (False, clicked_rel, had_nav)
                 had_nav = True
             elif act == "launch_app":
                 name = str(step.get("name") or "").strip().lower()

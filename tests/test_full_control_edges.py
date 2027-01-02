@@ -167,6 +167,35 @@ class Acp(unittest.TestCase):
                 self.assertTrue(ctl._missed)
         self.type_unicode.assert_not_called()
 
+    def test_going_back_to_a_window_does_not_click(self):
+        ctl = self.session()
+        said = ('好的<skydive_plan>{"heard":"回到QQ的窗口","action_batch":{"actions":[{"action":"click","at":[500,990]}]}}</skydive_plan>')
+        prompts = []
+
+        def rpc(method, params, **kw):
+            prompts.append(params["prompt"][0]["text"])
+            ctl._active_chunks.append(said)
+        self.list_open_windows.return_value = [(7, "qq", "QQ"), (8, "keepass", "x")]
+        with mock.patch.object(ctl, "_rpc", rpc), mock.patch.object(ctl, "_ensure_session", return_value=True), \
+                mock.patch("brain.full_control.list_open_windows", self.list_open_windows), \
+                mock.patch.object(acp, "focus_window", return_value=True) as focus:
+            ctl._run_turn_loop(None, b"wav")
+            focus.assert_called_once_with(7)
+            self.click_at.assert_not_called()
+            self.assertIn("qq:QQ", prompts[0])
+            self.assertNotIn("keepass", prompts[0])
+            focus.return_value = False              # refused: the model's own way is tried
+            ctl._run_turn_loop(None, b"wav")
+            self.click_at.assert_called_once()
+
+    def test_a_window_that_stays_behind_is_said_so(self):
+        self.try_focus_running_window.return_value = (7, "QQ")
+        with mock.patch.object(acp, "focus_window", return_value=False):
+            ctl, (ok, _, _) = self.batch([{"action": "focus_window", "title_contains": "QQ"}, {"action": "type_text", "text": "a"}])
+        self.assertFalse(ok)
+        self.assertTrue(ctl._missed)
+        self.type_unicode.assert_not_called()
+
     def test_each_step_looks_at_the_window_it_goes_to(self):
         self.get_foreground_window_info.return_value = {"process": "keepass.exe", "title": "x"}
         _, (ok, _, _) = self.batch([{"action": "click", "at": [500, 500]}, {"action": "type_text", "text": "a"}])

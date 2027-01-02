@@ -162,6 +162,13 @@ class TestFastLocalAndWindowFocus(unittest.TestCase):
             with self.subTest(miss=cmd):
                 self.assertIsNone(try_fast_local_action(cmd))
 
+    def test_the_main_window_of_the_program_goes_first(self):
+        wins = [(1, "chrome", "QQ空间 - Google Chrome"), (2, "explorer", "QQ 下载"), (3, "qq", "某个群"), (4, "qq", "QQ")]
+        with mock.patch("brain.full_control.list_open_windows", return_value=wins):
+            self.assertEqual(try_focus_running_window("回到QQ的窗口")[0], 4)
+        with mock.patch("brain.full_control.list_open_windows", return_value=wins[:3]):
+            self.assertEqual(try_focus_running_window("回到QQ的窗口")[0], 3)
+
     def test_try_focus_running_window_aliases(self):
         fake_wins = [
             (101, "weixin", "微信"),
@@ -178,6 +185,10 @@ class TestFastLocalAndWindowFocus(unittest.TestCase):
             self.assertEqual(try_focus_running_window("打开VSCode")[0], 104)
             self.assertEqual(try_focus_running_window("打开网易云")[0], 105)
             self.assertEqual(try_focus_running_window("打开明日方舟")[0], 106)
+            for said in ("回到QQ的窗口", "帮我回到QQ", "回到 QQ。", "切回QQ", "返回QQ界面", "你再切换到QQ吧", "跳到qq窗口里"):
+                self.assertEqual((try_focus_running_window(said) or (0,))[0], 102, said)
+            for said in ("回到桌面", "回到首页", "回到上一页", "返回", "回到顶部", "回到QQ然后发一句话", "我昨天回到家里"):
+                self.assertIsNone(try_focus_running_window(said), said)
             self.assertIsNone(try_focus_running_window("打开不存在的软件"))
             self.assertIsNone(try_focus_running_window("帮我搜索外卖"))
 

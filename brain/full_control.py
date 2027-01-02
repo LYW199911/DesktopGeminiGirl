@@ -222,6 +222,14 @@ _OPEN_APP_RE = re.compile(
     r"^(?:能|可以|帮我|请|给我)?(?:打开|切到|切换到|唤起|显示)(.+?)(?:吗|呀|啊|一下|好吗)?[。！？!?.,，\s]*$",
     re.I,
 )
+# Going back to a window that is there already ("回到QQ的窗口"): never starts anything
+_BACK_TO_RE = re.compile(
+    r"^(?:你|请|能|可以|能不能|帮我|给我|麻烦|再|先|现在)*(?:切换回到?|切换到|切回到?|切到|回到|返回到?|跳回到?|跳到|转到)"
+    r"(.+?)(?:那个|这个)?(?:的?(?:窗口|界面|软件|程序))?(?:里面|里|去|来)?(?:吗|呀|啊|吧|一下|好吗)*[。！？!?.,，\s]*$",
+    re.I,
+)
+# Places within a program, not programs: a tab is often called "首页"
+_NOT_A_WINDOW = re.compile(r"桌面|首页|主页|顶部|底部|开头|上一|上个|下一|下个|刚才|刚刚|之前|原来|前面|第.+[个页集]|^.$")
 
 
 def list_open_windows() -> List[Tuple[int, str, str]]:
@@ -272,37 +280,50 @@ def list_open_windows() -> List[Tuple[int, str, str]]:
 
 
 def focus_window(hwnd: int) -> bool:
-    """Restore a minimized window if needed and bring it to the foreground."""
+    """Restore a minimized window if needed and bring it to the foreground. False when it did not get there."""
     if sys.platform != "win32" or not hwnd:
         return False
     try:
         import ctypes
 
-        user32 = ctypes.windll.user32
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        else:
-            user32.ShowWindow(hwnd, 5)  # SW_SHOW
-        user32.SetForegroundWindow(hwnd)
-        return True
+        from perception.text_entry import bring
+        ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 9 if ctypes.windll.user32.IsIconic(ctypes.c_void_p(hwnd)) else 5)
+        return bring(hwnd, 0.15)        # Windows may refuse it to a program in the background: says what came of it
     except Exception:
         return False
 
 
 def try_focus_running_window(goal: str) -> Optional[Tuple[int, str]]:
     """If the user asks to open/switch to an app that is already running on taskbar/desktop, match it."""
+    back = back_to_window(goal)
+    if back:
+        return back
     m = _OPEN_APP_RE.match((goal or "").strip())
-    if not m:
+    return _find_window(m.group(1)) if m else None
+
+
+def back_to_window(goal: str) -> Optional[Tuple[int, str]]:
+    """The open window meant by "回到QQ的窗口", or None when it is another wish or no such window is open."""
+    m = _BACK_TO_RE.match((goal or "").strip())
+    if not m or _NOT_A_WINDOW.search(m.group(1).strip()):
         return None
-    target = re.sub(r"\s+", "", m.group(1)).lower()
+    return _find_window(m.group(1))
+
+
+def _find_window(name: str) -> Optional[Tuple[int, str]]:
+    """The window of this program. Its main window goes before its others, and the program before a page named like it."""
+    target = re.sub(r"\s+", "", name or "").lower()
     if not target:
         return None
     keys = _APP_ALIASES.get(target, (target,))
+    best = None
     for hwnd, proc, title in list_open_windows():
         low_title = title.lower()
-        if any(k in proc or k in low_title for k in keys):
-            return (hwnd, title or proc)
-    return None
+        rank = (3 if proc in keys and low_title in keys else 2 if proc in keys else
+                1 if any(k in proc for k in keys) else 0 if any(k in low_title for k in keys) else -1)
+        if rank >= 0 and (best is None or rank > best[0]):      # equal ones: the one further in front
+            best = (rank, hwnd, title or proc)
+    return best[1:] if best else None
 
 
 def _ask_gemini_fast_rest(api_key: str, sys_prompt: str, user_prompt: str, image_b64: str,
@@ -732,8 +753,11 @@ class FullControlRunner:
                 hwnd, wtitle = win_hit
                 self._log(f"本地极速切换已打开窗口：{wtitle} (hwnd={hwnd})")
                 self.on_status("1/1 · " + tr("已切换到 {title}", title=wtitle), True)
-                focus_window(hwnd)
-                self.on_status(tr("已切换到 {title}", title=wtitle), False)
+                if focus_window(hwnd):
+                    self.on_status(tr("已切换到 {title}", title=wtitle), False)
+                else:
+                    self._log("窗口没能切到前面", "warning")
+                    self.on_status(tr("这一步没有成功，已停止"), False)
                 return
 
             prev_jpeg: Optional[bytes] = None
