@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from typing import List, Tuple
 
 from brain.activity_log import is_private, process_stem
+from .smooth_input import HumanStopGuard, cubic_bezier_points
 
 IS_WIN = sys.platform == "win32"
 
@@ -148,11 +149,12 @@ def judge(window: dict, element: str = "", secret: bool = False, what: str = "",
 class DesktopActor:
     """Left clicks, no closer together than `min_click_interval`, and none after an emergency stop."""
 
-    def __init__(self, logger=None, min_click_interval: float = 1.5):
+    def __init__(self, logger=None, min_click_interval: float = 1.5, on_trail=None):
         self.logger = logger
         self.min_click_interval = max(0.5, float(min_click_interval))
         self._last_click_ts = 0.0
         self.stopped = False
+        self.on_trail = on_trail
 
     def stop(self):
         self.stopped = True
@@ -166,7 +168,7 @@ class DesktopActor:
 
     @staticmethod
     def escape_pressed() -> bool:
-        return bool(IS_WIN and _user32.GetAsyncKeyState(0x1B) & 0x8000)
+        return bool(IS_WIN and (_user32.GetAsyncKeyState(0x1B) & 0x8000) == 0x8000)
 
     @staticmethod
     def _own_windows_at(x: int, y: int) -> List[Tuple[int, int]]:
@@ -202,6 +204,54 @@ class DesktopActor:
         finally:
             self._restore(changed)
 
+    def _glide(self, x: int, y: int, duration: float = 0.26, arc: float = 0.14) -> Tuple[bool, str]:
+        """Smoothly move the cursor to `(x, y)` along a cubic Bezier curve, halting immediately on Esc or human nudge."""
+        if not IS_WIN:
+            return False, "这个系统还不支持点击"
+        if self.stopped:
+            return False, "已经紧急停止"
+        if self.escape_pressed():
+            return False, "您让我停下了"
+        x, y = int(x), int(y)
+        cur = wintypes.POINT()
+        _user32.GetCursorPos(ctypes.byref(cur))
+        cx, cy = int(cur.x), int(cur.y)
+        if abs(x - cx) + abs(y - cy) < 8:
+            _user32.SetCursorPos(x, y)
+            if self.on_trail is not None:
+                self.on_trail(x, y)
+            return True, ""
+
+        def _cur() -> Tuple[int, int]:
+            pt = wintypes.POINT()
+            _user32.GetCursorPos(ctypes.byref(pt))
+            return (int(pt.x), int(pt.y))
+
+        guard = HumanStopGuard(tolerance_px=18, cursor_fn=_cur, esc_fn=self.escape_pressed)
+        guard.expect(cx, cy)
+        dur = max(0.05, float(duration))
+        steps = max(12, min(42, int(dur * 120)))
+        pts = cubic_bezier_points((cx, cy), (x, y), steps=steps, arc=arc)
+        dt = dur / max(1, len(pts) - 1)
+        winmm = getattr(ctypes.windll, "winmm", None)
+        if winmm is not None:
+            winmm.timeBeginPeriod(1)
+        try:
+            for px, py in pts:
+                if self.stopped:
+                    return False, "已经紧急停止"
+                if guard.check():
+                    return False, "您按了 Esc，已立刻停下" if guard.reason == "esc" else "您动了鼠标，已立刻停下"
+                _user32.SetCursorPos(px, py)
+                guard.expect(px, py)
+                if self.on_trail is not None:
+                    self.on_trail(px, py)
+                time.sleep(dt)
+            return True, ""
+        finally:
+            if winmm is not None:
+                winmm.timeEndPeriod(1)
+
     @contextmanager
     def hovering(self, x: int, y: int, hwnd: int, pause: float = 0.45):
         """Moves the mouse a little over this point so that a player shows its buttons, and keeps it there
@@ -217,17 +267,19 @@ class DesktopActor:
         try:
             if window_at(x, y).get("hwnd") == hwnd:
                 _user32.GetCursorPos(ctypes.byref(before))
-                moved = True
-                for dx in (-24, -12, 0, 12, 0):
-                    _user32.SetCursorPos(x + dx, y)
-                    time.sleep(0.03)
-                time.sleep(pause)
+                ok, _ = self._glide(x, y, duration=0.18 if pause > 0 else 0.05)
+                if ok:
+                    moved = True
+                    for dx in (-24, -12, 0, 12, 0):
+                        _user32.SetCursorPos(x + dx, y)
+                        time.sleep(0.03)
+                    time.sleep(pause)
             yield moved
         finally:
             if moved:
                 _user32.GetCursorPos(ctypes.byref(now))
                 if abs(now.x - x) + abs(now.y - y) < 8:
-                    _user32.SetCursorPos(before.x, before.y)
+                    self._glide(before.x, before.y, duration=0.14 if pause > 0 else 0.05)
             self._restore(changed)
 
     def click_player(self, x: int, y: int, window: dict, over: Tuple[int, int], what: str = "") -> Tuple[bool, str]:
@@ -316,12 +368,19 @@ class DesktopActor:
                 return False, "那里已经换成别的窗口了"
             before = wintypes.POINT()
             _user32.GetCursorPos(ctypes.byref(before))
-            _user32.SetCursorPos(x, y)
+            ok, why = self._glide(x, y, duration=0.22)
+            if not ok:
+                return False, why
+            if window_at(x, y).get("hwnd") != hwnd:
+                return False, "那里已经换成别的窗口了"
             _user32.mouse_event(_MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
             _user32.mouse_event(_MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
             self._last_click_ts = time.monotonic()
             time.sleep(0.05)                        # delivered before her windows take the mouse again
-            _user32.SetCursorPos(before.x, before.y)
+            now = wintypes.POINT()
+            _user32.GetCursorPos(ctypes.byref(now))
+            if abs(now.x - x) + abs(now.y - y) <= 18:
+                self._glide(before.x, before.y, duration=0.14)
             if self.logger:
                 self.logger.info(f"[DevAgent] 点开了「{what}」({x}, {y})")
             return True, ""

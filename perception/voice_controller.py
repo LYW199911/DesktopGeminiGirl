@@ -144,6 +144,9 @@ class VoiceInputMixin:
             if asr_provider == "local_asr":
                 from perception.local_asr import warm_up
                 warm_up(_language(self.config_mgr))             # ready by the time the user has finished
+            expect = getattr(getattr(self, "engine", None), "expect_reply", None)
+            if callable(expect):
+                expect()                                        # warm agy in parallel while speaking
             self._show_voice_status(tr("正在倾听… 按 {hk_label} 或松开右键即可结束并识别", hk_label=hk_label))
             self.logger.info("语音输入开始录音。")
         except Exception as exc:

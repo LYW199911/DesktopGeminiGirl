@@ -59,6 +59,8 @@ from perception.voice_controller import VoiceInputMixin
 from ui.pet_widget import DesktopPetWidget
 from ui.dynamic_pet_widget import DynamicDesktopPetWidget
 from ui.screen_pointer_overlay import ScreenPointerOverlay
+from ui.guide_overlay import GuideOverlay
+from ui.full_control_bar import FullControlBar
 from ui.tray_icon import DesktopPetTray
 from ui.settings_kit import TitleBar
 from ui.settings_window import SettingsWindow
@@ -108,6 +110,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
     voice_result_ready = pyqtSignal(bool, str)
     code_idea_ready = pyqtSignal(object, str)        # code_ideas.Idea or None, why not
     opened_on_desktop = pyqtSignal(str, object)      # its name, the window that was in front before
+    _trail_point = pyqtSignal(int, int)
 
     def __init__(self, pet_widget, tray: DesktopPetTray, settings_win: SettingsWindow, pet_mode: str = "dynamic"):
         super().__init__()
@@ -160,7 +163,17 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self._is_sleeping = False
         self._move_settings = self.config_mgr.move_settings()
         self.pointer_overlay = ScreenPointerOverlay()
-        self.desktop_actor = DesktopActor(logger=self.logger)
+        self.guide_overlay = GuideOverlay()
+        self._trail_point.connect(lambda x, y: self.guide_overlay.push_trail(*screens.spot(x, y)))
+        self.desktop_actor = DesktopActor(logger=self.logger, on_trail=self._trail_point.emit)
+        self.full_control_bar = FullControlBar(
+            engine=self.engine,
+            config_mgr=self.config_mgr,
+            guide_overlay=self.guide_overlay,
+            blocklist_fn=lambda: self.activity.blocklist() if hasattr(self, "activity") else [],
+            logger=self.logger,
+            pet_getter=lambda: self.pet,
+        )
         self.click_consent = ClickConsent(self.desktop_actor.escape_pressed)
         self._want = None                       # desktop_want.Want: what she would like to open
         self._opened_turn = 0                  # goes up with every new click or word of the user: older openings are not looked at
@@ -208,6 +221,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
         # Settings window signals
         self.settings_win.settings_applied.connect(self.reload_settings)
+        self.settings_win.open_full_control_requested.connect(self._open_full_control)
         self.settings_win.appearance_preview.connect(self._on_appearance_preview)
         self.second_pet = SecondPetKeeper(self)      # another pet beside her, if the settings want one
         self.neighbour = NeighbourKeeper(self)       # pets of other programs
@@ -250,6 +264,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.cache_timer.timeout.connect(self._clear_cache)
         self.cache_timer.start(300000)
 
+        # Pre-warm local ASR model and warm agy process in the background after UI settles
+        QTimer.singleShot(1500, self._prewarm_fast_path)
+
         # Startup Log & Greet
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")
         mem_count = len(self.engine.context_memory.history)
@@ -290,6 +307,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         pet.open_settings.connect(self.show_settings)
         pet.request_critique.connect(self.trigger_manual_critique)
         pet.ask_picture.connect(self.picture.from_menu)
+        pet.open_full_control.connect(self._open_full_control)
         pet.see_picture.connect(self.picture.show_last)
         pet.user_replied.connect(self.handle_user_reply)
         pet.interaction_dialog.opened.connect(self.engine.expect_reply)
@@ -675,7 +693,11 @@ class DesktopPetController(QObject, VoiceInputMixin):
         threading.Thread(target=worker, daemon=True).start()
 
     def _click_now(self, x: int, y: int, hwnd: int, what: str, shot: dict):
-        ok, why = (False, "画面已经变了") if self._screen_changed(x, y, shot) else self.desktop_actor.click(x, y, hwnd, what)
+        changed = self._screen_changed(x, y, shot)
+        if not changed:
+            cx, cy = screens.spot(x, y)
+            self.guide_overlay.highlight_box((cx - 26, cy - 26, 52, 52), label=what or "", tone="accent", duration_ms=1600)
+        ok, why = (False, "画面已经变了") if changed else self.desktop_actor.click(x, y, hwnd, what)
         if not ok:
             self.logger.warning(f"没有点「{what}」：{why}。")
             self.critique_ready.emit("[helpless] 欸，画面变了，本喵怕点错，就先没点喵~")
@@ -1068,10 +1090,33 @@ class DesktopPetController(QObject, VoiceInputMixin):
             self.second_pet.hush()
         return True
 
+    def _open_full_control(self):
+        if self.auto_mode:
+            self.auto_mode = False
+            self.logger.info("进入全程操控模式，已默认关闭自动感知（如需开启可随时在菜单手动打开）。")
+        self.full_control_bar.open_bar()
+
+    def _prewarm_fast_path(self):
+        try:
+            if str(self.config_mgr.get("asr_provider", "tencent") or "").strip() == "local_asr":
+                from perception.local_asr import warm_up
+                from perception.voice_controller import _language
+                warm_up(_language(self.config_mgr))
+        except Exception:
+            pass
+        try:
+            self.engine.expect_reply()
+        except Exception:
+            pass
+
     def _on_answer(self, seq: int, text: str):
         if seq == self._analyze_seq:            # otherwise the user has said something since
             self._is_analyzing = False
             self._on_critique_ready(text)
+            try:
+                self.engine.expect_reply()      # recycle a warm agy process for quick follow-ups
+            except Exception:
+                pass
 
     def _start_critique_task(self, scene: str, title: str, proc: str, rect=None, force: bool = False, auto: bool = False,
                              opened: str = ""):
@@ -1560,7 +1605,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         info = get_foreground_window_info()
         idle = self._user_idle_seconds()
         state, where = self._pet_state_text()
-        recent = [h.get("text", "") for h in self.engine.context_memory.history[-3:]]
+        recent = [h.get("text", "") for h in self.engine.context_memory.visible_history()[-3:]]
         ctx = {"title": "" if info.get("is_self") else info.get("title", ""),
                "process": "" if info.get("is_self") else info.get("process", ""),
                "user_idle_min": int(idle // 60) if idle is not None else None,
@@ -1787,6 +1832,9 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.second_pet.close()
         self.neighbour.close()
         self.companion.close()
+        self.guide_overlay.clear()
+        self.guide_overlay.close()
+        self.full_control_bar.stop_and_close()
         if self.pet:
             if hasattr(self.pet, "face_capture"):
                 self.pet.face_capture.stop()

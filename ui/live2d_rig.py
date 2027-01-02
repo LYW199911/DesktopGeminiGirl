@@ -802,6 +802,8 @@ class HagemiRig:
         self._puff = _Swap()           # bristling tail
         self._sit_body = _Swap()       # drawn seated body
         self.headwear = None           # key of HEADWEAR, or None
+        self.operator_mode = False     # True in Full Control operator mode (radio mic + LED + typing)
+        self.operator_state = "idle"   # "idle" | "listening" | "running"
         self.scarf = False
         self.sleep_cap = True          # puts the nightcap on by herself while asleep
         self._hat = _Swap()            # headwear being shown
@@ -2205,7 +2207,13 @@ class HagemiRig:
         for i, s_ in enumerate("LR" if self.facing_left else "RL"):    # her R eye is on the left of the drawing
             self.eye_open[s_] = _smooth(self.eye_open[s_], face.eyes[i] if face else 0.0 if self._wink[s_] else 1.0, 32.0, dt)
 
-        self._down = _smooth(self._down, pz["down"], 6.0, dt)
+        target_down = pz["down"]
+        if self.operator_mode:
+            if self.operator_state == "listening":
+                target_down = 0.0
+            elif self.operator_state == "running":
+                target_down = 1.0
+        self._down = _smooth(self._down, target_down, 6.0, dt)
 
         # Blink (0.16 s close-open, occasional double blink).
         if self._blink_t < 0:
@@ -2617,9 +2625,80 @@ class HagemiRig:
         hat, sc = self._hat, self._scarf
         if hat.name is not None and HEADWEAR[hat.name][before] == pid:
             k = _ease(hat.k)                             # drops into place
-            self._draw(painter, pre + hat.name, _move(0.0, -26.0 * (1.0 - k)) * tf_hat, k)
+            hat_tf = _move(0.0, -26.0 * (1.0 - k)) * tf_hat
+            self._draw(painter, pre + hat.name, hat_tf, k)
+            if hat.name == "headphones" and self.operator_mode:
+                self._draw_operator_headset(painter, before, hat_tf, k)
         if sc.name is not None and pid == scarf_at:
             self._draw(painter, pre + "scarf", tf_scarf, _ease(sc.k))
+
+    def _draw_operator_headset(self, painter: QPainter, before: int, tf: QTransform, opacity: float):
+        """Radio antenna, curved boom mic, and pulsing status LED attached to her headphones."""
+        if opacity <= 0.02:
+            return
+        painter.save()
+        painter.setTransform(tf)
+        painter.setOpacity(opacity)
+
+        st = self.operator_state
+        pulse = 0.5 + 0.5 * math.sin(self.t * (7.5 if st == "listening" else 4.0))
+        if st == "listening":
+            led_col = QColor(56, 166, 255)      # Apple sky blue
+        elif st == "running":
+            led_col = QColor(52, 211, 153)      # mint cyan
+        else:
+            led_col = QColor(178, 164, 240)     # calm lavender
+
+        if before == 1:
+            # Side view: antenna + radio unit on near earcup + boom mic toward mouth
+            ant_base, ant_tip = QPointF(338.0, 365.0), QPointF(322.0, 290.0)
+            boom_start = QPointF(362.0, 416.0)
+            boom_c1, boom_c2 = QPointF(425.0, 492.0), QPointF(492.0, 490.0)
+            mic_pos = QPointF(542.0, 478.0)
+        else:
+            # Front view: antenna on left earcup + boom mic curving to cheek/mouth
+            ant_base, ant_tip = QPointF(232.0, 330.0), QPointF(216.0, 264.0)
+            boom_start = QPointF(246.0, 416.0)
+            boom_c1, boom_c2 = QPointF(292.0, 488.0), QPointF(346.0, 492.0)
+            mic_pos = QPointF(392.0, 484.0)
+
+        # Antenna mast + glowing tip
+        painter.setPen(QPen(QColor(46, 52, 74), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(ant_base, ant_tip)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(led_col.red(), led_col.green(), led_col.blue(), int(90 + 130 * pulse)))
+        painter.drawEllipse(ant_tip, 9.0 + 3.0 * pulse, 9.0 + 3.0 * pulse)
+        painter.setBrush(led_col)
+        painter.drawEllipse(ant_tip, 4.5, 4.5)
+
+        # Animated soundwave arcs near antenna when listening
+        if st == "listening":
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for k in range(2):
+                prog = (self.t * 1.15 + k * 0.5) % 1.0
+                r_arc = 12.0 + prog * 18.0
+                alpha = int((1.0 - prog) * 190)
+                painter.setPen(QPen(QColor(96, 185, 255, alpha), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawArc(QRectF(ant_tip.x() - r_arc, ant_tip.y() - r_arc, r_arc * 2, r_arc * 2), 35 * 16, 110 * 16)
+
+        # Curved boom arm
+        boom = QPainterPath(boom_start)
+        boom.cubicTo(boom_c1, boom_c2, mic_pos)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(38, 43, 62), 5.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawPath(boom)
+        painter.setPen(QPen(QColor(115, 130, 168, 170), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawPath(boom)
+
+        # Mic capsule + status LED dot
+        painter.setPen(QPen(QColor(24, 28, 44), 1.8))
+        painter.setBrush(QColor(52, 58, 82))
+        painter.drawRoundedRect(QRectF(mic_pos.x() - 9.0, mic_pos.y() - 6.0, 18.0, 12.0), 6.0, 6.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(led_col.red(), led_col.green(), led_col.blue(), int(170 + 85 * pulse)))
+        painter.drawEllipse(QPointF(mic_pos.x() + 3.0, mic_pos.y()), 2.8, 2.8)
+
+        painter.restore()
 
     # ------------------------------------------------------------------ jetpack
     def _draw_jet(self, painter: QPainter, view: str, body: QTransform):
@@ -3314,11 +3393,22 @@ class HagemiRig:
             if pid == "collar" and body_tf is not None:     # over the face layer, which carries the neck
                 self._draw(painter, "G:" + bsw.name, body_tf * base, b_new)
                 if bsw.name == "S:body_laptop":
-                    # Bursts of typing with short pauses to read what she wrote
-                    busy = _ease((math.sin(self.t * 0.9) + math.sin(self.t * 0.37 + 1.0) + 0.9) / 0.5)
+                    if self.operator_mode:
+                        if self.operator_state == "running":
+                            busy = 1.0
+                        elif self.operator_state == "listening":
+                            busy = 0.0
+                        else:
+                            busy = 0.25
+                        speed_near, speed_far = 19.5, 22.0
+                    else:
+                        # Bursts of typing with short pauses to read what she wrote
+                        busy = _ease((math.sin(self.t * 0.9) + math.sin(self.t * 0.37 + 1.0) + 0.9) / 0.5)
+                        speed_near, speed_far = 14.5, 17.0
                     for hand, ph in (("S:hand_type_far", 1.9), ("S:hand_type_near", 0.0)):
                         pv = self.gest[hand]["pivot"]
-                        tap = max(0.0, math.sin(self.t * (17.0 if ph else 14.5) + ph)) * busy
+                        spd = speed_far if ph else speed_near
+                        tap = max(0.0, math.sin(self.t * spd + ph)) * busy
                         self._draw(painter, "G:" + hand, _about(pv[0], pv[1], rot=-6.0 * tap) * body_tf * base, b_new)
             if pid in ("tail_2", "tail_3"):
                 op = p_old

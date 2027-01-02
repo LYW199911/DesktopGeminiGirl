@@ -46,6 +46,7 @@ class DesktopPetWidget(PlacesBubble, StaysInSight, QWidget):
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     ask_picture = pyqtSignal()
+    open_full_control = pyqtSignal()
     see_picture = pyqtSignal()
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()

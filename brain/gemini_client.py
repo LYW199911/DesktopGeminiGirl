@@ -1659,6 +1659,24 @@ class GeminiCritiqueEngine:
                 return lm_studio.why_not(self.custom_url)
             return tr("[relieved] 喵呜~网络连接异常，请检查 API 接口配置喵！")
 
+    def ask_raw_vision(self, sys_prompt: str, user_prompt: str, image_b64: Optional[str] = None,
+                       wanted=lambda: True) -> str:
+        """Send a direct vision/text prompt through the currently configured AI provider."""
+        pet_name = self.config_mgr.get("pet_name", "哈Gemi")
+        prov = self.provider
+        prev = getattr(_verbatim, "on", False)
+        _verbatim.on = True
+        try:
+            if prov == "antigravity":
+                return self._call_antigravity(sys_prompt, user_prompt, image_b64, pet_name, quick=True, wanted=wanted)
+            if prov == "vertex":
+                return self._call_vertex_ai(sys_prompt, user_prompt, image_b64, pet_name)
+            if prov == "openai_compatible":
+                return self._call_openai_compatible(sys_prompt, user_prompt, image_b64, pet_name)
+            return self._call_gemini_native(sys_prompt, user_prompt, image_b64, pet_name)
+        finally:
+            _verbatim.on = prev
+
     def summarize_release_notes(self, tag: str, release_body: str) -> str:
         """Summarizes GitHub release notes into 1-2 short, cute sentences using the configured AI."""
         pet_name = self.config_mgr.get("pet_name", "哈Gemi")

@@ -64,6 +64,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
+    "full_control_enabled": False,         # brain/full_control.py: independent multi-step autonomous mode with stop bar
+    "full_control_use_live_api": False,    # optional Gemini Live WebSocket fast-path for Full Control Mode
     "code_ideas_enabled": False,      # brain/code_ideas.py: off, and not in the settings
     "code_folder": "",                # the project whose code she may read, and change after a yes to each change
     "window_interaction_enabled": False,

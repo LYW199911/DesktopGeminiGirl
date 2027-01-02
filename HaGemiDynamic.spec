@@ -35,6 +35,8 @@ hiddenimports = [
     'PIL',
     'PIL.Image',
     'requests',
+    'aiohttp',
+    'websockets',
     'PyQt6',
     'PyQt6.QtCore',
     'PyQt6.QtGui',

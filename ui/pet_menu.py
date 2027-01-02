@@ -25,6 +25,8 @@ def begin(menu, pet):
     state = pet.switch_states()
     add(menu, pet, tr("呼叫锐评 (Ctrl+F9)"), pet.request_critique.emit)
     add(menu, pet, tr("结束陪看") if state.get("live") else tr("开始陪看（看屏幕、聊天）"), pet.toggle_live_watch.emit)
+    if bool(pet.config_mgr.get("full_control_enabled", False)):
+        add(menu, pet, tr("全程操控（语音/任务）"), pet.open_full_control.emit)
     companion.add_menu(menu, pet)
     play = menu.addMenu(tr("互动"))
     key = pet.config_mgr.get("picture_hotkey", "Ctrl+Alt+S")

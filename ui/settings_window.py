@@ -107,6 +107,7 @@ class SettingsWindow(QMainWindow):
     _models_fetched = pyqtSignal(list, str, bool, str)     # models, error, silent, provider
     _balance_fetched = pyqtSignal(bool, str)
     _price_found = pyqtSignal()
+    open_full_control_requested = pyqtSignal()
 
     def __init__(self, parent=None, is_dynamic: bool = None):
         super().__init__(parent)
@@ -352,6 +353,13 @@ class SettingsWindow(QMainWindow):
         self.combo_dev_permission = Combo(("只看不点：圈出位置就好", "observe_only"), ("每次都先问我", "confirm_each"),
                                           ("倒数 3 秒自动点，可以取消", "trusted_auto"))
         self.row_permission = c.row("要点的时候", self.combo_dev_permission, hint="发弹幕、不熟悉的软件和脚本总是先问你。")
+        self.chk_full_control = Switch()
+        self.chk_full_control.toggled.connect(lambda _: self._sync_dev_agent_controls())
+        self.row_full_control = c.row("允许全程操控", button("打开控制条…", self._open_full_control), self.chk_full_control,
+                                      hint="开启独立的多步自主操控模式，带顶部悬浮「立即停止」按钮；动鼠标或按 Esc 也能随时急停。")
+        self.chk_full_control_live = Switch()
+        self.row_full_control_live = c.row("全程操控启用 Live API", self.chk_full_control_live,
+                                           hint="使用 Gemini Live 实时通道加速全程操控（需配置 Gemini API Key；关闭则走当前常规模型）。")
         self.chk_window_play = Switch()
         self.row_window_play = c.row("和窗口玩", self.chk_window_play, hint="站在窗口上、扛着窗口跑。右键「互动」能放回原位。")
         self.input_code_folder = QLineEdit()
@@ -611,6 +619,8 @@ class SettingsWindow(QMainWindow):
     def _sync_dev_agent_controls(self):
         on = self.chk_dev_agent_enabled.isChecked()
         self.row_permission.setVisible(on)
+        self.row_full_control.setVisible(on)
+        self.row_full_control_live.setVisible(on and self.chk_full_control.isChecked())
         self.row_window_play.setVisible(on and self.is_dynamic)
         self.row_code.setVisible(on and bool(self.config_mgr.get("code_ideas_enabled", False)))
 
@@ -689,6 +699,8 @@ class SettingsWindow(QMainWindow):
         self._show_memory_hint()
         self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
         self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
+        self.chk_full_control.setChecked(bool(cfg.get("full_control_enabled", False)) and self.chk_dev_agent_enabled.isChecked())
+        self.chk_full_control_live.setChecked(bool(cfg.get("full_control_use_live_api", False)))
         self.chk_window_play.setChecked(bool(cfg.get("window_interaction_enabled", False) or cfg.get("window_carry_enabled", False)))
 
         # Look
@@ -812,6 +824,8 @@ class SettingsWindow(QMainWindow):
             "dev_desktop_agent_enabled": self.chk_dev_agent_enabled.isChecked() and self._dev_disclaimer_accepted,
             "dev_agent_disclaimer_accepted": self._dev_disclaimer_accepted,
             "dev_agent_permission_level": self.combo_dev_permission.currentData(),
+            "full_control_enabled": self.chk_full_control.isChecked() and self.chk_dev_agent_enabled.isChecked() and self._dev_disclaimer_accepted,
+            "full_control_use_live_api": self.chk_full_control_live.isChecked(),
             "window_interaction_enabled": self.chk_window_play.isChecked(),     # one switch for both; either alone: 更多选项
             "window_carry_enabled": self.chk_window_play.isChecked(),
             "code_folder": self.input_code_folder.text(),
@@ -1241,6 +1255,13 @@ class SettingsWindow(QMainWindow):
                 self.chk_dev_agent_enabled.blockSignals(False)
                 checked = False
         self._sync_dev_agent_controls()
+
+    def _open_full_control(self):
+        if not self.chk_dev_agent_enabled.isChecked():
+            return
+        if not self.chk_full_control.isChecked():
+            self.chk_full_control.setChecked(True)
+        self.open_full_control_requested.emit()
 
     def _choose_code_folder(self):
         d = QFileDialog.getExistingDirectory(self, tr("选择项目文件夹"), self.input_code_folder.text())

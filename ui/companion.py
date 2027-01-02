@@ -372,6 +372,8 @@ class Companion(QObject):
     def _work_along(self):
         """She sits on the ground typing (real-time Live2D) or codes standing (WebP); a drawing just stands there."""
         pet = self.owner.pet
+        if getattr(pet, "_operator_active", False):
+            return
         action, seat = getattr(pet, "current_action_key", None), getattr(pet, "_sit_state", None)
         if action is None or pet.face_capture.on:       # (with the user's face she stands and looks at them)
             return
@@ -386,6 +388,8 @@ class Companion(QObject):
 
     def _get_up(self):
         pet = self.owner.pet
+        if getattr(pet, "_operator_active", False):
+            return
         seat = getattr(pet, "_sit_state", None)
         if seat and seat["edge"] == "floor":
             seat["until"] = 0.0
