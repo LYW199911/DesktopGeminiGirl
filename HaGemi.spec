@@ -13,6 +13,8 @@ except Exception:
 
 datas = [
     (os.path.join(BASE_DIR, 'config.example.json'), '.'),
+    (os.path.join(BASE_DIR, 'THIRD_PARTY_NOTICES.md'), '.'),
+    (os.path.join(BASE_DIR, 'LICENSE'), '.'),
 ]
 # Windows: build_exe.bat puts the assets beside the exe, where the app looks first and updates replace
 # them. A second copy in _internal would never be read.
