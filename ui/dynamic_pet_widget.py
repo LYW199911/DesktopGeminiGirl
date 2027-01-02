@@ -18,6 +18,7 @@ from config_manager import ConfigManager
 from lang import later, room, styled, tr
 from ui import pet_menu
 from ui.bubble_place import PlacesBubble
+from ui.click_through import Beside
 from ui.dynamic_bubble_widget import DynamicSpeechBubble
 from ui.face_capture import FaceCapture
 from ui.hidpi import FramePack, read_sheet
@@ -124,7 +125,7 @@ RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek",
 
 
 def resolve_idle_style(raw) -> str:
-    style = str(raw or "classic").strip().lower()
+    style = str(raw or "live2d_rt").strip().lower()
     if style == "live2d":           # the pre-rendered idle was a choice of its own until 1.8.1
         return "live2d_rt"
     return style if style in IDLE_STYLE_FILES else "classic"
@@ -180,6 +181,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
     open_settings = pyqtSignal()
     request_critique = pyqtSignal()
     ask_picture = pyqtSignal()
+    open_full_control = pyqtSignal()
     see_picture = pyqtSignal()
     user_replied = pyqtSignal(str)
     toggle_tts = pyqtSignal()
@@ -232,6 +234,9 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self._fade = None                  # (picture before the change, where her body was in it, first shown at)
         self._slide = (0.0, 0.0, 1.0)      # (px her picture is off its place, since, for how long), see _hold_picture
         self._sit_state = None             # sitting on a window edge (see trigger_window_sit)
+        self._operator_active = False      # True while Full Control operator mode is open
+        self._op_prev_headwear = None
+        self._op_state = "idle"
         self._sit_nav = None               # heading to a window: to sit on its edge, or ("job") to push or carry it
         self._sit_hook = 0                 # WinEvent hook that moves her with the window she sits on
         self._peek_restore_x = None
@@ -326,6 +331,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         self._place_at_bottom_right()
 
         # 60 FPS Render & Physics Loop (16ms)
+        self._beside = Beside(self, self._as_seen)
         self.physics_timer = QTimer(self)
         self.physics_timer.timeout.connect(self._step_60fps)
         self.physics_timer.start(16)
@@ -340,7 +346,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
     def _load_actions(self):
         use_low_memory = bool(self.config_mgr.get("dynamic_low_memory_mode", True))
-        self.idle_style = resolve_idle_style(self.config_mgr.get("dynamic_idle_style", "classic"))
+        self.idle_style = resolve_idle_style(self.config_mgr.get("dynamic_idle_style", "live2d_rt"))
         self.actions.clear()
         high_fps_count = 0
         for k, info in ACTION_DEFS.items():
@@ -451,6 +457,10 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         if self._rig is not None:
             self._rig.headwear = str(self.config_mgr.get("pet_headwear", "") or "") or None
             self._rig.scarf = bool(self.config_mgr.get("pet_scarf", False))
+            if self._operator_active:       # (also on a drawing that was just made anew)
+                self._op_prev_headwear, self._rig.headwear = self._rig.headwear, "headphones"
+                self._rig.operator_mode = True
+                self._rig.operator_state = self._op_state
             self._rig.set_palette(self.config_mgr.get("pet_palette", {}))
 
     def set_outfit(self, headwear: Optional[str] = None, scarf: Optional[bool] = None):
@@ -463,6 +473,66 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         if new:
             self.config_mgr.save(new)
             self._apply_outfit()
+
+    def set_operator_mode(self, active: bool, state: str = "idle"):
+        """Sit Ha-Gemi down at her laptop with headphones & radio mic for Full Control mode."""
+        active = bool(active)
+        if active:
+            if not self._operator_active:
+                self._op_prev_headwear = self._rig.headwear if self._rig is not None else None
+                self._operator_active = True
+            self._op_state = state
+            if self._rig is not None:
+                self._rig.headwear = "headphones"
+                self._rig.operator_mode = True
+                self._rig.operator_state = state
+                if self._sit_state is None:
+                    self._sit_nav = None
+                    if self._air == "hover" and self.gravity_mode() == "normal":
+                        self.land()
+                    elif self._air != "fall":   # (falling, she sits down once she has landed: _step_60fps)
+                        self._air = None
+                        self.trigger_floor_sit(announce=False, style="floor_laptop")
+                if self._sit_state is not None:
+                    if self._sit_state["edge"] == "floor":
+                        self._rig.sit_style = "floor_laptop"
+                        self._sit_state["until"] = float("inf")
+                    else:                       # from the edge of a window she gets up, stands on it and sits down there
+                        self._sit_state["until"] = 0.0
+        else:
+            if self._operator_active:
+                self._operator_active = False
+                if self._rig is not None:
+                    self._rig.operator_mode = False
+                    self._rig.operator_state = "idle"
+                    self._rig.headwear = self._op_prev_headwear
+                if self._sit_state is not None and self._sit_state.get("until") == float("inf"):
+                    self._sit_state["until"] = 0.0
+        self.update()
+
+    def set_operator_state(self, state: str):
+        """Update operator posture & headset LED ('idle' | 'listening' | 'running')."""
+        self._op_state = state if state in ("idle", "listening", "running") else "idle"
+        if self._rig is not None and self._operator_active:
+            self._rig.operator_state = state if state in ("idle", "listening", "running") else "idle"
+            if self._sit_state is not None and self._sit_state.get("until") == float("inf"):
+                self._rig.sit_style = "floor_laptop"
+            self.update()
+
+    def operator_head_anchor(self) -> tuple[int, int]:
+        """Screen coordinates (cx, top_y) just above Ha-Gemi's head for the floating mic & pill."""
+        cx, y, _ = self.operator_anchor()
+        return (cx, y)
+
+    def operator_anchor(self) -> tuple[int, int, str]:
+        """Screen coordinates (cx, y, placement) tracking her actual drawn head (peeking/hanging/sitting)."""
+        cx = int(round(self.x() + self.width() / 2.0 + self._body_off()))
+        if getattr(self, "_top", None) is not None:
+            return (cx, self.y() + self.height() + 14, "below")
+        if getattr(self, "_is_peeking", False):
+            return (cx, self.y() + int(self.height() * 0.22), "above")
+        frac = 0.24 if self._sit_state is not None else 0.08
+        return (cx, self.y() + int(self.height() * frac), "above")
 
     def preview_palette(self, palette: dict):
         if self._rig is not None:
@@ -864,6 +934,10 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         paint(p)
         p.end()
         return pic
+
+    def _as_seen(self) -> QPixmap:
+        """She alone, without the hearts and stars that fly about."""
+        return self._layer(self._paint_now)
 
     def enter_sleep_animation(self):
         """Play 3-stage sleep sequence: sleep_enter -> sleep_loop."""
@@ -1611,6 +1685,8 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         """While sitting: ride along with the window; stand up when time is up, the window goes,
         or another window comes over her bit of the edge."""
         st = self._sit_state
+        if self._operator_active and st.get("edge") == "floor":
+            st["until"] = float("inf")
         if not st["detached"] and st["hwnd"]:
             st["tick"] += 1
             self._snap_to_sit_window()          # backup for the move hook
@@ -1925,6 +2001,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
         self._feel_hand()
         self.touch.tick()
+        self._beside.tick()
         self._ride_ground()
         self._step_side()
         self._step_gravity(fly_on)
@@ -1934,6 +2011,13 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         elif self._sit_state is None and self._sit_hook:
             self._unwatch_sit_window()           # sit ended elsewhere (picked up, fell asleep)
         self._watch_perch()
+        if self._operator_active:
+            self._wander_pause_ticks = max(self._wander_pause_ticks, 120)
+            if (self._sit_state is None and not self.is_dragging and not self._air
+                    and not self._is_moving_nav() and not self._is_sleeping_anim
+                    and not self._is_peeking and self.current_action_key in ("idle", "land", "")):
+                if self.trigger_floor_sit(announce=False, style="floor_laptop") and self._sit_state is not None:
+                    self._sit_state["until"] = float("inf")
 
         # Fun interaction: push/carry active window
         if self._carry_state and not self.is_dragging:
@@ -2588,8 +2672,13 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        self._paint_now(painter)
-        self._paint_overlays(painter)
+        try:
+            self._paint_now(painter)
+            self._paint_overlays(painter)
+        finally:
+            # Not left to Python: while anything still refers to the painter it is at work on her window, and
+            # when the window is deleted first the program goes down (the tests did, all in one process)
+            painter.end()
 
     def _paint_now(self, painter):
         """Her, or two pictures of her fading over."""

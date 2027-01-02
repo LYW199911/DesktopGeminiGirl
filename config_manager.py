@@ -35,7 +35,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "cache_autoclear": False,          # delete agy's old talks and screenshots while she has nothing to do
     "tencent_secret_id": "",
     "tencent_secret_key": "",
-    "asr_provider": "tencent",
+    "asr_provider": "local_asr",       # free and without a key; its model is downloaded with one click
     "models_by_provider": {},          # the model last used with each provider or address
     "lm_studio_autoload": False,       # LM Studio's server and her model at the start of the pet
     "asr_language": "zh",              # "zh": Chinese only, in simplified characters; "auto": whatever is spoken
@@ -43,8 +43,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "picture_hotkey": "Ctrl+Alt+S",       # ui/ask_picture.py: hold the screen still and ask about it; "": none
     "capture_mode": "primary",
     "custom_capture_rect": [],
-    "wandering_enabled": False,
-    "walk_enabled": False,
+    "wandering_enabled": True,
+    "walk_enabled": True,
     "jetpack_fly_enabled": False,
     "gravity_mode": "normal",         # "normal": dropped in the air she falls; "anti": she stands there
     "roam_screens": False,            # with several screens: now and then she visits another one by herself
@@ -64,6 +64,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dev_desktop_agent_enabled": False,
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
+    "full_control_enabled": False,         # brain/full_control.py: independent multi-step autonomous mode with stop bar
+    "full_control_engine": "auto",         # auto (agy, else Live, else the regular model) | hydrogen | live | regular
+    "full_control_ptt_key": "right_alt",   # held down to talk while the control bar is open; "" = none
+    "full_control_memory": "none",         # none (fastest) | recent | long | both: brain/control_memory.py
     "code_ideas_enabled": False,      # brain/code_ideas.py: off, and not in the settings
     "code_folder": "",                # the project whose code she may read, and change after a yes to each change
     "window_interaction_enabled": False,
@@ -104,7 +108,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "ronova_tts_dir": "",
     "dynamic_fps": 15,
     "dynamic_low_memory_mode": True,
-    "dynamic_idle_style": "classic",
+    "dynamic_idle_style": "live2d_rt",
     "pet_headwear": "",
     "pet_scarf": False,
     "pet_palette": {},
@@ -149,9 +153,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "remind_sleep_at": "23:30",
     "remind_quiet_from": "23:00",      # nothing but bedtime until remind_quiet_to; "": no quiet hours
     "remind_quiet_to": "08:00",
+    "music_intro_shown": False,        # the first time she swayed she said why, and where to switch it off
+    "new_look_offered": True,          # asked once whether to change to the live drawing (only those who came from an older version)
     "remind_intro_shown": False,       # her first reminder said where to switch them off
     "agent_watch_enabled": False,      # perception/agent_watch.py: works along with Claude Code / Codex / Antigravity, says when they are done, and in the bubble what it is about
-    "music_sway_enabled": False,       # perception/music_beat.py: sways with the music the computer plays (Windows)
+    "music_sway_enabled": True,        # perception/music_beat.py: sways with the music the computer plays (Windows)
     "weekly_notice": True,             # on Mondays she says that last week's summary is ready (only while recording)
     "weekly_announced": "",            # the Monday she last said so
     "focus_minutes": 25,               # the length last chosen under 专注模式 → 自定义时长
@@ -169,6 +175,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "relieved": "avatar_relieved.png"
     }
 }
+
+# What a config.json from an older version goes by where it says nothing: new defaults are for new users only
+OLD_DEFAULTS: Dict[str, Any] = {"asr_provider": "tencent", "wandering_enabled": False, "walk_enabled": False, "music_sway_enabled": False,
+                                "dynamic_idle_style": "classic", "music_intro_shown": True, "new_look_offered": False}
+
 
 class ConfigManager:
     _instance = None
@@ -205,7 +216,7 @@ class ConfigManager:
             try:
                 with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
                     loaded = json.load(f)
-                    self.config.update(loaded)
+                    self.config.update({**OLD_DEFAULTS, **loaded})
                 self._remember(loaded)
             except Exception as e:
                 print(f"[ConfigManager] Error reading config: {e}")

@@ -5,6 +5,7 @@ import re
 from typing import List, Dict, Optional
 from app_paths import MEMORY_FILE
 from config_manager import ConfigManager
+from . import pet_duo
 from .emotions import split_emotion
 from .user_profile import without_secrets
 
@@ -73,25 +74,43 @@ class ContextMemoryManager:
         `who`: it is not one of the main pet's lines."""
         last = self.history[-1] if self.history else {}
         self.record_critique(last.get("scene", "general"), last.get("title", ""), text, pet_name=pet_name)
-        if self.history and second:
-            self.history[-1]["who"] = "second"
+        if self.history:
+            self.history[-1]["with_second"] = True
+            if second:
+                self.history[-1]["who"] = "second"
             self.save()
 
-    def record_user_comment(self, scene: str, window_title: str, user_comment: str):
+    def record_user_comment(self, scene: str, window_title: str, user_comment: str, with_second: bool = False):
         if not user_comment or not user_comment.strip():
             return
         t_now = time.time()
-        self.history.append({
+        entry = {
             "scene": scene,
             "title": window_title.strip() if window_title else "",
             "text": f"主人: {without_secrets(user_comment.strip(), bool(self.config_mgr.get('memory_everything_enabled', False)))}",
             "time": t_now,
             "datetime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_now))
-        })
+        }
+        if with_second:
+            entry["with_second"] = True
+        self.history.append(entry)
         if len(self.history) > self.max_total:
             self.history.pop(0)
 
         self.save()
+
+    def _is_second_item(self, item: Dict[str, any]) -> bool:
+        return bool(
+            item.get("who") == "second"
+            or item.get("with_second")
+            or pet_duo.mentions_second_pet(str(item.get("text", "")), self.config_mgr)
+        )
+
+    def visible_history(self) -> List[Dict[str, any]]:
+        """History visible to the main pet right now (hides second-pet entries while she is off)."""
+        if bool(self.config_mgr.get("second_pet_enabled", False)):
+            return list(self.history)
+        return [h for h in self.history if not self._is_second_item(h)]
 
     def get_recent_context(self, scene: str, window_title: str, max_items: int = 6) -> List[str]:
         """
@@ -104,7 +123,7 @@ class ContextMemoryManager:
         curr_title = window_title.strip() if window_title else ""
 
         # Search backward from newest to oldest
-        for item in reversed(self.history):
+        for item in reversed(self.visible_history()):
             item_title = item.get("title", "")
             item_time = item.get("time", 0)
 

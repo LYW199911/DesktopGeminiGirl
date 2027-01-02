@@ -129,6 +129,28 @@ def warm_up(language: str = "zh") -> None:
     threading.Thread(target=load, daemon=True).start()
 
 
+def _highpass_80hz(pcm_data: bytes) -> bytes:
+    """Fast linear-phase DC & sub-80Hz rumble blocker (desk bumps, hum) via pure numpy."""
+    if not pcm_data or len(pcm_data) < 640:
+        return pcm_data
+    try:
+        import numpy as np
+        x = np.frombuffer(pcm_data, dtype=np.int16).astype(np.float32)
+        win = 161  # ~10 ms at 16 kHz: >93% attenuation at 20 Hz, >97% retained at 1 kHz
+        if x.size <= win:
+            return pcm_data
+        pad = win // 2
+        padded = np.pad(x, (pad, pad), mode="edge")
+        csum = np.empty(padded.size + 1, dtype=np.float32)
+        csum[0] = 0.0
+        np.cumsum(padded, out=csum[1:])
+        low = (csum[win:] - csum[:-win]) / float(win)
+        y = np.clip(x - low, -32768.0, 32767.0).astype(np.int16)
+        return y.tobytes()
+    except Exception:
+        return pcm_data
+
+
 def transcribe_pcm_local(pcm_data: bytes, language: str = "zh") -> str:
     """Speech recognition on this computer, of 16 kHz sound."""
     try:
@@ -142,7 +164,7 @@ def transcribe_pcm_local(pcm_data: bytes, language: str = "zh") -> str:
         )
     if not voice_model.ready():
         raise RuntimeError(tr("还没下载语音模型，请在设置的「对她说话」里点「下载」。"))
-    model, pcm_data = _model(language), _spoken(pcm_data)
+    model, pcm_data = _model(language), _spoken(_highpass_80hz(pcm_data))
     if not pcm_data:                            # it writes 我 for silence
         return ""
     stream = model.create_stream()

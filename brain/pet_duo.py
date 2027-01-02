@@ -285,3 +285,24 @@ class Partner:
             first, self._caught = not self._caught, True
             return "caught" if first or self.rng.random() < self.CAUGHT else "secret"
         return "gossip" if about_her(comment, self.a) else "chime" if self.due(comment) else ""
+
+
+def second_pet_names(cfg) -> tuple[str, ...]:
+    """Non-empty names used for the second pet, excluding the main pet's own name."""
+    main_name = str(cfg.get("pet_name", "") or "").strip().lower()
+    raw = (str(cfg.get("second_pet_name", "") or "").strip(), NAME, "Mini Gemi")
+    out = []
+    for n in raw:
+        if n and n.lower() != main_name and n not in out:
+            out.append(n)
+    return tuple(out)
+
+
+def mentions_second_pet(text: str, cfg) -> bool:
+    """Whether `text` mentions the second pet by her configured or default name."""
+    low = (text or "").lower()
+    main = str(cfg.get("pet_name", "") or "").strip().lower()
+    if main:                                # her name may hold the other's: 哈Gemi is not about a pet called Gemi
+        low = low.replace(main, "\0")
+    return any(n.lower() in low if len(n) > 1 else low.startswith((n.lower() + ":", n.lower() + "："))
+               for n in second_pet_names(cfg))     # one character (喵) would be in nearly every line

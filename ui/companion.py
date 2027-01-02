@@ -38,6 +38,7 @@ class Companion(QObject):
     WORTH_TELLING = 60.0        # s a coding assistant has worked before its end is news
     WORTH_ASKING = 10.0         # the same if it ends with a question
     NEWS_KEEPS = 600.0
+    SETTLED = 120.0             # s after the start before she offers her new look
 
     def __init__(self, owner):
         super().__init__(owner)
@@ -54,6 +55,7 @@ class Companion(QObject):
         self._agent_news = None                 # (her line, when it happened)
         self._works_along = False               # she sits at her laptop because an assistant is at work
         self.music = None                       # MusicEar, once it is wanted
+        self._since = time.time()
         self._week_checked = ""                 # the Monday whose last week is not worth announcing
         page = getattr(getattr(owner, "settings_win", None), "page_companion", None)
         if page is not None:
@@ -106,7 +108,8 @@ class Companion(QObject):
             (line, _at, more), self._agent_news = self._agent_news, None
             self.say(line, more=more)
         elif not (busy or self.herself.quiet()) and self.reminders.may_speak(now):
-            self._announce_week(now)
+            if not (self._offer_new_look(now) or self._explain_swaying()):
+                self._announce_week(now)
 
     # ------------------------------------------------------------------ her words
     def say(self, line: str, buttons=(), answer=None, more: str = ""):
@@ -284,6 +287,38 @@ class Companion(QObject):
         if self.music is not None:
             self.music.switch(on)
 
+    def _explain_swaying(self) -> bool:
+        """The first time she sways: what she goes by, and where to switch it off."""
+        if self.get("music_intro_shown", True) or self.beat() is None:
+            return False
+        self.owner.config_mgr.save({"music_intro_shown": True})
+        self.say(tr("[happy] 听到音乐就想跟着晃喵！只在你电脑上听节拍，不录音也不上传。不喜欢的话，在设置中心「陪伴」里关掉。"))
+        return True
+
+    # ------------------------------------------------------------------ the live drawing
+    def _offer_new_look(self, now: float) -> bool:
+        """Once, to those who came from an older version with the older drawings: whether she should change."""
+        if (self.get("new_look_offered", True) or now - self._since < self.SETTLED or not self.get("enable_bubble", True)
+                or getattr(self.owner.pet, "idle_style", "") != "classic"):
+            return False
+        self.owner.config_mgr.save({"new_look_offered": True})
+        yes, no = tr("换上"), tr("先不换")
+
+        def answer(text: str) -> bool:
+            t = text.strip(" 。.!！~～喵")
+            if t == no or "不" in t:
+                self.say(tr("[happy] 好，那就还是现在这样。想换的时候，在设置中心「外观」里选「Live2D 实时」喵。"))
+            elif t == yes or t in ("换", "好", "好的", "好呀", "可以", "行", "换吧", "嗯"):
+                self.owner.config_mgr.save({"dynamic_idle_style": "live2d_rt"})
+                self.owner.settings_win.sync_look()
+                self.owner.reload_settings()
+                self.say(tr("[happy] 换好啦！现在可以给我换色、戴帽子，不喜欢就在设置中心「外观」里换回来喵。"))
+            else:
+                return False
+            return True
+        self.say(tr("[excited] 我有新的 Live2D 样子了，动作更多，还能换色和装扮，要换上看看吗？"), (yes, no), answer)
+        return True
+
     def beat(self):
         """The beat of the music just now (music_beat.Beat), or None."""
         return self.music.beat if self.music is not None else None
@@ -372,6 +407,8 @@ class Companion(QObject):
     def _work_along(self):
         """She sits on the ground typing (real-time Live2D) or codes standing (WebP); a drawing just stands there."""
         pet = self.owner.pet
+        if getattr(pet, "_operator_active", False):
+            return
         action, seat = getattr(pet, "current_action_key", None), getattr(pet, "_sit_state", None)
         if action is None or pet.face_capture.on:       # (with the user's face she stands and looks at them)
             return
@@ -386,6 +423,8 @@ class Companion(QObject):
 
     def _get_up(self):
         pet = self.owner.pet
+        if getattr(pet, "_operator_active", False):
+            return
         seat = getattr(pet, "_sit_state", None)
         if seat and seat["edge"] == "floor":
             seat["until"] = 0.0

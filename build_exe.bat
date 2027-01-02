@@ -29,6 +29,8 @@ if errorlevel 8 (
     exit /b 1
 )
 copy /Y "config.example.json" "dist\Ha-Gemi\config.example.json" >nul
+copy /Y "THIRD_PARTY_NOTICES.md" "dist\Ha-Gemi\THIRD_PARTY_NOTICES.md" >nul
+copy /Y "LICENSE" "dist\Ha-Gemi\LICENSE" >nul
 copy /Y "dist\Ha-Gemi\Ha-Gemi.exe" "dist\Ha-Gemi\Ha-Gemi-Dynamic.exe" >nul
 echo.
 echo [SUCCESS] Build finished! Unified executable is at dist\Ha-Gemi\Ha-Gemi.exe

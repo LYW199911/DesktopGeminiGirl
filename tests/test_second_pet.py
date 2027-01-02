@@ -212,7 +212,7 @@ class Both(unittest.TestCase):
         img.fill(QColor("#3080ff"))
         img.save(os.path.join(tmp.name, "blue.png"))
         self.cfg = cm.ConfigManager()
-        patch = mock.patch.dict(self.cfg.config, {**json.loads(json.dumps(cm.DEFAULT_CONFIG)), "second_pet_enabled": True,
+        patch = mock.patch.dict(self.cfg.config, {**json.loads(json.dumps(cm.DEFAULT_CONFIG)), "second_pet_enabled": True, "walk_enabled": False,
                                                   "dynamic_idle_style": "live2d_rt", "target_height": 160, "pet_pos_x": None,
                                                   "pet_pos_y": None, **cfg}, clear=True)
         patch.start()
@@ -424,12 +424,12 @@ class Both(unittest.TestCase):
         self.assertIsNone(main._sit_state or p._sit_state)
 
     def test_she_comes_over(self):
-        for cfg in ({"walk_enabled": True}, {"walk_enabled": True, "second_pet_look": "picture", "second_pet_picture": "blue.png"}, {}):
+        for cfg in ({"walk_enabled": True}, {"walk_enabled": True, "second_pet_look": "picture", "second_pet_picture": "blue.png"}, {"walk_enabled": False}):
             main, p = self.start(**cfg)
             main._wander_pause_ticks = p._wander_pause_ticks = 10 ** 6      # no walks of their own meanwhile
             p.move(-60, p._ground_y())
             self.assertGreater(self.apart(), 2)
-            self.assertEqual(p.visit(), "walk_enabled" in cfg)
+            self.assertEqual(p.visit(), cfg["walk_enabled"])
             self.assertTrue(p.visit(asked=True) or p._is_moving_nav())
             self.run_for(15)
             self.assertLess(self.apart(), pc.BESIDE, cfg)

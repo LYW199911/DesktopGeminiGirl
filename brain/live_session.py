@@ -65,10 +65,11 @@ def explain(status: int, said: str = "") -> LiveEnd:
 
 
 def make_setup(model: str, instruction: str, voice: str = "Aoede", language: str = "zh-Hans",
-               high_detail: bool = True, trigger_tokens: int = 16000, keep_tokens: int = 8000) -> Dict[str, Any]:
+               high_detail: bool = True, trigger_tokens: int = 16000, keep_tokens: int = 8000,
+               tools: Optional[list] = None, input_transcription: bool = False) -> Dict[str, Any]:
     """The first message of a connection. The context is kept short: every answer is billed for all of it."""
     name = (model or "").strip()
-    return {
+    setup: Dict[str, Any] = {
         "model": name if name.startswith("models/") else f"models/{name}",
         "generationConfig": {
             "responseModalities": ["AUDIO"],
@@ -83,6 +84,11 @@ def make_setup(model: str, instruction: str, voice: str = "Aoede", language: str
                                      "slidingWindow": {"targetTokens": str(int(keep_tokens))}},
         "sessionResumption": {},
     }
+    if input_transcription:
+        setup["inputAudioTranscription"] = {}
+    if tools:
+        setup["tools"] = tools
+    return setup
 
 
 def system_proxy(url: str) -> Optional[str]:
@@ -189,6 +195,11 @@ class LiveSession:
         """A turn of text. `must_answer`: silence would mean that the server did not understand this way of asking."""
         if text:
             self._put("ask", (text, must_answer))
+
+    def send_tool_response(self, responses: list) -> None:
+        """Send `toolResponse.functionResponses` back to the Live session."""
+        if responses and self.is_open:
+            self._put("tool_response", responses)
 
     def hush(self) -> None:
         """What is left of the answer she is giving right now is not passed on."""
@@ -432,6 +443,8 @@ class LiveSession:
                 self._cut_short()
                 await self._ask(ws, text)
                 self._must_answer = (time.monotonic() + self._answer_timeout, text) if must else None
+            elif kind == "tool_response":
+                await ws.send_str(json.dumps({"toolResponse": {"functionResponses": data}}, ensure_ascii=False))
 
     async def _ask(self, ws, text: str) -> None:
         if self._plain_text:
@@ -490,6 +503,11 @@ class LiveSession:
         usage = message.get("usageMetadata")
         if isinstance(usage, dict):
             self._usage = usage                 # the last one of a turn has the whole turn
+        tool_call = message.get("toolCall")
+        if isinstance(tool_call, dict) and tool_call.get("functionCalls"):
+            self._in_turn = True
+            self._must_answer = None
+            self._emit("tool_call", list(tool_call["functionCalls"]))
         content = message.get("serverContent")
         if isinstance(content, dict):
             self._handle_content(content)
@@ -511,6 +529,9 @@ class LiveSession:
             if not self._drop:
                 self._has_voice = True
                 self._emit("audio", pcm)
+        heard = (content.get("inputTranscription") or {}).get("text")
+        if heard:
+            self._emit("input_text", str(heard))
         said = (content.get("outputTranscription") or {}).get("text")
         if said and not self._drop:
             self._must_answer = None

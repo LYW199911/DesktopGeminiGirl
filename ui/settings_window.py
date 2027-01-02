@@ -12,6 +12,7 @@ from PyQt6.QtGui import QIcon, QTextCursor, QKeySequence
 
 import antigravity_watch
 from config_manager import ConfigManager
+from ui.full_control_bar import HOLD_KEY_NAMES
 from brain import chat_api, lm_studio, relationship
 import lang
 from lang import later, original, styled, tr
@@ -107,6 +108,7 @@ class SettingsWindow(QMainWindow):
     _models_fetched = pyqtSignal(list, str, bool, str)     # models, error, silent, provider
     _balance_fetched = pyqtSignal(bool, str)
     _price_found = pyqtSignal()
+    open_full_control_requested = pyqtSignal()
 
     def __init__(self, parent=None, is_dynamic: bool = None):
         super().__init__(parent)
@@ -352,6 +354,18 @@ class SettingsWindow(QMainWindow):
         self.combo_dev_permission = Combo(("只看不点：圈出位置就好", "observe_only"), ("每次都先问我", "confirm_each"),
                                           ("倒数 3 秒自动点，可以取消", "trusted_auto"))
         self.row_permission = c.row("要点的时候", self.combo_dev_permission, hint="发弹幕、不熟悉的软件和脚本总是先问你。")
+        self.chk_full_control = Switch()
+        self.chk_full_control.toggled.connect(lambda _: self._sync_dev_agent_controls())
+        self.row_full_control = c.row("允许全程操控", button("打开控制条…", self._open_full_control), self.chk_full_control,
+                                      hint="开启独立的多步自主操控模式，带顶部悬浮「立即停止」按钮；动鼠标或按 Esc 也能随时急停。")
+        self.combo_control_engine = Combo(("自动：有 Antigravity 就用它，没有就用 Live", "auto"), ("Hydrogen（经 Antigravity）", "hydrogen"),
+                                          ("Gemini Live API（用你的 Gemini Key）", "live"), ("常规模型（「AI 模型」里选的）", "regular"))
+        self.combo_control_key = Combo(*((name, key) for key, name in HOLD_KEY_NAMES.items()), ("不用", ""))
+        self.combo_control_memory = Combo(("不带，最快", "none"), ("只带最近的对话", "recent"), ("只带长期记忆", "long"), ("两样都带", "both"))
+        self.rows_full_control = [
+            c.row("操控用的引擎", self.combo_control_engine, hint="选的那个用不了时会改用常规模型，并在控制条上说明。"),
+            c.row("按住说话", self.combo_control_key, hint="控制条开着时按住说话，松开就发送。只支持 Windows。"),
+            c.row("操控时带上记忆", self.combo_control_memory, hint="带上后她听得懂“上次说的那个”，但会慢一点；内容会发给操控用的引擎。")]
         self.chk_window_play = Switch()
         self.row_window_play = c.row("和窗口玩", self.chk_window_play, hint="站在窗口上、扛着窗口跑。右键「互动」能放回原位。")
         self.input_code_folder = QLineEdit()
@@ -611,6 +625,10 @@ class SettingsWindow(QMainWindow):
     def _sync_dev_agent_controls(self):
         on = self.chk_dev_agent_enabled.isChecked()
         self.row_permission.setVisible(on)
+        control = on and sys.platform == "win32"     # its mouse and keyboard are only made for Windows
+        self.row_full_control.setVisible(control)
+        for r in self.rows_full_control:
+            r.setVisible(control and self.chk_full_control.isChecked())
         self.row_window_play.setVisible(on and self.is_dynamic)
         self.row_code.setVisible(on and bool(self.config_mgr.get("code_ideas_enabled", False)))
 
@@ -689,10 +707,14 @@ class SettingsWindow(QMainWindow):
         self._show_memory_hint()
         self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
         self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
+        self.chk_full_control.setChecked(bool(cfg.get("full_control_enabled", False)) and self.chk_dev_agent_enabled.isChecked())
+        self._pick(self.combo_control_engine, cfg.get("full_control_engine", "auto"))
+        self._pick(self.combo_control_key, cfg.get("full_control_ptt_key", "right_alt"))
+        self._pick(self.combo_control_memory, cfg.get("full_control_memory", "none"))
         self.chk_window_play.setChecked(bool(cfg.get("window_interaction_enabled", False) or cfg.get("window_carry_enabled", False)))
 
         # Look
-        style = resolve_idle_style(cfg.get("dynamic_idle_style", "classic"))
+        style = resolve_idle_style(cfg.get("dynamic_idle_style", "live2d_rt"))
         static = str(cfg.get("pet_mode", "dynamic")).strip().lower() == "static"
         self._pick(self.combo_look, "static" if static else f"dynamic/{style}")
         self.chk_quick_replies.setChecked(bool(cfg.get("quick_replies_enabled", True)))
@@ -749,6 +771,18 @@ class SettingsWindow(QMainWindow):
         self.chk_with_antigravity.setChecked(bool(antigravity_watch.registered_command()))
         self.chk_auto_update.setChecked(bool(cfg.get("auto_check_update", True)))
         self.sync_move_settings()
+
+    def open_page(self, title: str):
+        for i in range(self.nav.count()):
+            if self.nav.item(i).text() == tr(title):
+                self.nav.setCurrentRow(i)
+
+    def sync_look(self):
+        """She has changed to another drawing outside this window."""
+        self._pick(self.combo_look, f"dynamic/{resolve_idle_style(self.config_mgr.get('dynamic_idle_style'))}")
+        if self._as_loaded:
+            now = self._values()
+            self._as_loaded.update({k: now[k] for k in ("pet_mode", "dynamic_idle_style") if k in now})
 
     def sync_voice(self):
         """Her voice has been switched on by 只听声音 in the menus."""
@@ -812,6 +846,10 @@ class SettingsWindow(QMainWindow):
             "dev_desktop_agent_enabled": self.chk_dev_agent_enabled.isChecked() and self._dev_disclaimer_accepted,
             "dev_agent_disclaimer_accepted": self._dev_disclaimer_accepted,
             "dev_agent_permission_level": self.combo_dev_permission.currentData(),
+            "full_control_enabled": self.chk_full_control.isChecked() and self.chk_dev_agent_enabled.isChecked() and self._dev_disclaimer_accepted,
+            "full_control_engine": self.combo_control_engine.currentData(),
+            "full_control_ptt_key": self.combo_control_key.currentData(),
+            "full_control_memory": self.combo_control_memory.currentData(),
             "window_interaction_enabled": self.chk_window_play.isChecked(),     # one switch for both; either alone: 更多选项
             "window_carry_enabled": self.chk_window_play.isChecked(),
             "code_folder": self.input_code_folder.text(),
@@ -1241,6 +1279,13 @@ class SettingsWindow(QMainWindow):
                 self.chk_dev_agent_enabled.blockSignals(False)
                 checked = False
         self._sync_dev_agent_controls()
+
+    def _open_full_control(self):
+        if not self.chk_dev_agent_enabled.isChecked():
+            return
+        if not self.chk_full_control.isChecked():
+            self.chk_full_control.setChecked(True)
+        self.open_full_control_requested.emit()
 
     def _choose_code_folder(self):
         d = QFileDialog.getExistingDirectory(self, tr("选择项目文件夹"), self.input_code_folder.text())

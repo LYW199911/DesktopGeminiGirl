@@ -212,6 +212,10 @@ class Page(unittest.TestCase):
         self.assertEqual((self.disk()["pet_mode"], self.disk()["dynamic_idle_style"], self.disk()["pet_name"]), ("dynamic", "live2d_rt", "小哈"))
 
     def test_the_old_pre_rendered_choice_is_the_real_time_one_now(self):
+        import config_manager
+        from ui.dynamic_pet_widget import resolve_idle_style
+        self.assertEqual((config_manager.DEFAULT_CONFIG["pet_mode"], config_manager.DEFAULT_CONFIG["dynamic_idle_style"]), ("dynamic", "live2d_rt"))
+        self.assertEqual((resolve_idle_style(None), resolve_idle_style("classic")), ("live2d_rt", "classic"))    # a choice made stays
         w = self.window(dynamic_idle_style="live2d")
         self.assertEqual([w.combo_look.itemData(i) for i in range(w.combo_look.count())],
                          ["dynamic/classic", "dynamic/live2d_rt", "static"])
@@ -444,6 +448,15 @@ class Page(unittest.TestCase):
         w.combo_look.setCurrentIndex(w.combo_look.findData("static"))
         self.assertEqual((shown(w.card_outfits), shown(w.card_moves)), (True, False))
         self.assertTrue(w.row_code.isHidden())
+
+    def test_full_control_is_only_offered_on_windows(self):
+        w = self.window(dev_desktop_agent_enabled=True, dev_agent_disclaimer_accepted=True, full_control_enabled=True)
+        for system, there in (("win32", True), ("darwin", False)):
+            with mock.patch.object(sys, "platform", system):
+                w._sync_dev_agent_controls()
+            self.assertEqual([r.isVisibleTo(r.parentWidget()) for r in (w.row_full_control, *w.rows_full_control)],
+                             [there] * (1 + len(w.rows_full_control)), system)
+            self.assertTrue(w.row_permission.isVisibleTo(w.row_permission.parentWidget()))
 
     def test_voice_only_from_the_menus_is_not_undone(self):
         w = self.window(enable_tts=False)

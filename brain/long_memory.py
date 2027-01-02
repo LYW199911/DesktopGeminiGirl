@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Tuple
 from app_paths import MEMORY_FILE
 from config_manager import ConfigManager
 from lang import room
+from . import pet_duo
 from .activity_log import clean_title, is_private, process_stem
 from .relationship import canonical
 from .user_profile import clean_items, may_keep
@@ -122,6 +123,12 @@ class LongMemory:
 
     def enabled(self) -> bool:
         return bool(self.config_mgr.get("enable_persistent_memory", True))
+
+    def _hidden_second(self, note: Dict) -> bool:
+        """Hide notes mentioning the second pet while `second_pet_enabled` is off."""
+        if bool(self.config_mgr.get("second_pet_enabled", False)):
+            return False
+        return bool(note.get("second_pet")) or pet_duo.mentions_second_pet(str(note.get("text", "")), self.config_mgr)
 
     def everything(self) -> bool:
         """The user switched on that she also notes what she sees, and private things she is told."""
@@ -289,7 +296,7 @@ class LongMemory:
         """For the system prompt: what she has become through the user, on top of the chosen preset."""
         if not self.enabled():
             return ""
-        lines = [f"#{n['id']} {n['text']}" for n in reversed(self.all("self"))]
+        lines = [f"#{n['id']} {n['text']}" for n in reversed(self.all("self")) if not self._hidden_second(n)]
         if not lines:
             return ""
         return ("【你和主人相处中慢慢养成的样子】\n这些是主人一点点教给你的，和上面的性格、口癖不一致时以这里为准"
@@ -297,7 +304,7 @@ class LongMemory:
                 + "\n自然地做到就好，不要提起这些条目，也不要每句都刻意表现：让你“经常说”的话，大约两三句里出现一次就够了。")
 
     def persona_words(self) -> str:
-        return " ".join(n["text"] for n in self.all("self")) if self.enabled() else ""
+        return " ".join(n["text"] for n in self.all("self") if not self._hidden_second(n)) if self.enabled() else ""
 
     def _seen_lines(self, process: str, title: str, about: str = "") -> List[str]:
         """What she saw before that has to do with this window (or with what the user says)."""
@@ -311,7 +318,8 @@ class LongMemory:
             return s + (2 if n.get("app") == stem and stem not in _BROWSERS else 0)
 
         with self._lock:
-            hits = sorted(((score(n), n["created"], n) for n in self.notes if _kind(n) == "seen"),
+            hits = sorted(((score(n), n["created"], n) for n in self.notes
+                           if _kind(n) == "seen" and not self._hidden_second(n)),
                           key=lambda x: x[:2], reverse=True)
             out = []
             for s, _, n in hits[:SEEN_IN_PROMPT]:
@@ -350,7 +358,16 @@ class LongMemory:
             near = bool(day and -3 <= (day - today).days <= 7)
             return len(words & _words(n["text"])) * 2 + (1 if near else 0), n["created"]
 
-        return sorted((n for n in self.notes if _kind(n) == "user"), key=rank, reverse=True)[:IN_PROMPT]
+        return sorted((n for n in self.notes if _kind(n) == "user" and not self._hidden_second(n)),
+                      key=rank, reverse=True)[:IN_PROMPT]
+
+    def known_facts(self, about: str = "", now: Optional[float] = None) -> List[str]:
+        """What she knows of the user, without the rules for noting something down."""
+        if not self.enabled():
+            return []
+        today = date.fromtimestamp(time.time() if now is None else now)
+        with self._lock:
+            return [self._line(n, today) for n in self._pick(about, today)]
 
     def reply_prompt(self, about: str, now: Optional[float] = None, persona: bool = True,
                      process: str = "", title: str = "") -> str:
@@ -395,7 +412,7 @@ class LongMemory:
         today, words, best = date.fromtimestamp(now), _words(title), None
         with self._lock:
             for n in self.notes:
-                if _kind(n) != "user":
+                if _kind(n) != "user" or self._hidden_second(n):
                     continue
                 day = _day(n.get("due", ""))
                 left = (day - today).days if day else None
