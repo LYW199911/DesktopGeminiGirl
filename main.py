@@ -146,6 +146,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.speaker.on_start = lambda duration: self.speech_started.emit(duration)
 
         self.auto_mode = self.config_mgr.get("auto_mode", True)
+        self._auto_paused = False               # off only while the full control bar is open
         self._is_analyzing = False
         self._analyze_seq = 0
         self._unanswered = ""                   # the user's words she is thinking about; "": it is her own look
@@ -174,6 +175,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
             logger=self.logger,
             pet_getter=lambda: self.pet,
         )
+        self.full_control_bar.left.connect(self._full_control_left)
         self.click_consent = ClickConsent(self.desktop_actor.escape_pressed)
         self._want = None                       # desktop_want.Want: what she would like to open
         self._opened_turn = 0                  # goes up with every new click or word of the user: older openings are not looked at
@@ -876,7 +878,8 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.tray.write_labels()                # (the language may have changed)
         self.picture.name_entry()
         self.pet.interaction_dialog.write_labels()
-        self.auto_mode = cfg.get("auto_mode", True)
+        self._auto_paused = self._auto_paused and bool(cfg.get("auto_mode", True))
+        self.auto_mode = cfg.get("auto_mode", True) and not self._auto_paused
         self.rate_limiter.cooldown_seconds = float(cfg.get("cooldown_seconds", 45))
         self.rate_limiter.adaptive = bool(cfg.get("smart_talk_enabled", True))
 
@@ -1095,9 +1098,15 @@ class DesktopPetController(QObject, VoiceInputMixin):
 
     def _open_full_control(self):
         if self.auto_mode:
-            self.auto_mode = False
-            self.logger.info("进入全程操控模式，已默认关闭自动感知（如需开启可随时在菜单手动打开）。")
+            self.auto_mode, self._auto_paused = False, True
+            self.logger.info("进入全程操控模式，自动感知先暂停，退出后恢复（也可随时在菜单手动打开）。")
         self.full_control_bar.open_bar()
+
+    def _full_control_left(self):
+        """She looks and talks by herself again, unless the user switched that off."""
+        if self._auto_paused:
+            self.auto_mode, self._auto_paused = True, False
+            self.logger.info("已退出全程操控，自动感知已恢复。")
 
     def _prewarm_fast_path(self):
         try:
@@ -1650,7 +1659,7 @@ class DesktopPetController(QObject, VoiceInputMixin):
         self.critique_ready.emit(msg)
 
     def toggle_auto(self):
-        self.auto_mode = not self.auto_mode
+        self.auto_mode, self._auto_paused = not self.auto_mode, False
         msg = tr("自动感知已开启喵！") if self.auto_mode else tr("自动感知已休眠（按 Ctrl+F9 手动唤醒）！")
         self.critique_ready.emit(msg)
 

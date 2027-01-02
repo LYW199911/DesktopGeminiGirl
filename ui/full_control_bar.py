@@ -320,6 +320,7 @@ class FullControlBar(QWidget):
     _sig_voice_done = pyqtSignal(bool, str)
     _sig_live_transcript = pyqtSignal(str)
     _sig_live_closed = pyqtSignal(str, str)
+    left = pyqtSignal()                         # the user has closed it
 
     def __init__(self, engine, config_mgr, guide_overlay, blocklist_fn=None, logger=None, pet_getter=None):
         super().__init__(None)
@@ -1088,6 +1089,7 @@ class FullControlBar(QWidget):
         self.transcript_pill.clear_text()
         self._set_pet_operator_mode(False)
         self.hide()
+        self.left.emit()
 
     def stop_and_close(self):
         self.runner.stop("manual")
