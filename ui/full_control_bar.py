@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from collections import deque
+import ctypes
 import math
 import random
+import sys
 import threading
 import time
 from typing import List
@@ -330,6 +332,7 @@ class FullControlBar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self._watched_pet = None
+        self._watched_bubble = None
         self._operator_pet = None           # the one that wears the headphones
         self._epoch = 0                     # goes up with every stop: what was heard before counts no more
         self._halted = False                # stopped: a late "running" of a thread does not light it up again
@@ -461,23 +464,69 @@ class FullControlBar(QWidget):
             self.setFixedSize(w, h)
 
     def _attach_pet_filter(self, pet):
-        if pet is self._watched_pet:
+        if pet is not self._watched_pet:
+            if self._watched_pet is not None:
+                try:
+                    self._watched_pet.removeEventFilter(self)
+                except Exception:
+                    pass
+            self._watched_pet = pet
+            if pet is not None and hasattr(pet, "installEventFilter"):
+                try:
+                    pet.installEventFilter(self)
+                except Exception:
+                    pass
+
+        bubble = getattr(pet, "bubble", None) if pet is not None else None
+        if bubble is not self._watched_bubble:
+            if self._watched_bubble is not None:
+                try:
+                    self._watched_bubble.removeEventFilter(self)
+                except Exception:
+                    pass
+            self._watched_bubble = bubble
+            if bubble is not None and hasattr(bubble, "installEventFilter"):
+                try:
+                    bubble.installEventFilter(self)
+                except Exception:
+                    pass
+
+    def _ensure_above_pet(self):
+        if not self.isVisible():
             return
-        if self._watched_pet is not None:
+        self.raise_()
+        if sys.platform == "win32":
             try:
-                self._watched_pet.removeEventFilter(self)
-            except Exception:
-                pass
-        self._watched_pet = pet
-        if pet is not None and hasattr(pet, "installEventFilter"):
-            try:
-                pet.installEventFilter(self)
+                # HWND_TOPMOST (-1), SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE (0x0013)
+                ctypes.windll.user32.SetWindowPos(int(self.winId()), -1, 0, 0, 0, 0, 0x0013)
             except Exception:
                 pass
 
     def eventFilter(self, obj, event):
-        if obj is self._watched_pet and event.type() == QEvent.Type.Move and self.isVisible():
-            self._sync_to_pet()
+        if not self.isVisible():
+            return super().eventFilter(obj, event)
+        etype = event.type()
+        if obj is self._watched_pet:
+            if etype == QEvent.Type.Move:
+                self._sync_to_pet()
+                self._ensure_above_pet()
+            elif etype in (
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonRelease,
+                QEvent.Type.WindowActivate,
+                QEvent.Type.ZOrderChange,
+                QEvent.Type.Show,
+            ):
+                QTimer.singleShot(0, self._ensure_above_pet)
+        elif obj is self._watched_bubble:
+            if etype in (
+                QEvent.Type.Show,
+                QEvent.Type.Move,
+                QEvent.Type.Resize,
+                QEvent.Type.WindowActivate,
+                QEvent.Type.ZOrderChange,
+            ):
+                QTimer.singleShot(0, self._ensure_above_pet)
         return super().eventFilter(obj, event)
 
     def _sync_to_pet(self):
@@ -514,10 +563,12 @@ class FullControlBar(QWidget):
             y = max(geo.y() + 2, min(geo.bottom() - self.height() - 2, y))
         if (self.x(), self.y()) != (x, y):
             self.move(x, y)
+            self._ensure_above_pet()
 
     def _on_orb_drag(self, delta: QPoint):
         self._manual_offset += delta
         self._sync_to_pet()
+        self._ensure_above_pet()
 
     def open_bar(self):
         self._manual_offset = QPoint(0, 0)
@@ -533,7 +584,7 @@ class FullControlBar(QWidget):
         )
         self.show()
         self._sync_to_pet()
-        self.raise_()
+        self._ensure_above_pet()
         if not self._anchor_timer.isActive():
             self._anchor_timer.start()
 
