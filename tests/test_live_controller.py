@@ -104,7 +104,8 @@ class Together(unittest.TestCase):
             await server.answer(ws, f"第{n}句")
 
     def make(self, **cfg):
-        values = {**cm.DEFAULT_CONFIG, "api_provider": "gemini", "api_key": KEY, "live_watch_enabled": True, "live_watch_frame_seconds": 1, **cfg}
+        values = {**cm.DEFAULT_CONFIG, "api_provider": "gemini", "api_key": KEY, "live_watch_enabled": True, "live_watch_frame_seconds": 1,
+                  "asr_provider": "tencent", **cfg}       # (without its keys: nothing is recognised)
 
         class Pet(QWidget):
             def __init__(self):

@@ -847,9 +847,12 @@ class DesktopPetController(QObject, VoiceInputMixin):
             if self.config_mgr.get("show_qq_group_popup", True):
                 self._show_qq_group_popup()
 
-    def show_settings(self):
+    def show_settings(self, page: str = ""):
+        """page: the (Chinese) name of the page to open it at."""
         if not self.settings_win.isVisible():      # (open already: keep ticks not saved yet)
             self.settings_win.sync_move_settings()
+        if page:
+            self.settings_win.open_page(page)
         self.settings_win.show()
         self.settings_win.raise_()
         self.settings_win.activateWindow()

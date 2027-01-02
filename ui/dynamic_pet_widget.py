@@ -125,7 +125,7 @@ RIG_ACTIONS = {"happy", "shocked", "thinking", "dangling", "peek_enter", "peek",
 
 
 def resolve_idle_style(raw) -> str:
-    style = str(raw or "classic").strip().lower()
+    style = str(raw or "live2d_rt").strip().lower()
     if style == "live2d":           # the pre-rendered idle was a choice of its own until 1.8.1
         return "live2d_rt"
     return style if style in IDLE_STYLE_FILES else "classic"
@@ -346,7 +346,7 @@ class DynamicDesktopPetWidget(WindowSideMixin, PlacesBubble, GravityMixin, Trave
 
     def _load_actions(self):
         use_low_memory = bool(self.config_mgr.get("dynamic_low_memory_mode", True))
-        self.idle_style = resolve_idle_style(self.config_mgr.get("dynamic_idle_style", "classic"))
+        self.idle_style = resolve_idle_style(self.config_mgr.get("dynamic_idle_style", "live2d_rt"))
         self.actions.clear()
         high_fps_count = 0
         for k, info in ACTION_DEFS.items():

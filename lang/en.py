@@ -1242,4 +1242,10 @@ TEXT = {
     "没找到 Antigravity（agy），先用常规模型": "Antigravity (agy) not found, using the regular model",
     "没有填 Gemini Key，先用常规模型": "No Gemini key, using the regular model",
     "没能打开「{name}」": "Couldn't open \"{name}\"",
+    "[happy] 听到音乐就想跟着晃喵！只在你电脑上听节拍，不录音也不上传。不喜欢的话，在设置中心「陪伴」里关掉。": "[happy] Music makes me want to sway, meow! I only listen for the beat on your computer, nothing is recorded or uploaded. You can switch this off in the settings under \"Companion\".",
+    "换上": "Change",
+    "先不换": "Not now",
+    "[happy] 好，那就还是现在这样。想换的时候，在设置中心「外观」里选「Live2D 实时」喵。": "[happy] Okay, I'll stay as I am. If you change your mind, pick \"Live2D real-time\" in the settings under \"Appearance\", meow.",
+    "[happy] 换好啦！现在可以给我换色、戴帽子，不喜欢就在设置中心「外观」里换回来喵。": "[happy] All changed! Now you can recolour me and give me hats. To change back, go to \"Appearance\" in the settings, meow.",
+    "[excited] 我有新的 Live2D 样子了，动作更多，还能换色和装扮，要换上看看吗？": "[excited] I have a new Live2D look with more moves, colours and outfits. Want to see it?",
 }

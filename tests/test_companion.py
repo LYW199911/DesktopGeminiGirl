@@ -181,7 +181,54 @@ class Timers(Base):
         self.assertFalse(said("你好呀")[0])
 
 
+class NewLook(Base):
+    def asked(self, **config):
+        c = self.companion(**{"remind_water": False, "new_look_offered": False, "dynamic_idle_style": "classic", **config})
+        o = self.owner
+        o.pet.idle_style, o.settings_win, o.reload_settings = o.config["dynamic_idle_style"], mock.Mock(), mock.Mock()
+        return c
+
+    def test_asked_once_and_changed(self):
+        c = self.asked()
+        self.assertEqual(len(self.run_for(c, 1.5)), 0)          # not at the very start
+        shown = self.run_for(c, 2)
+        self.assertEqual((len(shown), shown[0][2]), (1, ["换上", "先不换"]))
+        self.assertEqual(self.owner.config["dynamic_idle_style"], "classic")
+        self.assertTrue(comp.takes_reply(self.owner, "换上"))
+        self.assertEqual(self.owner.config["dynamic_idle_style"], "live2d_rt")
+        self.owner.reload_settings.assert_called_once_with()
+        self.owner.settings_win.sync_look.assert_called_once_with()
+        self.assertEqual(len(self.run_for(c, 60)), 2)
+
+    def test_no_and_no_answer_change_nothing(self):
+        for said in ("先不换", "不要", None):
+            c = self.asked()
+            self.run_for(c, 3)
+            if said:
+                self.assertTrue(comp.takes_reply(self.owner, said))
+            n = len(self.owner.shown)
+            self.assertEqual((len(self.run_for(c, 60)), self.owner.config["dynamic_idle_style"]), (n, "classic"))
+            self.owner.reload_settings.assert_not_called()
+
+    def test_who_is_not_asked(self):
+        for cfg in ({"new_look_offered": True}, {"dynamic_idle_style": "live2d_rt"}, {"enable_bubble": False}):
+            self.assertEqual(self.run_for(self.asked(**cfg), 5), [], cfg)
+        c = self.asked()
+        del self.owner.pet.idle_style                           # the still pictures: chosen by the user
+        self.assertEqual(self.run_for(c, 5), [])
+        self.info["scene"] = "game"
+        self.assertEqual(self.run_for(self.asked(), 5), [])
+
+
 class Music(Base):
+    def test_she_says_once_why_she_sways(self):
+        c = self.companion(remind_water=False, music_intro_shown=False)
+        c._listen_for_music = lambda: None
+        self.assertEqual(self.run_for(c, 2), [])                # no music
+        c.beat = lambda: object()
+        self.assertEqual(len(self.run_for(c, 30)), 1)
+        self.assertIn("关掉", self.owner.shown[0][0])
+
     def test_when_she_listens(self):
         c = self.companion(remind_water=False)
         c.music, o = mock.Mock(), self.owner
@@ -190,7 +237,8 @@ class Music(Base):
             c._listen_for_music()
             return c.music.switch.call_args[0][0]
         with mock.patch.object(comp.sys, "platform", "win32"):
-            self.assertFalse(on())                              # off until it is switched on
+            o.config["music_sway_enabled"] = False
+            self.assertFalse(on())
             o.config["music_sway_enabled"] = True
             self.assertTrue(on())
             o.live = mock.Mock(running=True)

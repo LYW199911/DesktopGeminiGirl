@@ -212,6 +212,10 @@ class Page(unittest.TestCase):
         self.assertEqual((self.disk()["pet_mode"], self.disk()["dynamic_idle_style"], self.disk()["pet_name"]), ("dynamic", "live2d_rt", "小哈"))
 
     def test_the_old_pre_rendered_choice_is_the_real_time_one_now(self):
+        import config_manager
+        from ui.dynamic_pet_widget import resolve_idle_style
+        self.assertEqual((config_manager.DEFAULT_CONFIG["pet_mode"], config_manager.DEFAULT_CONFIG["dynamic_idle_style"]), ("dynamic", "live2d_rt"))
+        self.assertEqual((resolve_idle_style(None), resolve_idle_style("classic")), ("live2d_rt", "classic"))    # a choice made stays
         w = self.window(dynamic_idle_style="live2d")
         self.assertEqual([w.combo_look.itemData(i) for i in range(w.combo_look.count())],
                          ["dynamic/classic", "dynamic/live2d_rt", "static"])

@@ -713,7 +713,7 @@ class SettingsWindow(QMainWindow):
         self.chk_window_play.setChecked(bool(cfg.get("window_interaction_enabled", False) or cfg.get("window_carry_enabled", False)))
 
         # Look
-        style = resolve_idle_style(cfg.get("dynamic_idle_style", "classic"))
+        style = resolve_idle_style(cfg.get("dynamic_idle_style", "live2d_rt"))
         static = str(cfg.get("pet_mode", "dynamic")).strip().lower() == "static"
         self._pick(self.combo_look, "static" if static else f"dynamic/{style}")
         self.chk_quick_replies.setChecked(bool(cfg.get("quick_replies_enabled", True)))
@@ -770,6 +770,18 @@ class SettingsWindow(QMainWindow):
         self.chk_with_antigravity.setChecked(bool(antigravity_watch.registered_command()))
         self.chk_auto_update.setChecked(bool(cfg.get("auto_check_update", True)))
         self.sync_move_settings()
+
+    def open_page(self, title: str):
+        for i in range(self.nav.count()):
+            if self.nav.item(i).text() == tr(title):
+                self.nav.setCurrentRow(i)
+
+    def sync_look(self):
+        """She has changed to another drawing outside this window."""
+        self._pick(self.combo_look, f"dynamic/{resolve_idle_style(self.config_mgr.get('dynamic_idle_style'))}")
+        if self._as_loaded:
+            now = self._values()
+            self._as_loaded.update({k: now[k] for k in ("pet_mode", "dynamic_idle_style") if k in now})
 
     def sync_voice(self):
         """Her voice has been switched on by 只听声音 in the menus."""

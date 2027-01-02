@@ -100,18 +100,18 @@ class VoiceInputMixin:
         if asr_provider == "tencent":
             if not self.config_mgr.get("tencent_secret_id", "").strip() or not self.config_mgr.get("tencent_secret_key", "").strip():
                 self._show_voice_status(tr("请先在设置中心填写腾讯云 SecretId 和 SecretKey（或切换为 Gemini 原生/本地语音识别），再按 {hk_label} 录音喵~", hk_label=hk_label))
-                self.show_settings()
+                self.show_settings("声音")
                 return
         elif asr_provider == "local_asr":
             from perception import voice_model
             if not voice_model.ready():
                 self._show_voice_status(tr("我的耳朵还没装好，请在设置的「对她说话」里下载语音模型喵~"))
-                self.show_settings()
+                self.show_settings("声音")
                 return
         elif asr_provider == "gemini_audio":
             if not self.config_mgr.get("api_key", "").strip():
                 self._show_voice_status(tr("使用 Gemini 原生语音识别需要先配置 Gemini API Key 喵~"))
-                self.show_settings()
+                self.show_settings("AI 模型")
                 return
 
         make_way = getattr(self, "make_way_for_user", None)     # she stops talking and thinking: the user goes first

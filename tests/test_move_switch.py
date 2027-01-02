@@ -46,6 +46,26 @@ class Stored(unittest.TestCase):
             c = self.start()
             self.assertEqual((c.move_settings(), c.move_modes(), c.get("move_locked")), (was, was, False))
 
+    def test_new_defaults_are_for_new_users(self):
+        new = self.start()
+        self.assertEqual([new.get(k) for k in ("dynamic_idle_style", "asr_provider", "walk_enabled", "music_sway_enabled", "new_look_offered")],
+                         ["live2d_rt", "local_asr", True, True, True])
+        old = self.start(pet_name="小哈")                       # says nothing about them
+        self.assertEqual({k: old.get(k) for k in cm.OLD_DEFAULTS}, cm.OLD_DEFAULTS)
+        old.load()
+        self.assertEqual({k: old.get(k) for k in cm.OLD_DEFAULTS}, cm.OLD_DEFAULTS)
+        chosen = self.start(walk_enabled=True, dynamic_idle_style="live2d_rt")
+        self.assertEqual((chosen.get("walk_enabled"), chosen.get("dynamic_idle_style"), chosen.get("asr_provider")), (True, "live2d_rt", "tencent"))
+
+    def test_a_new_user_stays_one_after_saving(self):
+        c = self.start()
+        c.save({"pet_name": "小哈"})
+        c = self.start()
+        self.assertTrue(c.get("walk_enabled") and c.get("music_sway_enabled") and c.get("new_look_offered"))
+        c.set("music_intro_shown", True)
+        c.load()                                # (the settings are read again after each save there)
+        self.assertEqual(c.get("asr_provider"), "local_asr")
+
     def test_never_moved_before(self):
         c = self.start(walk_enabled=False, jetpack_fly_enabled=False)
         c.set_moving(True)
