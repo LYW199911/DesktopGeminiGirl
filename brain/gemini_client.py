@@ -928,7 +928,7 @@ class GeminiCritiqueEngine:
         before = [h.get("text", "") for h in self.context_memory.history[-6:] if time.time() - float(h.get("time", 0) or 0) < 1800]
         kind = p.overhears(comment)
         to = {"secret": f"悄悄对{p.b}说，{p.a}没听见", "caught": f"悄悄对{p.b}说，被{p.a}听见了"}.get(kind, f"对{p.b}说")
-        self.context_memory.record_user_comment("general", "", f"（{to}）{comment}")
+        self.context_memory.record_user_comment("general", "", f"（{to}）{comment}", with_second=True)
         user = "\n".join((["刚才的对话："] + before + [""] if before else []) + [f"主人对你说：{comment}"])
         small = self.at_home()
         ask = pet_duo.ask_answer(cfg, p.a, pet_duo.main_about(cfg), p.b, {"caught": "secret", "secret": "secret"}.get(kind, "") if small else kind)
@@ -1185,7 +1185,8 @@ class GeminiCritiqueEngine:
         watching = self._watching_prompt(window_title)
         sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64), wish=not (watching or opened), title=window_title)
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
-        recent = speech_style.pet_lines(self.context_memory.history)
+        hist = self.context_memory.visible_history() if hasattr(self.context_memory, "visible_history") else self.context_memory.history
+        recent = speech_style.pet_lines(hist if isinstance(hist, list) else self.context_memory.history)
         extra = [speech_style.style_hint(recent, history_context, custom=bool((custom_prompt or "").strip()), keep=taught)]
         extra.append({"allowed": speech_style.SILENT_RULE, "over": speech_style.SPEAK_RULE}.get(silence, ""))
         extra.append(self._reply_prompt())
@@ -1272,7 +1273,8 @@ class GeminiCritiqueEngine:
             sys_prompt = f"{sys_prompt}\n\n{profile_snippet}"
         sys_prompt = self._append_dev_agent_prompt(sys_prompt, scene, bool(image_b64))
         sys_prompt = self._append_intent_prompt(sys_prompt, bool(image_b64))
-        recent = speech_style.pet_lines(self.context_memory.history)
+        hist = self.context_memory.visible_history() if hasattr(self.context_memory, "visible_history") else self.context_memory.history
+        recent = speech_style.pet_lines(hist if isinstance(hist, list) else self.context_memory.history)
         orders, about_system = self._orders(user_comment, *system) if system else ("", "")
         user_prompt = build_interactive_prompt(
             scene, window_title, process_name,
