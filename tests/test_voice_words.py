@@ -38,7 +38,7 @@ class Language(unittest.TestCase):
                 mock.patch.dict(sys.modules, sherpa_onnx=types.ModuleType("sherpa_onnx")), mock.patch.object(local_asr.voice_model, "ready", return_value=True), \
                 mock.patch.object(local_asr, "_spoken", side_effect=lambda pcm: pcm.strip(b"\0")):
             hear = recogniser({"asr_provider": "local_asr", **cfg})
-            texts = [hear(b"\1\1" * 1600) for _ in range(sounds)] + [hear(bytes(3200))]
+            texts = [hear(b"\x00\x05\x00\xfb" * 800) for _ in range(sounds)] + [hear(bytes(3200))]
         self.assertEqual(model.decode_stream.call_count, sounds)            # not for the silence at the end
         return texts, [c.args[0] for c in load.call_args_list]
 
