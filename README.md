@@ -385,7 +385,7 @@ DesktopGeminiGirl/
 
 ### 角色和立绘
 
-- **原版 Gemini 娘人设与主立绘**：画师 **@zipzipzap**。
+- **原版 Gemini 娘人设与主立绘**：画师 **[@ZipZipPipe](https://space.bilibili.com/4168597)**。
 - **表情包与立绘差分**：B 站 UP 主 **[@Xx勿忘xX](https://space.bilibili.com/25914748)** 制作并分享（原帖：[⭐Gemini⭐分享几个Gemini的表情包和立绘无耳差分](https://www.bilibili.com/opus/1264669110489317411)）。
 - **动作图集与音频**：[hunmer/aboutme-pets](https://github.com/hunmer/aboutme-pets) 提供了 120 帧的 WebP 动作序列和配套音频。
 
