@@ -1218,4 +1218,5 @@ TEXT = {
     "实时响应中…": "Responding live…",
     "实时连接已断开，改用常规模式": "Live connection lost; using the regular mode",
     "ACP 会话未就绪，请检查 agy 登录状态喵": "The agy session isn't ready. Please check that agy is signed in",
+    "没能打开「{name}」": "Couldn't open \"{name}\"",
 }

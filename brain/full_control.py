@@ -488,10 +488,25 @@ def launch_app(name: str) -> bool:
         return False
     import os
     try:
-        os.startfile({"notepad": "notepad.exe", "calc": "calc.exe", "mspaint": "mspaint.exe", "explorer": "explorer.exe"}.get(stem, name))
+        door = _front_door(stem)
+        if door:
+            subprocess.Popen([door])
+        else:
+            os.startfile(name)
         return True
     except OSError:
         return False
+
+
+def _front_door(stem: str) -> str:
+    """Where Windows itself starts a program of its own or of the Store; "" if there is no such place.
+    By name alone (os.startfile) Windows may take the file inside the package, which cannot run like that:
+    Notepad then says that Microsoft.UI.Windowing.Core.dll is missing."""
+    import os
+    windows = os.environ.get("SystemRoot") or r"C:\Windows"
+    places = [os.path.join(windows, d, stem + ".exe") for d in ("System32", "")] if stem in ("notepad", "calc", "mspaint", "explorer") else []
+    places.append(os.path.join(os.environ.get("LOCALAPPDATA") or "", "Microsoft", "WindowsApps", stem + ".exe"))
+    return next((p for p in places if os.path.lexists(p)), "")      # (lexists: what the Store puts there is a link of its own kind)
 
 
 def open_web_page(url: str) -> bool:
@@ -691,7 +706,8 @@ class FullControlRunner:
                 if kind == "app":
                     self._log(f"本地极速启动：{label} ({info['exe']})")
                     self.on_status(f"1/1 · {label}", True)
-                    subprocess.Popen([info["exe"]])
+                    if not launch_app(info["exe"]):
+                        raise OSError(tr("没能打开「{name}」", name=label))
                     self.on_status(label, False)
                     return
                 if kind == "url":

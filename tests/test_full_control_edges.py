@@ -5,6 +5,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -208,13 +209,29 @@ class Names(unittest.TestCase):
             for bad in ("", "x & del y", "shutdown /s", "cmd", "PowerShell.exe", "a|b", "..\\x", "run.bat", "http://x"):
                 self.assertFalse(fc.launch_app(bad), bad)
             start.assert_not_called()
-            self.assertTrue(fc.launch_app("chrome"))
+            with mock.patch.object(fc, "_front_door", return_value=""):
+                self.assertTrue(fc.launch_app("chrome"))
             start.assert_called_once_with("chrome")
         with mock.patch.object(fc.webbrowser, "open") as browse:
             for bad in ("", "file:///c:/a", "ms-settings:", "javascript:1", "https://"):
                 self.assertFalse(fc.open_web_page(bad), bad)
             browse.assert_not_called()
             self.assertTrue(fc.open_web_page("https://example.com"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows programs")
+    def test_programs_of_the_store_start_by_their_front_door(self):
+        """By its name alone Notepad started inside its package and missed a DLL."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, SystemRoot=os.path.join(d, "win"), LOCALAPPDATA=d), \
+                mock.patch("os.startfile") as start, mock.patch.object(fc.subprocess, "Popen") as run:
+            apps = os.path.join(d, "Microsoft", "WindowsApps")
+            for where, name in ((os.path.join(d, "win", "System32"), "notepad.exe"), (apps, "notepad.exe"), (apps, "mspaint.exe"), (apps, "foo.exe")):
+                os.makedirs(where, exist_ok=True)
+                open(os.path.join(where, name), "w").close()
+            for said, door in (("notepad", os.path.join(d, "win", "System32", "notepad.exe")), ("Notepad.exe", os.path.join(d, "win", "System32", "notepad.exe")),
+                               ("mspaint", os.path.join(apps, "mspaint.exe")), ("foo", os.path.join(apps, "foo.exe"))):
+                self.assertTrue(fc.launch_app(said))
+                self.assertEqual(run.call_args.args[0], [door])
+            start.assert_not_called()
 
     def test_the_regular_mode_never_clicks_the_middle_for_want_of_a_place(self):
         r = fc.FullControlRunner(mock.Mock())

@@ -680,7 +680,8 @@ class AcpControlSession:
                 self._say_stopped()
                 return True
         elif kind == "app":
-            subprocess.Popen([info["exe"]])
+            if not launch_app(info["exe"]):
+                raise OSError(tr("没能打开「{name}」", name=label))
         else:
             webbrowser.open(info["url"])
         self._log(f"本地极速命中：{label}")
