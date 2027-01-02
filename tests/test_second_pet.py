@@ -212,7 +212,7 @@ class Both(unittest.TestCase):
         img.fill(QColor("#3080ff"))
         img.save(os.path.join(tmp.name, "blue.png"))
         self.cfg = cm.ConfigManager()
-        patch = mock.patch.dict(self.cfg.config, {**json.loads(json.dumps(cm.DEFAULT_CONFIG)), "second_pet_enabled": True,
+        patch = mock.patch.dict(self.cfg.config, {**json.loads(json.dumps(cm.DEFAULT_CONFIG)), "second_pet_enabled": True, "walk_enabled": False,
                                                   "dynamic_idle_style": "live2d_rt", "target_height": 160, "pet_pos_x": None,
                                                   "pet_pos_y": None, **cfg}, clear=True)
         patch.start()

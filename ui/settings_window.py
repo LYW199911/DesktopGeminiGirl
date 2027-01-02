@@ -625,9 +625,10 @@ class SettingsWindow(QMainWindow):
     def _sync_dev_agent_controls(self):
         on = self.chk_dev_agent_enabled.isChecked()
         self.row_permission.setVisible(on)
-        self.row_full_control.setVisible(on)
+        control = on and sys.platform == "win32"     # its mouse and keyboard are only made for Windows
+        self.row_full_control.setVisible(control)
         for r in self.rows_full_control:
-            r.setVisible(on and self.chk_full_control.isChecked())
+            r.setVisible(control and self.chk_full_control.isChecked())
         self.row_window_play.setVisible(on and self.is_dynamic)
         self.row_code.setVisible(on and bool(self.config_mgr.get("code_ideas_enabled", False)))
 

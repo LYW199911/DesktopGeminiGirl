@@ -449,6 +449,15 @@ class Page(unittest.TestCase):
         self.assertEqual((shown(w.card_outfits), shown(w.card_moves)), (True, False))
         self.assertTrue(w.row_code.isHidden())
 
+    def test_full_control_is_only_offered_on_windows(self):
+        w = self.window(dev_desktop_agent_enabled=True, dev_agent_disclaimer_accepted=True, full_control_enabled=True)
+        for system, there in (("win32", True), ("darwin", False)):
+            with mock.patch.object(sys, "platform", system):
+                w._sync_dev_agent_controls()
+            self.assertEqual([r.isVisibleTo(r.parentWidget()) for r in (w.row_full_control, *w.rows_full_control)],
+                             [there] * (1 + len(w.rows_full_control)), system)
+            self.assertTrue(w.row_permission.isVisibleTo(w.row_permission.parentWidget()))
+
     def test_voice_only_from_the_menus_is_not_undone(self):
         w = self.window(enable_tts=False)
         w.config_mgr.save({"enable_pet_sprite": False, "enable_bubble": False, "enable_tts": True})
