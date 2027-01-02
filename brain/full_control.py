@@ -18,6 +18,7 @@ import webbrowser
 from typing import Callable, List, Optional, Tuple
 
 from brain.activity_log import PRIVATE_PROCESSES, is_private, process_stem
+from brain.control_memory import memory_block
 from lang import later, tr
 from perception.screen_capture import capture_screen_jpeg, last_capture_region
 from perception.smooth_input import (
@@ -60,7 +61,8 @@ SYSTEM_PROMPT = """你正在「全程自主操控模式」下帮主人完成一�
 3. 优先选择界面上最直接高效的交互方式（如搜索框、字母/目录索引、拖动滚动条、Ctrl+F / PageDown / Home / End 快捷键等），不要机械重复小步试探；需要滚动时根据目标距离自行估算合适幅度（delta 范围 -24~24）。
 4. 每步都对照新截图检查上一步是否真正生效；如果画面没往目标推进或几乎没变化，立刻换方向、换位置或换操作方式。
 5. "label" 和 "message" 必须用简短自然的中文描述，不要出现英文参数名。
-6. 目标达成后立即返回 done。"""
+6. 目标达成后立即返回 done。
+7. 主人只是提问、确认或聊天、并没有让你操作电脑时，不做任何动作，直接返回 done，把回答（1~2 句）写进 message。"""
 
 _MONEY_OR_SHUTDOWN_RE = re.compile(
     r"付款|支付|购买|下单|结算|充值|转账|提现|红包|打赏|"
@@ -797,13 +799,15 @@ class FullControlRunner:
 
                 t0 = time.monotonic()
                 cfg = getattr(self.engine, "config_mgr", None)
-                use_live = bool(cfg and cfg.get("full_control_use_live_api", False) is True)
+                use_live = bool(cfg and cfg.get("full_control_engine", "auto") == "live")
                 raw_key = getattr(self.engine, "api_key", "")
                 api_key = raw_key.strip() if isinstance(raw_key, str) else ""
                 raw = ""
+                memory = memory_block(self.engine, cfg) if cfg else ""
+                system = f"{SYSTEM_PROMPT}\n\n{memory}" if memory else SYSTEM_PROMPT
                 if use_live and api_key:
                     try:
-                        raw = _ask_gemini_fast_rest(api_key, SYSTEM_PROMPT, user_prompt, img_b64)
+                        raw = _ask_gemini_fast_rest(api_key, system, user_prompt, img_b64)
                         if step_idx == 1:
                             self._log("使用 Gemini 3.8 Flash 极速直连通道")
                     except Exception as exc:
@@ -811,7 +815,7 @@ class FullControlRunner:
                         raw = ""
                 if not raw:
                     raw = self.engine.ask_raw_vision(
-                        SYSTEM_PROMPT, user_prompt, image_b64=img_b64, wanted=lambda: not self._stopped()
+                        system, user_prompt, image_b64=img_b64, wanted=lambda: not self._stopped()
                     )
                 elapsed_ms = int((time.monotonic() - t0) * 1000)
                 try:

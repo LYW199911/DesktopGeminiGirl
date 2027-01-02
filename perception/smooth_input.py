@@ -405,6 +405,28 @@ def scroll_at(
     return True
 
 
+HOLD_KEYS = {"right_alt": 0xA5, "right_ctrl": 0xA3, "right_shift": 0xA1, "f8": 0x77, "insert": 0x2D,
+             "scroll_lock": 0x91, "pause": 0x13}
+
+
+def hold_key_down(name: str) -> bool:
+    """Is this key held right now? Only looked at, never taken from the program in front."""
+    vk = HOLD_KEYS.get(name)
+    return bool(IS_WIN and vk and _user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def keep_alt_from_the_menu():
+    """Alt pressed and let go alone opens the menu of the window in front; with another key in between it does not.
+    0xE8 is assigned to nothing."""
+    if not IS_WIN:
+        return
+    arr = (_INPUT * 2)()
+    for i, flags in enumerate((0, _KEYEVENTF_KEYUP)):
+        arr[i].type = _INPUT_KEYBOARD
+        arr[i].union.ki = _KEYBDINPUT(wVk=0xE8, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+    _user32.SendInput(2, arr, ctypes.sizeof(_INPUT))
+
+
 def press_hotkey(keys, guard: Optional[HumanStopGuard] = None) -> bool:
     """Press a key or hotkey combination (e.g. `['ctrl', 'c']` or `'ctrl+l'`)."""
     if not IS_WIN:

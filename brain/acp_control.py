@@ -71,6 +71,7 @@ PLAN_CLOSE_TAG = "</skydive_plan>"
 ACP_SYSTEM_INSTRUCTION = """你是桌面宠物哈Gemi的「实时桌面操控接线员」（搭载 Skye UIA+SoM 精准定位引擎）。
 铁律：极度简短自然（1 句 3~16 字中文短话），不要客服腔，不要在口语里夹 JSON；桌面任务不要调用你内置的文件/Shell工具，统一用 <skydive_plan> 直接控制键鼠软件。
 静音或没听清时，严禁看屏猜测或输出 <skydive_plan>，只回复“没听清，再说一遍喵？”。
+**先分清是提问还是指令**：主人只是提问、确认或聊天时（如“这是什么网站”“你现在用的是什么模型”），只用 1~2 句话直接回答，绝不输出 <skydive_plan>，也不要去点屏幕找答案；“能帮我打开……吗”这种请你动手的才算指令。答不上来就直说不知道。
 语音转写纠偏：遇到同音字或模糊词（如“自顶→置顶”、人名/软件名），结合前台窗口与控件列表直接纠偏理解。
 
 极速精准执行原则：
@@ -300,7 +301,10 @@ class AcpControlSession:
         on_trail: Optional[Callable[[int, int], None]] = None,
         on_clear: Optional[Callable[[], None]] = None,
         logger=None,
+        memory_fn: Optional[Callable[[], str]] = None,
     ):
+        self.memory_fn = memory_fn or (lambda: "")
+        self._memory_sent = ""
         self.agy_path = agy_path
         self.model = model or DEFAULT_ACP_MODEL
         self.cwd = cwd or os.getcwd()
@@ -343,6 +347,10 @@ class AcpControlSession:
     def is_ready(self) -> bool:
         proc = self._proc
         return bool(self._ready and proc is not None and proc.poll() is None and not self._stopped)
+
+    @property
+    def warming(self) -> bool:
+        return self._warming and not self._stopped
 
     @property
     def running(self) -> bool:
@@ -826,9 +834,16 @@ class AcpControlSession:
         parts: List[str] = []
         if not self._system_sent:
             parts.append(ACP_SYSTEM_INSTRUCTION)
+            parts.append(f"你现在由 {self.model} 驱动，经主人电脑上的 Antigravity（agy）调用，不是 Gemini Live API。")
             self._system_sent = True
+            self._memory_sent = ""
         else:
-            parts.append("[Skydive] 极简 1 句短话；优先用 som_id，无控件再用 norm:true 坐标；动作放 <skydive_plan>JSON</skydive_plan>。")
+            parts.append("[Skydive] 极简 1 句短话；主人只是提问或聊天就直接回答、不要输出动作；优先用 som_id，无控件再用 norm:true 坐标；动作放 <skydive_plan>JSON</skydive_plan>。")
+
+        memory = self.memory_fn()
+        if memory and memory != self._memory_sent:          # once per session, and again when it has changed
+            parts.append(memory)
+            self._memory_sent = memory
 
         rw, rh = int(region.get("width", 1920)), int(region.get("height", 1080))
         title = window_for_model(str(win_info.get("process") or ""), str(win_info.get("title") or "(未知窗口)").strip(), self.blocklist_fn())
@@ -840,7 +855,7 @@ class AcpControlSession:
             parts.append(f"[用户指令]\n{user_text}")
         elif has_audio:
             parts.append(
-                "[用户指令]\n用户发来一段语音（已附带 audio/wav）。请直接听取并执行；输出 <skydive_plan> 时请附带 \"heard\": \"<用户语音原话>\"。若音频空白或听不清，严禁猜测，只回“没听清，再说一遍喵？”。"
+                "[用户指令]\n用户发来一段语音（已附带 audio/wav）。请直接听取：是指令就执行，只是提问或聊天就直接回答；输出 <skydive_plan> 时请附带 \"heard\": \"<用户语音原话>\"。若音频空白或听不清，严禁猜测，只回“没听清，再说一遍喵？”。"
             )
         return "\n\n".join(parts)
 

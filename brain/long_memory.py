@@ -361,6 +361,14 @@ class LongMemory:
         return sorted((n for n in self.notes if _kind(n) == "user" and not self._hidden_second(n)),
                       key=rank, reverse=True)[:IN_PROMPT]
 
+    def known_facts(self, about: str = "", now: Optional[float] = None) -> List[str]:
+        """What she knows of the user, without the rules for noting something down."""
+        if not self.enabled():
+            return []
+        today = date.fromtimestamp(time.time() if now is None else now)
+        with self._lock:
+            return [self._line(n, today) for n in self._pick(about, today)]
+
     def reply_prompt(self, about: str, now: Optional[float] = None, persona: bool = True,
                      process: str = "", title: str = "") -> str:
         """For an answer to the user: what she knows, and how to note something down."""

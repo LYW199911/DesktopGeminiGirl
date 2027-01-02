@@ -65,7 +65,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dev_agent_disclaimer_accepted": False,
     "dev_agent_permission_level": "observe_only",  # "observe_only", "confirm_each", "trusted_auto"
     "full_control_enabled": False,         # brain/full_control.py: independent multi-step autonomous mode with stop bar
-    "full_control_use_live_api": False,    # optional Gemini Live WebSocket fast-path for Full Control Mode
+    "full_control_engine": "auto",         # auto (agy, else Live, else the regular model) | hydrogen | live | regular
+    "full_control_ptt_key": "right_alt",   # held down to talk while the control bar is open; "" = none
+    "full_control_memory": "none",         # none (fastest) | recent | long | both: brain/control_memory.py
     "code_ideas_enabled": False,      # brain/code_ideas.py: off, and not in the settings
     "code_folder": "",                # the project whose code she may read, and change after a yes to each change
     "window_interaction_enabled": False,

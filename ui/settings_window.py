@@ -12,6 +12,7 @@ from PyQt6.QtGui import QIcon, QTextCursor, QKeySequence
 
 import antigravity_watch
 from config_manager import ConfigManager
+from ui.full_control_bar import HOLD_KEY_NAMES
 from brain import chat_api, lm_studio, relationship
 import lang
 from lang import later, original, styled, tr
@@ -357,9 +358,14 @@ class SettingsWindow(QMainWindow):
         self.chk_full_control.toggled.connect(lambda _: self._sync_dev_agent_controls())
         self.row_full_control = c.row("允许全程操控", button("打开控制条…", self._open_full_control), self.chk_full_control,
                                       hint="开启独立的多步自主操控模式，带顶部悬浮「立即停止」按钮；动鼠标或按 Esc 也能随时急停。")
-        self.chk_full_control_live = Switch()
-        self.row_full_control_live = c.row("全程操控启用 Live API", self.chk_full_control_live,
-                                           hint="使用 Gemini Live 实时通道加速全程操控（需配置 Gemini API Key；关闭则走当前常规模型）。")
+        self.combo_control_engine = Combo(("自动：有 Antigravity 就用它，没有就用 Live", "auto"), ("Hydrogen（经 Antigravity）", "hydrogen"),
+                                          ("Gemini Live API（用你的 Gemini Key）", "live"), ("常规模型（「AI 模型」里选的）", "regular"))
+        self.combo_control_key = Combo(*((name, key) for key, name in HOLD_KEY_NAMES.items()), ("不用", ""))
+        self.combo_control_memory = Combo(("不带，最快", "none"), ("只带最近的对话", "recent"), ("只带长期记忆", "long"), ("两样都带", "both"))
+        self.rows_full_control = [
+            c.row("操控用的引擎", self.combo_control_engine, hint="选的那个用不了时会改用常规模型，并在控制条上说明。"),
+            c.row("按住说话", self.combo_control_key, hint="控制条开着时按住说话，松开就发送。只支持 Windows。"),
+            c.row("操控时带上记忆", self.combo_control_memory, hint="带上后她听得懂“上次说的那个”，但会慢一点；内容会发给操控用的引擎。")]
         self.chk_window_play = Switch()
         self.row_window_play = c.row("和窗口玩", self.chk_window_play, hint="站在窗口上、扛着窗口跑。右键「互动」能放回原位。")
         self.input_code_folder = QLineEdit()
@@ -620,7 +626,8 @@ class SettingsWindow(QMainWindow):
         on = self.chk_dev_agent_enabled.isChecked()
         self.row_permission.setVisible(on)
         self.row_full_control.setVisible(on)
-        self.row_full_control_live.setVisible(on and self.chk_full_control.isChecked())
+        for r in self.rows_full_control:
+            r.setVisible(on and self.chk_full_control.isChecked())
         self.row_window_play.setVisible(on and self.is_dynamic)
         self.row_code.setVisible(on and bool(self.config_mgr.get("code_ideas_enabled", False)))
 
@@ -700,7 +707,9 @@ class SettingsWindow(QMainWindow):
         self._dev_disclaimer_accepted = bool(cfg.get("dev_agent_disclaimer_accepted", False))
         self.chk_dev_agent_enabled.setChecked(bool(cfg.get("dev_desktop_agent_enabled", False)) and self._dev_disclaimer_accepted)
         self.chk_full_control.setChecked(bool(cfg.get("full_control_enabled", False)) and self.chk_dev_agent_enabled.isChecked())
-        self.chk_full_control_live.setChecked(bool(cfg.get("full_control_use_live_api", False)))
+        self._pick(self.combo_control_engine, cfg.get("full_control_engine", "auto"))
+        self._pick(self.combo_control_key, cfg.get("full_control_ptt_key", "right_alt"))
+        self._pick(self.combo_control_memory, cfg.get("full_control_memory", "none"))
         self.chk_window_play.setChecked(bool(cfg.get("window_interaction_enabled", False) or cfg.get("window_carry_enabled", False)))
 
         # Look
@@ -825,7 +834,9 @@ class SettingsWindow(QMainWindow):
             "dev_agent_disclaimer_accepted": self._dev_disclaimer_accepted,
             "dev_agent_permission_level": self.combo_dev_permission.currentData(),
             "full_control_enabled": self.chk_full_control.isChecked() and self.chk_dev_agent_enabled.isChecked() and self._dev_disclaimer_accepted,
-            "full_control_use_live_api": self.chk_full_control_live.isChecked(),
+            "full_control_engine": self.combo_control_engine.currentData(),
+            "full_control_ptt_key": self.combo_control_key.currentData(),
+            "full_control_memory": self.combo_control_memory.currentData(),
             "window_interaction_enabled": self.chk_window_play.isChecked(),     # one switch for both; either alone: 更多选项
             "window_carry_enabled": self.chk_window_play.isChecked(),
             "code_folder": self.input_code_folder.text(),

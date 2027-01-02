@@ -34,7 +34,8 @@ from perception.smooth_input import (
 from perception.window_tracker import get_foreground_window_info
 
 LIVE_CONTROL_PROMPT = """你是桌面宠物哈Gemi的「实时桌面操控接线员」。主人会直接通过语音和屏幕画面给你下达桌面操作指令。
-请立刻调用工具执行操作，不要空口答应不做动作！
+主人下达操作指令时，等主人把话说完，再立刻调用工具执行，不要空口答应不做动作！同一个动作执行成功后不要重复。
+主人只是提问、确认或聊天时（如“这是什么网站”“你现在用的是什么模型”），只用一两句话回答，绝不调用任何工具；“能帮我打开……吗”这种请你动手的才算指令。
 
 操作原则：
 1. 优先在当前已经打开的界面里直接用 click / long_press / scroll / type_text / press_hotkey 操作！如果当前浏览器已经停留在目标网站或网页应用里（比如已经在邮箱、视频站、文档、购物页），绝对不要用 open_url 新开标签页，而是像真人一样直接在当前页里点侧边栏、展开「更多」、点按钮或搜索框。如果需要“一键三连”或长按操作，请使用 long_press（如在点赞按钮上长按 3.0 秒）。
@@ -179,6 +180,10 @@ CONTROL_TOOLS = [
 ]
 
 
+MAX_CALLS = 12              # actions for one thing the user said
+SAME_PLACE = 0.03           # of the screen
+
+
 class LiveControlSession:
     """Persistent WebSocket Live API session with real-time audio & toolCall desktop execution."""
 
@@ -195,7 +200,9 @@ class LiveControlSession:
         on_clear: Optional[Callable[[], None]] = None,
         on_closed: Optional[Callable[[str, str], None]] = None,
         logger=None,
+        memory: str = "",
     ):
+        self.memory = memory
         self.api_key = api_key
         self.model = model or "gemini-live-1"
         self.blocklist_fn = blocklist_fn or (lambda: [])
@@ -218,6 +225,8 @@ class LiveControlSession:
         self._transcript_buf = ""
         self._out_buf = ""
         self._recent_urls: dict[str, float] = {}
+        self._calls = 0                         # since the user last spoke
+        self._last_done = None                  # the click or text that has just worked
         self._idle_watchdog: Optional[threading.Timer] = None
         self._exec_lock = threading.Lock()
         self._frame_lock = threading.Lock()     # one picture at a time
@@ -227,6 +236,10 @@ class LiveControlSession:
     @property
     def is_open(self) -> bool:
         return bool(self._session and self._session.is_open and not self._stopped)
+
+    @property
+    def connecting(self) -> bool:
+        return bool(self._session and not self._session.is_open and not self._stopped)
 
     @property
     def running(self) -> bool:
@@ -248,7 +261,8 @@ class LiveControlSession:
         self._stopped = False
         setup = make_setup(
             model=self.model,
-            instruction=LIVE_CONTROL_PROMPT,
+            instruction=(LIVE_CONTROL_PROMPT + f"\n你现在由 {self.model} 驱动，直接连接 Gemini Live API。"
+                         + (f"\n\n{self.memory}" if self.memory else "")),
             voice="Aoede",
             high_detail=True,
             tools=[{"functionDeclarations": CONTROL_TOOLS}],
@@ -285,6 +299,7 @@ class LiveControlSession:
         self._guard.reset()
         self._transcript_buf = ""
         self._out_buf = ""
+        self._calls, self._last_done = 0, None
         self._log("开始收音")
         with self._talk_lock:
             self._talk_no += 1
@@ -406,8 +421,13 @@ class LiveControlSession:
                             }
                         )
                         continue
+                    held_back = self._held_back(call)
+                    if held_back:
+                        responses.append({"id": str(call.get("id") or ""), "name": cname, "response": held_back})
+                        continue
                     try:
                         responses.append(self._execute_tool_call(call))
+                        self._remember(call, responses[-1]["response"])
                     except Exception as exc:    # odd arguments
                         self._log(f"{cname} 执行异常：{exc}", "warning")
                         responses.append({"id": str(call.get("id") or ""), "name": cname,
@@ -423,6 +443,45 @@ class LiveControlSession:
                 self._tool_in_flight = False
                 if not self._halted:
                     self._arm_idle_watchdog()
+
+    def _what(self, call: dict):
+        """(name, place or text) of a click or of typing; None for what may well be meant several times (scrolling, keys)."""
+        name, args = str(call.get("name") or ""), call.get("args")
+        if not isinstance(args, dict):
+            return None
+        try:
+            if name in ("click", "double_click", "right_click", "long_press"):
+                region = last_capture_region() or {}
+                return name, (self._norm_coord(float(args["x"]), int(region.get("width", 1920))),
+                              self._norm_coord(float(args["y"]), int(region.get("height", 1080))))
+            if name == "type_text":
+                return name, str(args.get("text") or "")
+        except (KeyError, TypeError, ValueError):
+            pass
+        return None
+
+    def _held_back(self, call: dict) -> Optional[dict]:
+        """The model sometimes does again what has just worked. Once it is told so; asked a second time it is done."""
+        self._calls += 1
+        if self._calls > MAX_CALLS:
+            if self._calls == MAX_CALLS + 1:
+                self._log(f"已达到最大步数（{MAX_CALLS}），交还控制权", "warning")
+                self.on_status(tr("已达到最大步数（{n} 步），已暂停", n=MAX_CALLS), False)
+            return {"ok": False, "note": "已达到这句话的最大步数，不要再调用工具，用一句话告诉主人做到哪了"}
+        last, self._last_done = self._last_done, None
+        now = self._what(call)
+        if last is None or now is None or last[0] != now[0]:
+            return None
+        same = (last[1] == now[1] if isinstance(now[1], str)
+                else max(abs(a - b) for a, b in zip(last[1], now[1])) <= SAME_PLACE)
+        if not same:
+            return None
+        self._log(f"没有重复执行 {now[0]}：上一次已经成功")
+        return {"ok": True, "already_done": True,
+                "note": "这一步刚才已经成功，画面也变了，没有重复执行。任务完成了就直接用一句话告诉主人；主人确实要求重复时才再调用一次"}
+
+    def _remember(self, call: dict, response: dict):
+        self._last_done = self._what(call) if response.get("ok") and response.get("screen_changed") else None
 
     def _halt(self):
         if not self._halted:

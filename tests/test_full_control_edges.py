@@ -415,7 +415,156 @@ class Bar(unittest.TestCase):
         self.bar._enable_mic()
         self.assertEqual(self.stream.close.call_count, 2)
         self.assertFalse(self.bar._mic_enabled)
-        ctl.stop.assert_called()
+        self.assertTrue(ctl.stop.called or ctl.close.called)
+
+    # ---- held to talk, the engine that was chosen, memory ----
+    def say(self, loud: bool, times: int = 12):
+        import numpy as np
+        wave = (np.sin(np.arange(1600) / 5.0) * (9000 if loud else 0)).astype(np.int16).reshape(-1, 1)
+        for _ in range(times):
+            self.bar._hear(wave)
+
+    def key(self, down: bool):
+        with mock.patch("ui.full_control_bar.hold_key_down", return_value=down), \
+                mock.patch("ui.full_control_bar.keep_alt_from_the_menu") as kept:
+            self.bar._look_at_the_key()
+        return kept
+
+    def acp(self, ready=True, warming=False):
+        ctl = mock.Mock(is_ready=ready, warming=warming, running=False)
+        p = mock.patch.object(self.bar, "_choose_engine", side_effect=lambda: setattr(self.bar, "_acp_ctl", ctl))
+        p.start()
+        self.addCleanup(p.stop)
+        return ctl
+
+    def test_held_to_talk(self):
+        ctl = self.acp()
+        self.key(False)
+        self.say(True)
+        self.assertFalse(self.bar._mic_enabled)
+        self.key(True).assert_called_once()         # Alt alone would open the menu of the window in front
+        self.assertTrue(self.bar._listening)
+        self.say(True, 5)
+        self.bar._last_loud_at -= 30                # a long pause does not end it
+        self.say(False, 5)
+        ctl.run_voice_wav.assert_not_called()
+        self.key(False)
+        self.bar._ptt_up_at -= 1
+        self.say(False, 1)
+        ctl.run_voice_wav.assert_called_once()
+        self.assertGreater(len(ctl.run_voice_wav.call_args[0][0]), 11 * 3200)
+        self.bar._after_the_key()
+        self.assertIsNone(self.bar._voice_stream)   # the microphone is let go with the key
+        self.assertFalse(self.bar._listening)
+        self.say(True)
+        self.assertFalse(self.bar._heard_speech)
+        self.key(True)                              # and again
+        self.say(True)
+        self.key(False)
+        self.bar._after_the_key()                   # no sound came in any more: sent all the same
+        self.assertEqual(ctl.run_voice_wav.call_count, 2)
+
+    def test_held_without_a_word_sends_nothing(self):
+        ctl = self.acp()
+        self.key(False)
+        self.key(True)
+        self.say(False)
+        self.key(False)
+        self.bar._after_the_key()
+        ctl.run_voice_wav.assert_not_called()
+
+    def test_the_key_can_be_changed_and_is_not_heard_while_she_is_busy(self):
+        self.acp()
+        for cfg, looked in (("f8", "f8"), ("nonsense", None), ("", None)):
+            self.cfg["full_control_ptt_key"] = cfg
+            with mock.patch("ui.full_control_bar.hold_key_down", return_value=False) as down:
+                self.bar._look_at_the_key()
+            self.assertEqual([c.args[0] for c in down.call_args_list], [looked] if looked else [])
+        self.cfg["full_control_ptt_key"] = "f8"
+        self.bar._transcribing = True
+        self.key(True)
+        self.assertFalse(self.bar._mic_enabled)
+        self.bar._transcribing = False
+
+    def test_what_is_said_while_it_connects_waits_for_it(self):
+        ctl = self.acp(ready=False, warming=True)
+        self.key(False)
+        self.key(True)
+        self.say(True)
+        self.key(False)
+        self.bar._after_the_key()
+        self.assertTrue(self.bar._transcribing)
+        ctl.is_ready, ctl.warming = True, False
+        for _ in range(40):
+            if ctl.run_voice_wav.called:
+                break
+            time.sleep(0.05)
+        ctl.run_voice_wav.assert_called_once()
+
+    def test_the_engine_that_was_chosen(self):
+        self.cfg.pop("full_control_use_acp")
+        for want, agy, key, started in (("auto", "agy", "k", "acp"), ("auto", "", "k", "live"), ("auto", "", "", ""),
+                                        ("hydrogen", "agy", "k", "acp"), ("hydrogen", "", "k", ""),
+                                        ("live", "agy", "k", "live"), ("live", "agy", "", ""), ("regular", "agy", "k", "")):
+            self.cfg["full_control_engine"], self.bar.engine.api_key = want, key
+            with mock.patch("brain.acp_control.discover_agy_binary", return_value=agy), \
+                    mock.patch.object(self.bar, "_start_acp_control") as acp, \
+                    mock.patch.object(self.bar, "_start_live_control") as live:
+                self.bar._choose_engine()
+            self.assertEqual((acp.called, live.called), (started == "acp", started == "live"), (want, agy, key))
+            self.assertEqual(bool(self.bar._engine_note), want in ("hydrogen", "live") and not started, (want, agy, key))
+
+    def test_live_does_not_click_again_what_has_just_worked(self):
+        from brain import live_control
+        ctl = live_control.LiveControlSession("k", on_status=mock.Mock())
+        ctl._session = mock.Mock(is_open=True)
+        done = {"response": {"ok": True, "screen_changed": True}}
+
+        def call(name, **args):
+            ctl._handle_tool_calls([{"id": "1", "name": name, "args": args}])
+        with mock.patch.object(ctl, "_execute_tool_call", return_value=done) as run, \
+                mock.patch.object(ctl._guard, "check", return_value=False), \
+                mock.patch.object(ctl, "_arm_idle_watchdog"), \
+                mock.patch.object(live_control, "last_capture_region", return_value=None):
+            call("click", x=150, y=200)
+            call("click", x=0.15, y=0.2)            # the same place, written the other way
+            self.assertEqual(run.call_count, 1)
+            self.assertTrue(ctl._session.send_tool_response.call_args[0][0][0]["response"]["already_done"])
+            call("click", x=150, y=200)             # it insists: the user may have asked for two
+            call("click", x=600, y=200)
+            self.assertEqual(run.call_count, 3)
+            done["response"]["screen_changed"] = False
+            call("type_text", text="a")
+            call("type_text", text="a")             # nothing had happened: it may try again
+            call("scroll", x=500, y=500, delta=-5)
+            call("scroll", x=500, y=500, delta=-5)
+            self.assertEqual(run.call_count, 7)
+            for _ in range(20):
+                call("scroll", x=500, y=500, delta=-5)
+            self.assertEqual(run.call_count, live_control.MAX_CALLS - 1)
+            ctl._calls = 0                          # (talk_start)
+            call("scroll", x=500, y=500, delta=-5)
+            self.assertEqual(run.call_count, live_control.MAX_CALLS)
+
+    def test_memory_only_when_wanted(self):
+        from brain.control_memory import memory_block
+        engine = mock.Mock()
+        engine.long_memory.known_facts.return_value = ["喜欢猫"]
+        engine.context_memory.visible_history.return_value = [{"text": "主人: 明天看电影"}]
+        for want, fact, line in (("none", 0, 0), ("recent", 0, 1), ("long", 1, 0), ("both", 1, 1), ("odd", 0, 0)):
+            text = memory_block(engine, {"full_control_memory": want})
+            self.assertEqual(("喜欢猫" in text, "明天看电影" in text), (bool(fact), bool(line)), want)
+        self.assertEqual(memory_block(engine, {}), "")
+        self.assertEqual(memory_block(engine, {"full_control_memory": "both", "enable_persistent_memory": False}), "")
+
+    def test_a_long_answer_can_be_read_to_its_end(self):
+        pill = self.bar.transcript_pill
+        pill.set_text("短句", active=False)
+        self.assertEqual(pill.height(), 26)
+        pill.set_text("这是一个比较长的回答，" * 6, active=False)
+        self.assertGreater(pill.height(), 40)
+        pill.set_text("这是一个比较长的回答，" * 6, active=True)
+        self.assertEqual(pill.height(), 26)
 
     def test_late_news_does_not_light_it_up_again(self):
         self.bar._enable_mic()

@@ -14,9 +14,18 @@ from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
+from brain.control_memory import memory_block
 from brain.full_control import FullControlRunner
-from lang import tr
+from lang import later, tr
+from perception.smooth_input import hold_key_down, keep_alt_from_the_menu
 from ui.screens import spot
+
+
+HOLD_KEY_NAMES = {"right_alt": later("右 Alt"), "right_ctrl": later("右 Ctrl"), "right_shift": later("右 Shift"), "f8": "F8",
+                  "insert": "Insert", "scroll_lock": "Scroll Lock", "pause": "Pause"}
+LONGEST_TALK = 20.0         # s; what is said longer goes out in pieces
+LONGEST_HELD = 60.0         # the same with the key held
+ENGINE_WAIT = 6.0           # s for agy or the Live connection to get ready for what was just said
 
 
 class VoiceMicOrb(QWidget):
@@ -226,10 +235,17 @@ class AppleTranscriptPill(QWidget):
         self._anim_timer.stop()
         self.hide()
 
+    _WRAP = Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignCenter
+
     def _resize_to_text(self):
+        """One line while she works; an answer gets up to four, so that it can be read to its end."""
         fm = QFontMetrics(self._font)
         w = max(84, min(self._max_width, fm.horizontalAdvance(self._text) + 28))
-        self.setFixedSize(w, 26)
+        h = 26
+        if not self._active and fm.horizontalAdvance(self._text) + 28 > self._max_width:
+            box = fm.boundingRect(0, 0, w - 24, 1000, int(self._WRAP.value), self._text)
+            h = min(box.height(), fm.lineSpacing() * 4) + 12
+        self.setFixedSize(w, h)
 
     def _tick(self):
         self._phase += 0.09
@@ -246,7 +262,7 @@ class AppleTranscriptPill(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
-        radius = rect.height() / 2.0
+        radius = min(13.0, rect.height() / 2.0)
 
         clip = QPainterPath()
         clip.addRoundedRect(rect, radius, radius)
@@ -282,6 +298,10 @@ class AppleTranscriptPill(QWidget):
         p.setFont(self._font)
         p.setPen(QColor(24, 34, 52, 232))
         inner = rect.adjusted(11.0, 0.0, -11.0, 0.0)
+        if self.height() > 26:
+            p.drawText(inner.adjusted(0.0, 4.0, 0.0, -4.0), int(self._WRAP.value), self._text)
+            p.end()
+            return
         elided = QFontMetrics(self._font).elidedText(self._text, Qt.TextElideMode.ElideRight, int(inner.width()))
         p.drawText(inner, Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter, elided)
         p.end()
@@ -314,6 +334,14 @@ class FullControlBar(QWidget):
         self._acp_ctl = None
         self._live_ctl = None
         self._mic_enabled = False
+        self._ptt_only = False              # the microphone is on only while the key is held
+        self._ptt_down = False
+        self._ptt_was = True                # (held since before the bar came up: not meant for it)
+        self._talk_held = False             # what is being said was begun or carried on with the key
+        self._talk_live = False             # it goes straight to the Live connection
+        self._talk_peak = 0.0
+        self._ptt_up_at = 0.0
+        self._engine_note = ""              # why it is not the engine that was chosen
         self._transcribing = False
         self._heard_speech = False
         self._speech_started_at = 0.0
@@ -412,6 +440,13 @@ class FullControlBar(QWidget):
         self._anchor_timer.setInterval(16)
         self._anchor_timer.timeout.connect(self._sync_to_pet)
         self.transcript_pill._hide_timer.timeout.connect(self._sync_to_pet)
+        self._ptt_timer = QTimer(self)
+        self._ptt_timer.setInterval(25)
+        self._ptt_timer.timeout.connect(self._look_at_the_key)
+        self._ptt_end = QTimer(self)
+        self._ptt_end.setSingleShot(True)
+        self._ptt_end.setInterval(400)
+        self._ptt_end.timeout.connect(self._after_the_key)
 
         self._sig_status.connect(self._on_status_update)
         self._sig_highlight.connect(self._on_highlight)
@@ -573,11 +608,11 @@ class FullControlBar(QWidget):
     def open_bar(self):
         self._manual_offset = QPoint(0, 0)
         self._halted = False
-        state = "running" if self.runner.running else ("listening" if self._mic_enabled else "idle")
+        state = "running" if self.runner.running else ("listening" if self._listening else "idle")
         self._log("开启接线员模式")
         self._set_pet_operator_mode(True, state)
         self.transcript_pill.set_text(
-            tr("点一下麦克风开启语音操控，再点关闭"),
+            self._how_to_talk(),
             active=False,
             persist=False,
             duration_ms=3500,
@@ -587,21 +622,91 @@ class FullControlBar(QWidget):
         self._ensure_above_pet()
         if not self._anchor_timer.isActive():
             self._anchor_timer.start()
+        if not self._ptt_timer.isActive():
+            self._ptt_was = True
+            self._ptt_timer.start()
+
+    @property
+    def _listening(self) -> bool:
+        return self._mic_enabled and (self._ptt_down or not self._ptt_only)
+
+    @property
+    def _busy(self) -> bool:
+        return bool(self._transcribing or self.runner.running or (self._acp_ctl and self._acp_ctl.running)
+                    or (self._live_ctl and self._live_ctl.running))
+
+    def _hold_key(self) -> str:
+        key = str(self.config_mgr.get("full_control_ptt_key", "right_alt") or "")
+        return key if key in HOLD_KEY_NAMES else ""
+
+    def _how_to_talk(self) -> str:
+        key = self._hold_key()
+        if not key or sys.platform != "win32":
+            return tr("点一下麦克风开启语音操控，再点关闭")
+        return tr("按住 {key} 说话，松开就发送", key=tr(HOLD_KEY_NAMES[key]))
+
+    # ---- held to talk ----
+    def _look_at_the_key(self):
+        key = self._hold_key()
+        down = bool(key) and hold_key_down(key)
+        was, self._ptt_was = self._ptt_was, down
+        if down and not was:
+            if key == "right_alt":
+                keep_alt_from_the_menu()
+            self._key_pressed()
+        elif was and not down and self._ptt_down:
+            self._key_let_go()
+
+    def _key_pressed(self):
+        if self._busy:
+            self.transcript_pill.set_text(tr("她还在忙，等她做完再说；要停就按 Esc"), active=True, persist=True)
+            return
+        self._ptt_end.stop()
+        self._halted = False
+        if not self._mic_enabled:
+            self._enable_mic(ptt=True)
+        elif self._ptt_only:
+            self._choose_engine()
+            self._open_stream()
+        if not self._mic_enabled:           # no microphone: the reason is on the bar
+            return
+        self._ptt_down = True
+        self.mic_orb.set_state("listening")
+        self._set_pet_operator_state("listening")
+        self.transcript_pill.set_text(self._engine_note or tr("正在听，松开就发送"), active=True, persist=True)
+
+    def _key_let_go(self):
+        self._ptt_up_at = time.monotonic()
+        self._ptt_down = False              # the sound that comes in now closes what was said (_hear)
+        self._ptt_end.start()
+
+    def _after_the_key(self):
+        """A moment after the key was let go: the microphone is let go as well, unless it was on by itself."""
+        if self._ptt_down or not self._mic_enabled:
+            return
+        if self._ptt_only:
+            self._close_stream()
+            self.mic_orb.set_level(0.0)
+        if self._talk_held and self._heard_speech:      # no sound came in any more
+            self._end_talk()
+        if not self._busy and not self._listening:
+            self.mic_orb.set_state("idle")
+            self._set_pet_operator_state("idle")
 
     def _toggle_voice(self):
         if self.runner.running or (self._acp_ctl and self._acp_ctl.running) or (self._live_ctl and self._live_ctl.running):
             self._on_stop()
             return
-        if self._mic_enabled:
+        if self._mic_enabled and not self._ptt_only:
             self._disable_mic()
             self.transcript_pill.set_text(tr("麦克风已关闭"), active=False, persist=False)
             return
         self._enable_mic()
 
-    def _enable_mic(self):
+    def _enable_mic(self, ptt: bool = False):
         try:
-            import numpy as np
-            import sounddevice as sd
+            import numpy  # noqa: F401
+            import sounddevice  # noqa: F401
         except Exception as exc:
             self.transcript_pill.set_text(tr("无法启动麦克风录音：{exc}", exc=exc), active=False, persist=False)
             return
@@ -621,7 +726,8 @@ class FullControlBar(QWidget):
         self._close_stream()
         self._halted = False
         self._mic_enabled = True
-        self._log("麦克风已开启")
+        self._ptt_only, self._ptt_down, self._talk_held = ptt, False, False
+        self._log("麦克风已开启（按住说话）" if ptt else "麦克风已开启")
         self._transcribing = False
         self._heard_speech = False
         self._noise_floor = 0.04
@@ -633,104 +739,175 @@ class FullControlBar(QWidget):
         self._set_pet_operator_state("listening")
         self.transcript_pill.set_text(tr("麦克风已开启，直接说话即可"), active=True, persist=False, duration_ms=3000)
 
-        use_acp = bool(self.config_mgr.get("full_control_use_acp", True) is not False)
+        self._choose_engine()
+        self._open_stream()
+
+    def _choose_engine(self):
+        """What was chosen in the settings. Where it cannot be had the regular model does it, and the bar says so."""
+        want = str(self.config_mgr.get("full_control_engine", "auto") or "auto")
+        self._engine_note = ""
         agy_path = ""
-        if use_acp:
+        if want in ("auto", "hydrogen") and self.config_mgr.get("full_control_use_acp", True) is not False:
             try:
                 from brain.acp_control import discover_agy_binary
 
                 agy_path = discover_agy_binary(str(self.config_mgr.get("antigravity_cli_path", "") or "")) or ""
             except Exception:
                 agy_path = ""
-
         if agy_path:
+            self._stop_live_control()
             self._start_acp_control(agy_path)
-        else:
-            use_live = bool(self.config_mgr.get("full_control_use_live_api", False) is True)
-            raw_key = getattr(self.engine, "api_key", "")
-            api_key = raw_key.strip() if isinstance(raw_key, str) else ""
-            if use_live and api_key:
+            return
+        self._stop_acp_control(close_proc=True)
+        raw_key = getattr(self.engine, "api_key", "")
+        api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+        if want in ("auto", "live") and api_key:
+            live = self._live_ctl
+            if live is None or not (live.is_open or live.connecting):
                 self._start_live_control(api_key)
+            return
+        self._stop_live_control()
+        missing = {"hydrogen": later("没找到 Antigravity（agy），先用常规模型"),
+                   "live": later("没有填 Gemini Key，先用常规模型")}.get(want)
+        if missing:
+            self._log(missing, "warning")
+            self._engine_note = tr(missing)
+            self.transcript_pill.set_text(self._engine_note, active=False, persist=False, duration_ms=4000)
 
-        def on_audio(indata, frames, time_info, status):
-            acp_running = bool(self._acp_ctl and self._acp_ctl.running)
-            live_running = bool(self._live_ctl and self._live_ctl.running)
-            if not self._mic_enabled or self._transcribing or self.runner.running or acp_running or live_running:
-                self._heard_speech = False
-                self._loud_frames = 0
-                self._sig_level.emit(0.0)
-                return
-            chunk = indata.copy().tobytes()
-            samples = indata.astype(np.float32).ravel()
-            samples = samples - float(np.mean(samples))
-            raw_level = min(1.0, float(np.sqrt(np.mean(samples ** 2))) / 4500.0)
+    # ---- what the microphone hears (called from its own thread) ----
+    def _hear(self, indata):
+        import numpy as np
 
-            # Adaptive ambient noise floor (filters PC fan / hum near the mic)
-            if not self._heard_speech:
-                if raw_level < self._noise_floor:
-                    self._noise_floor = self._noise_floor * 0.85 + raw_level * 0.15
-                elif raw_level < self._noise_floor * 2.2 + 0.06:
-                    self._noise_floor = self._noise_floor * 0.96 + raw_level * 0.04
-                self._noise_floor = max(0.015, min(0.16, self._noise_floor))
+        held = self._ptt_down
+        if not self._mic_enabled or self._busy:
+            self._heard_speech = self._talk_held = False
+            self._loud_frames = 0
+            self._sig_level.emit(0.0)
+            return
+        if self._ptt_only and not held and not self._heard_speech:
+            return
+        chunk = indata.copy().tobytes()
+        samples = indata.astype(np.float32).ravel()
+        samples = samples - float(np.mean(samples))
+        raw_level = min(1.0, float(np.sqrt(np.mean(samples ** 2))) / 4500.0)
 
-            start_thresh = max(0.09, self._noise_floor * 2.0 + 0.035)
-            keep_thresh = max(0.05, self._noise_floor * 1.4 + 0.015)
-            vis_level = max(0.0, (raw_level - self._noise_floor * 1.4) / max(0.25, 1.0 - self._noise_floor))
-            self._sig_level.emit(vis_level if vis_level >= 0.08 else 0.0)
+        # Adaptive ambient noise floor (filters PC fan / hum near the mic)
+        if not self._heard_speech:
+            if raw_level < self._noise_floor:
+                self._noise_floor = self._noise_floor * 0.85 + raw_level * 0.15
+            elif raw_level < self._noise_floor * 2.2 + 0.06:
+                self._noise_floor = self._noise_floor * 0.96 + raw_level * 0.04
+            self._noise_floor = max(0.015, min(0.16, self._noise_floor))
 
-            now = time.monotonic()
-            live_open = bool(self._live_ctl and self._live_ctl.is_open)
-            if not self._heard_speech:
-                self._preroll.append(chunk)
-                if raw_level > start_thresh:
-                    self._loud_frames += 1
-                    if self._loud_frames >= 2:
-                        self._heard_speech = True
-                        self._speech_started_at = now
-                        self._last_loud_at = now
-                        if live_open:
-                            self._live_ctl.talk_start()
-                            for pre in self._preroll:
-                                self._live_ctl.send_audio(pre)
-                        else:
-                            self._voice_chunks = list(self._preroll)
-                else:
-                    self._loud_frames = 0
-            else:
-                if live_open:
-                    self._live_ctl.send_audio(chunk)
-                else:
-                    self._voice_chunks.append(chunk)
-                silence_lim = 0.65 if live_open else 0.8
-                if raw_level > keep_thresh:
-                    self._last_loud_at = now
-                elif (now - self._last_loud_at) > silence_lim or (now - self._speech_started_at) > 20.0:
-                    self._heard_speech = False
-                    self._loud_frames = 0
-                    if live_open:
-                        self._live_ctl.talk_end()
-                    else:
-                        pcm = b"".join(self._voice_chunks)
-                        self._voice_chunks = []
-                        acp = self._acp_ctl
-                        acp_ready = bool(acp and acp.is_ready)
-                        if acp and not acp_ready:
-                            acp.ensure_warm()       # this time the regular way; the next one again with agy
-                        if acp_ready and len(pcm) >= 9600:
-                            from brain.acp_control import pcm16_to_wav_bytes
+        start_thresh = max(0.09, self._noise_floor * 2.0 + 0.035)
+        keep_thresh = max(0.05, self._noise_floor * 1.4 + 0.015)
+        vis_level = max(0.0, (raw_level - self._noise_floor * 1.4) / max(0.25, 1.0 - self._noise_floor))
+        self._sig_level.emit(vis_level if vis_level >= 0.08 else 0.0)
 
-                            self._sig_status.emit(tr("正在理解语音指令…"), True)
-                            acp.run_voice_wav(pcm16_to_wav_bytes(pcm))
-                        elif len(pcm) >= 11200:
-                            self._transcribing = True
-                            self._sig_utterance_ready.emit(pcm)
+        now = time.monotonic()
+        if not self._heard_speech:
+            self._preroll.append(chunk)
+            self._loud_frames = self._loud_frames + 1 if raw_level > start_thresh else 0
+            if held or self._loud_frames >= 2:
+                self._talk_held = held
+                self._begin_talk(now)
+            self._talk_peak = raw_level
+            return
+        if self._talk_live:
+            if self._live_ctl is not None:
+                self._live_ctl.send_audio(chunk)
+        else:
+            self._voice_chunks.append(chunk)
+        self._talk_peak = max(self._talk_peak, raw_level)
+        if held:
+            self._talk_held = True          # no pause ends it, only the key
+            over = (now - self._speech_started_at) > LONGEST_HELD
+        elif self._talk_held:
+            over = now - self._ptt_up_at > 0.15         # the last syllable is still on its way from the device
+        else:
+            if raw_level > keep_thresh:
+                self._last_loud_at = now
+            over = ((now - self._last_loud_at) > (0.65 if self._talk_live else 0.8)
+                    or (now - self._speech_started_at) > LONGEST_TALK)
+        if over:
+            self._end_talk()
 
+    def _begin_talk(self, now: float):
+        self._heard_speech = True
+        self._speech_started_at = self._last_loud_at = now
+        live = self._live_ctl
+        self._talk_live = bool(live and live.is_open)
+        if self._talk_live:
+            live.talk_start()
+            for pre in self._preroll:
+                live.send_audio(pre)
+            self._voice_chunks = []
+        else:
+            self._voice_chunks = list(self._preroll)
+        self._preroll.clear()               # (or the next thing said would begin with the end of this one)
+
+    def _end_talk(self):
+        held, self._talk_held = self._talk_held, False
+        self._heard_speech = False
+        self._loud_frames = 0
+        pcm, self._voice_chunks = b"".join(self._voice_chunks), []
+        if self._talk_live:
+            if self._live_ctl is not None:
+                self._live_ctl.talk_end()
+            return
+        if held and (len(pcm) < 9600 or self._talk_peak < 0.02):
+            self._sig_status.emit(tr("没听到声音，按住说完再松开"), False)
+            return
+        acp, live = self._acp_ctl, self._live_ctl
+        if (acp and acp.is_ready) or (live and live.is_open):
+            self._pass_on(pcm)
+        elif (acp and acp.warming) or (live and live.connecting):
+            self._transcribing = True
+            self._sig_status.emit(tr("正在连接，马上就好…"), True)
+            threading.Thread(target=self._pass_on_when_ready, args=(pcm, acp, live, self._epoch), daemon=True).start()
+        else:
+            if acp:
+                acp.ensure_warm()           # this time the regular way; the next one again with agy
+            self._pass_on(pcm)
+
+    def _pass_on_when_ready(self, pcm: bytes, acp, live, epoch: int):
+        end = time.monotonic() + ENGINE_WAIT
+        while time.monotonic() < end and epoch == self._epoch and (
+                (acp and acp.warming and not acp.is_ready) or (live and live.connecting)):
+            time.sleep(0.05)
+        if epoch == self._epoch:            # not if it was stopped or closed meanwhile
+            self._transcribing = False
+            self._pass_on(pcm)
+
+    def _pass_on(self, pcm: bytes):
+        """To agy or the Live connection as sound; else it is written down first, for the regular model."""
+        acp, live = self._acp_ctl, self._live_ctl
+        if acp and acp.is_ready and len(pcm) >= 9600:
+            from brain.acp_control import pcm16_to_wav_bytes
+
+            self._sig_status.emit(tr("正在理解语音指令…"), True)
+            acp.run_voice_wav(pcm16_to_wav_bytes(pcm))
+        elif live and live.is_open and len(pcm) >= 9600:
+            piece = max(3200, len(pcm) // 200 * 2)
+            live.talk_start()
+            for i in range(0, len(pcm), piece):
+                live.send_audio(pcm[i:i + piece])
+            live.talk_end()
+        elif len(pcm) >= 11200:
+            self._transcribing = True
+            self._sig_utterance_ready.emit(pcm)
+
+    def _open_stream(self):
+        import sounddevice as sd
+
+        self._close_stream()
+        self._preroll.clear()
         try:
             self._voice_stream = sd.InputStream(
                 samplerate=16000,
                 channels=1,
                 dtype="int16",
-                callback=on_audio,
+                callback=lambda indata, frames, time_info, status: self._hear(indata),
             )
             self._voice_stream.start()
         except Exception as exc:
@@ -766,6 +943,7 @@ class FullControlBar(QWidget):
                 on_trail=lambda x, y: self._sig_trail.emit(x, y),
                 on_clear=lambda: self._sig_clear.emit(),
                 logger=self.logger,
+                memory_fn=lambda: memory_block(self.engine, self.config_mgr),
             )
             self._acp_ctl.start()
             self._log(f"已启用 Skye 同款 ACP+UIA+SoM 引擎 ({model})")
@@ -804,6 +982,7 @@ class FullControlBar(QWidget):
                 on_clear=lambda: self._sig_clear.emit(),
                 on_closed=lambda c, t: self._sig_live_closed.emit(c, t),
                 logger=self.logger,
+                memory=memory_block(self.engine, self.config_mgr),
             )
             self._live_ctl.start()
         except Exception as exc:
@@ -829,6 +1008,8 @@ class FullControlBar(QWidget):
     def _disable_mic(self):
         was_on = self._mic_enabled
         self._mic_enabled = False
+        self._ptt_end.stop()
+        self._ptt_only = self._ptt_down = self._talk_held = False
         self._halted = True
         self._epoch += 1
         if was_on:
@@ -881,7 +1062,7 @@ class FullControlBar(QWidget):
         if not ok:
             self._log(f"语音识别失败：{text}", "warning")
             self.transcript_pill.set_text(tr("没听清：{text}", text=text), active=False, persist=False, duration_ms=3000)
-            if self._mic_enabled and not self.runner.running:
+            if self._listening and not self.runner.running:
                 self.mic_orb.set_state("listening")
                 self._set_pet_operator_state("listening")
             return
@@ -903,6 +1084,7 @@ class FullControlBar(QWidget):
         self._stop_acp_control(close_proc=True)
         self._disable_mic()
         self._anchor_timer.stop()
+        self._ptt_timer.stop()
         self._attach_pet_filter(None)
         self.transcript_pill.clear_text()
         self._set_pet_operator_mode(False)
@@ -913,6 +1095,7 @@ class FullControlBar(QWidget):
         self._stop_acp_control(close_proc=True)
         self._disable_mic()
         self._anchor_timer.stop()
+        self._ptt_timer.stop()
         self._attach_pet_filter(None)
         self.transcript_pill.clear_text()
         self._set_pet_operator_mode(False)
@@ -926,9 +1109,11 @@ class FullControlBar(QWidget):
     def _on_status_update(self, message: str, running: bool):
         if self.isHidden() or (running and self._halted):
             return
-        self.transcript_pill.set_step(message, active=running, persist=running)
+        # an answer stays as long as it takes to read it
+        self.transcript_pill.set_step(message, active=running, persist=running,
+                                      duration_ms=min(12000, 2200 + 110 * len(message or "")))
         self.btn_stop.setVisible(running)
-        state = "running" if running else ("listening" if self._mic_enabled else "idle")
+        state = "running" if running else ("listening" if self._listening else "idle")
         self.mic_orb.set_state(state)
         self._set_pet_operator_state(state)
         self._sync_to_pet()
